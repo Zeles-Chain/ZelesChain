@@ -10,6 +10,9 @@
 //! - `GET /validators`
 //! - `GET /staking/{address}`
 //! - `POST /evidence` (bukti double-sign; mode consensus)
+//! - `GET /contract/{address}` (info contract Fase 3)
+//! - `POST /contract/{address}/view` (view call read-only;
+//!   body `{"method":"get","args":{},"caller":"zel...","gas_limit":1000000}`)
 //!
 //! Mode single-node Fase 1 menerapkan transaksi langsung. Mode consensus
 //! Fase 2 memakai hook submit untuk memasukkan transaksi ke mempool dan
@@ -21,14 +24,14 @@ use std::io::Read;
 use std::sync::{Arc, Mutex};
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 use zeles_state::{State, StateError};
-use zeles_types::{format_zel_amount, DoubleSignEvidence, TransferTx};
+use zeles_types::{format_zel_amount, hex_decode, DoubleSignEvidence, TransferTx};
 
 /// Nama chain yang dilayani crate ini.
 pub const CHAIN_NAME: &str = zeles_types::CHAIN_NAME;
 
-/// Batas ukuran body request. Transaksi Fase 1 hanya beberapa KB karena
-/// public key dan signature ML-DSA-44 di-encode sebagai hex.
-const MAX_BODY_BYTES: u64 = 1_000_000;
+/// Batas ukuran body request. Deploy contract membawa kode WASM hex
+/// sampai batas draft 512 KB (~1 MB hex) plus kunci/signature ML-DSA-44.
+const MAX_BODY_BYTES: u64 = 4_000_000;
 
 fn json_response(status: u16, value: serde_json::Value) -> Response<std::io::Cursor<Vec<u8>>> {
     let body = serde_json::to_vec(&value).unwrap_or_else(|_| b"{\"error\":\"internal\"}".to_vec());
@@ -140,15 +143,19 @@ fn handle(
                 };
             }
             match state.apply_transfer(&tx) {
-                Ok(block) => json_response(
-                    200,
-                    serde_json::json!({
-                        "tx_id": tx_id,
-                        "status": "final",
-                        "height": block.height,
-                        "block_hash": block.hash,
-                    }),
-                ),
+                Ok(block) => {
+                    let outcome = state.tx(&tx_id).ok().and_then(|record| record.outcome);
+                    json_response(
+                        200,
+                        serde_json::json!({
+                            "tx_id": tx_id,
+                            "status": "final",
+                            "height": block.height,
+                            "block_hash": block.hash,
+                            "outcome": outcome,
+                        }),
+                    )
+                }
                 Err(error) => state_error_response(error),
             }
         }
@@ -160,6 +167,7 @@ fn handle(
                     "height": record.height,
                     "block_hash": record.block_hash,
                     "tx": record.tx,
+                    "outcome": record.outcome,
                 }),
             ),
             Err(error) => state_error_response(error),
@@ -234,6 +242,81 @@ fn handle(
                     }
                 }
                 None => error_response(400, "node ini tidak menerima bukti (bukan mode consensus)"),
+            }
+        }
+        (Method::Get, ["contract", address]) => match state.contract_info(address) {
+            Ok((contract, account)) => json_response(
+                200,
+                serde_json::json!({
+                    "address": contract.address,
+                    "code_hash": contract.code_hash,
+                    "code_size_bytes": contract.code.len() / 2,
+                    "deployer": contract.deployer,
+                    "created_height": contract.created_height,
+                    "balance_base_units": account.balance.to_string(),
+                    "balance_zel": format_zel_amount(account.balance),
+                    "storage_deposit_base_units": contract.storage_deposit.to_string(),
+                    "storage_entries": contract.storage.len(),
+                    "storage_bytes": contract.storage_bytes(),
+                    "immutable": true,
+                }),
+            ),
+            Err(error) => state_error_response(error),
+        },
+        (Method::Post, ["contract", address, "view"]) => {
+            let mut body = String::new();
+            let read = request
+                .as_reader()
+                .take(MAX_BODY_BYTES + 1)
+                .read_to_string(&mut body);
+            if read.is_err() || body.len() as u64 > MAX_BODY_BYTES {
+                return error_response(400, "body view tidak dapat dibaca atau terlalu besar");
+            }
+            let request_json: serde_json::Value = match serde_json::from_str(&body) {
+                Ok(value) => value,
+                Err(error) => {
+                    return error_response(400, format!("JSON view tidak valid: {error}"))
+                }
+            };
+            let Some(method) = request_json.get("method").and_then(|v| v.as_str()) else {
+                return error_response(400, "field method wajib diisi");
+            };
+            // args boleh JSON apa pun (dikirim apa adanya) atau hex lewat
+            // args_hex untuk input biner.
+            let args: Vec<u8> =
+                if let Some(hex) = request_json.get("args_hex").and_then(|v| v.as_str()) {
+                    match hex_decode(hex) {
+                        Some(bytes) => bytes,
+                        None => return error_response(400, "args_hex bukan hex kecil yang valid"),
+                    }
+                } else if let Some(args) = request_json.get("args") {
+                    serde_json::to_vec(args).unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+            let caller = request_json.get("caller").and_then(|v| v.as_str());
+            let gas_limit = request_json
+                .get("gas_limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(1_000_000);
+            match state.view_contract(address, method, &args, caller, gas_limit) {
+                Ok(outcome) => {
+                    let return_json = outcome
+                        .return_value
+                        .as_deref()
+                        .and_then(hex_decode)
+                        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+                    json_response(
+                        200,
+                        serde_json::json!({
+                            "address": address,
+                            "method": method,
+                            "outcome": outcome,
+                            "return_json": return_json,
+                        }),
+                    )
+                }
+                Err(error) => state_error_response(error),
             }
         }
         (Method::Get, ["block", "latest"]) => match state.latest_block() {

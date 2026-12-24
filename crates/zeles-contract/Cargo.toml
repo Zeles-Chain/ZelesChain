@@ -5,8 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 description = "Pustaka untuk menulis smart contract WASM ZELES dalam Rust: storage, event, dan cross-contract call."
 
-[lints]
-workspace = true
+# Tanpa lints workspace: FFI host API WASM membutuhkan unsafe yang
+# dibungkus API aman di lib.rs.
 
 [dependencies]
-zeles-types.workspace = true
+
+[lints]

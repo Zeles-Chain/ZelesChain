@@ -8,6 +8,11 @@
 //! dan 20% burn. Supply tidak pernah bertambah: reward hanya berasal dari
 //! fee, dan slashing membakar stake yang dipotong.
 //!
+//! Fase 3: contract WASM immutable dengan storage terisolasi per contract
+//! di snapshot yang sama; eksekusi lewat `zeles-runtime` (fuel/gas
+//! metering). Transaksi contract yang gagal tetap final (nonce + fee gas
+//! terpakai terpotong) tetapi state contract di-rollback atomik.
+//!
 //! Snapshot state devnet disimpan sebagai satu dokumen JSON di tabel meta
 //! agar penerapan block atomik dan mudah diaudit. Ini cukup untuk devnet
 //! lokal; public testnet membutuhkan storage trie yang sebenarnya.
@@ -19,9 +24,13 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use zeles_consensus::{ValidatorInfo, ValidatorSet};
+use zeles_runtime::{EntryPoint, ExecutionContext};
 use zeles_types::{
-    hex_encode, sha3_256, Account, Block, ChainParams, Delegation, DoubleSignEvidence,
-    GenesisConfig, TransferTx, TxKind, UnbondingEntry, Validator, STATE_ROOT_DOMAIN,
+    contract_address, contract_code_hash, hex_decode, hex_encode, sha3_256, Account, Block,
+    ChainParams, ContractInfo, Delegation, DoubleSignEvidence, GenesisConfig, TransferTx, TxKind,
+    TxOutcome, UnbondingEntry, Validator, DRAFT_CONTRACT_BASE_FEE_BASE_UNITS,
+    DRAFT_GAS_PRICE_BASE_UNITS, DRAFT_MAX_CONTRACT_IO_BYTES, DRAFT_MAX_GAS_PER_BLOCK,
+    DRAFT_MAX_GAS_PER_TX, DRAFT_STORAGE_DEPOSIT_PER_CODE_BYTE, STATE_ROOT_DOMAIN,
 };
 
 /// Nama chain yang dilayani crate ini.
@@ -87,6 +96,9 @@ pub struct TxRecord {
     pub tx: TransferTx,
     pub height: u64,
     pub block_hash: String,
+    /// Hasil eksekusi untuk transaksi contract (Fase 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<TxOutcome>,
 }
 
 /// Snapshot seluruh state yang berubah per block.
@@ -110,6 +122,9 @@ pub struct Snapshot {
     pub total_fees: u128,
     #[serde(default)]
     pub processed_evidence: BTreeSet<String>,
+    /// Contract WASM immutable (Fase 3), key alamat contract.
+    #[serde(default)]
+    pub contracts: BTreeMap<String, ContractInfo>,
 }
 
 impl Snapshot {
@@ -124,6 +139,7 @@ impl Snapshot {
             reward_reserve: 0,
             total_fees: 0,
             processed_evidence: BTreeSet::new(),
+            contracts: BTreeMap::new(),
         }
     }
 
@@ -166,12 +182,15 @@ impl Snapshot {
         let delegated: u128 = self.delegations.iter().map(|d| d.amount).sum();
         let delegation_rewards: u128 = self.delegations.iter().map(|d| d.pending_reward).sum();
         let unbonding: u128 = self.unbonding.iter().map(|u| u.amount).sum();
+        // Saldo contract ada di accounts; storage deposit terkunci terpisah.
+        let storage_deposits: u128 = self.contracts.values().map(|c| c.storage_deposit).sum();
         liquid
             + self_stake
             + validator_rewards
             + delegated
             + delegation_rewards
             + unbonding
+            + storage_deposits
             + self.reward_reserve
     }
 
@@ -217,6 +236,20 @@ impl Snapshot {
             parts.extend_from_slice(entry.validator.as_bytes());
             parts.extend_from_slice(&entry.amount.to_le_bytes());
             parts.extend_from_slice(&entry.release_unix.to_le_bytes());
+        }
+        for contract in self.contracts.values() {
+            parts.extend_from_slice(b"contract");
+            parts.extend_from_slice(contract.address.as_bytes());
+            parts.extend_from_slice(contract.code_hash.as_bytes());
+            parts.extend_from_slice(contract.deployer.as_bytes());
+            parts.extend_from_slice(&contract.created_height.to_le_bytes());
+            parts.extend_from_slice(&contract.storage_deposit.to_le_bytes());
+            for (key, value) in &contract.storage {
+                parts.extend_from_slice(key.as_bytes());
+                parts.push(0);
+                parts.extend_from_slice(value.as_bytes());
+                parts.push(0);
+            }
         }
         parts.extend_from_slice(&self.burned.to_le_bytes());
         parts.extend_from_slice(&self.reward_reserve.to_le_bytes());
@@ -561,7 +594,20 @@ impl State {
     }
 }
 
-type Simulation = (Snapshot, Vec<TransferTx>, Vec<(String, String)>);
+/// Snapshot hasil simulasi, transaksi yang masuk, outcome contract yang
+/// sejajar dengan transaksi masuk, dan transaksi yang ditolak.
+type Simulation = (
+    Snapshot,
+    Vec<TransferTx>,
+    Vec<Option<TxOutcome>>,
+    Vec<(String, String)>,
+);
+
+struct AppliedTx {
+    fee: u128,
+    gas_used: u64,
+    outcome: Option<TxOutcome>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FeeMode {
@@ -648,13 +694,33 @@ impl State {
             }
         }
 
+        let height = self.latest_height()? + 1;
         let mut included = Vec::new();
+        let mut outcomes = Vec::new();
         let mut total_fees: u128 = 0;
+        let mut total_gas: u64 = 0;
         for tx in transactions {
-            match apply_tx(&mut snapshot, &self.chain_id, tx, timestamp_unix) {
-                Ok(fee) => {
-                    total_fees += fee;
+            // Batas gas per block (draft): transaksi contract yang akan
+            // melewatinya ditolak dari kandidat / menggagalkan preview.
+            if tx.is_contract_tx()
+                && total_gas.saturating_add(tx.gas_limit) > DRAFT_MAX_GAS_PER_BLOCK
+            {
+                let error = StateError::Invalid(
+                    "gas transaksi melewati batas gas per block (draft)".into(),
+                );
+                if strict {
+                    return Err(error);
+                }
+                let id = tx.tx_id().unwrap_or_else(|_| "unknown".to_string());
+                rejected.push((id, error.to_string()));
+                continue;
+            }
+            match apply_tx(&mut snapshot, &self.chain_id, tx, timestamp_unix, height) {
+                Ok(applied) => {
+                    total_fees += applied.fee;
+                    total_gas += applied.gas_used;
                     included.push(tx.clone());
+                    outcomes.push(applied.outcome);
                 }
                 Err(error) => {
                     if strict {
@@ -675,7 +741,7 @@ impl State {
                 distribute_fees(&mut snapshot, total_fees);
             }
         }
-        Ok((snapshot, included, rejected))
+        Ok((snapshot, included, outcomes, rejected))
     }
 
     /// Membangun block kandidat consensus dari transaksi mempool.
@@ -694,7 +760,7 @@ impl State {
         transactions.dedup_by(|a, b| a.tx_id().ok() == b.tx_id().ok());
         transactions.truncate(zeles_types::DRAFT_MAX_TXS_PER_BLOCK);
         let prev = self.latest_block()?;
-        let (snapshot, included, rejected) = self.simulate(
+        let (snapshot, included, _outcomes, rejected) = self.simulate(
             &transactions,
             &evidence,
             Some(proposer),
@@ -735,6 +801,15 @@ impl State {
     /// Memvalidasi block kandidat/final terhadap state saat ini dan
     /// mengembalikan snapshot hasil simulasinya.
     pub fn preview_block(&self, block: &Block) -> Result<Snapshot> {
+        Ok(self.preview_block_with_outcomes(block)?.0)
+    }
+
+    /// Seperti `preview_block`, tetapi juga mengembalikan outcome contract
+    /// per transaksi untuk dicatat di TxRecord.
+    pub fn preview_block_with_outcomes(
+        &self,
+        block: &Block,
+    ) -> Result<(Snapshot, Vec<Option<TxOutcome>>)> {
         let prev = self.latest_block()?;
         if block.height != prev.height + 1 {
             return invalid(format!(
@@ -783,7 +858,7 @@ impl State {
         } else {
             FeeMode::BurnAll
         };
-        let (snapshot, included, _) = self.simulate(
+        let (snapshot, included, outcomes, _) = self.simulate(
             &block.transactions,
             &block.evidence,
             block.proposer.as_deref(),
@@ -798,7 +873,7 @@ impl State {
         if snapshot.state_root() != block.state_root {
             return invalid("state_root block tidak cocok dengan hasil eksekusi");
         }
-        Ok(snapshot)
+        Ok((snapshot, outcomes))
     }
 
     /// Menerapkan block yang sudah final (atau block single-node Fase 1).
@@ -815,7 +890,7 @@ impl State {
                 block.height
             ));
         }
-        let snapshot = self.preview_block(block)?;
+        let (snapshot, outcomes) = self.preview_block_with_outcomes(block)?;
         let write = self.db.begin_write()?;
         {
             let mut meta = write.open_table(META)?;
@@ -834,12 +909,13 @@ impl State {
                 .map_err(|error| StateError::Storage(error.to_string()))?;
             blocks.insert(block.height, json.as_str())?;
             let mut txs = write.open_table(TXS)?;
-            for tx in &block.transactions {
+            for (tx, outcome) in block.transactions.iter().zip(outcomes.iter()) {
                 let tx_id = tx.tx_id().map_err(StateError::Invalid)?;
                 let record = TxRecord {
                     tx: tx.clone(),
                     height: block.height,
                     block_hash: block.hash.clone(),
+                    outcome: outcome.clone(),
                 };
                 let json = serde_json::to_string(&record)
                     .map_err(|error| StateError::Storage(error.to_string()))?;
@@ -856,7 +932,7 @@ impl State {
     pub fn apply_transfer(&mut self, tx: &TransferTx) -> Result<Block> {
         let prev = self.latest_block()?;
         let timestamp = now_unix().max(prev.timestamp_unix);
-        let (snapshot, included, _) = self.simulate(
+        let (snapshot, included, _outcomes, _) = self.simulate(
             std::slice::from_ref(tx),
             &[],
             None,
@@ -899,8 +975,158 @@ impl State {
         if self.has_tx(&tx.tx_id().map_err(StateError::Invalid)?) {
             return invalid("transaksi sudah final");
         }
+        if tx.is_contract_tx() {
+            validate_contract_tx_shape(tx).map_err(StateError::Invalid)?;
+            match tx.kind {
+                TxKind::DeployContract => {
+                    let code = hex_decode(tx.contract_code.as_deref().unwrap_or_default())
+                        .ok_or_else(|| StateError::Invalid("contract_code bukan hex".into()))?;
+                    zeles_runtime::validate_module(&code).map_err(StateError::Invalid)?;
+                }
+                TxKind::CallContract => {
+                    if !self.snapshot.contracts.contains_key(&tx.to) {
+                        return invalid(format!("contract {} tidak ditemukan", tx.to));
+                    }
+                }
+                _ => unreachable!(),
+            }
+        }
         Ok(())
     }
+
+    /// Info contract untuk RPC/CLI, termasuk saldo akun contract.
+    pub fn contract_info(&self, address: &str) -> Result<(ContractInfo, Account)> {
+        if !zeles_types::is_valid_address(address) {
+            return invalid(format!("alamat tidak valid: {address}"));
+        }
+        let contract = self
+            .snapshot
+            .contracts
+            .get(address)
+            .cloned()
+            .ok_or_else(|| StateError::NotFound(format!("contract {address} tidak ditemukan")))?;
+        let account = self.account(address)?;
+        Ok((contract, account))
+    }
+
+    /// View call read-only: eksekusi tanpa mengubah state.
+    pub fn view_contract(
+        &self,
+        address: &str,
+        method: &str,
+        args_json: &[u8],
+        caller: Option<&str>,
+        gas_limit: u64,
+    ) -> Result<TxOutcome> {
+        let (contract, account) = self.contract_info(address)?;
+        let code = contract
+            .code_bytes()
+            .ok_or_else(|| StateError::Storage("kode contract rusak di state".into()))?;
+        let input = contract_call_input(method, args_json);
+        let caller = caller.unwrap_or(address).to_string();
+        if !zeles_types::is_valid_address(&caller) {
+            return invalid(format!("alamat caller tidak valid: {caller}"));
+        }
+        let storage = contract
+            .storage
+            .iter()
+            .filter_map(|(k, v)| Some((hex_decode(k)?, hex_decode(v)?)))
+            .collect();
+        let outcome = zeles_runtime::execute(
+            &code,
+            EntryPoint::Call,
+            &input,
+            ExecutionContext {
+                caller,
+                contract_address: address.to_string(),
+                block_height: self.latest_height()?,
+                attached_value: 0,
+                contract_balance: account.balance,
+                read_only: true,
+            },
+            storage,
+            gas_limit.min(DRAFT_MAX_GAS_PER_TX),
+        );
+        Ok(TxOutcome {
+            status: if outcome.success { "success" } else { "failed" }.to_string(),
+            gas_used: outcome.gas_used,
+            fee_charged: 0,
+            contract_address: Some(address.to_string()),
+            return_value: Some(hex_encode(&outcome.return_value)),
+            logs: outcome.logs,
+            events: outcome.events,
+            error: outcome.error,
+        })
+    }
+}
+
+/// Input call contract: byte method + 0x00 + byte args. Konvensi contoh
+/// Rust: args adalah JSON (mis. `{"to":"zel..."}`), kosong berarti tanpa
+/// argumen. Format ini membuat dispatch method murah dan tidak ambigu.
+pub fn contract_call_input(method: &str, args: &[u8]) -> Vec<u8> {
+    let mut input = Vec::with_capacity(method.len() + 1 + args.len());
+    input.extend_from_slice(method.as_bytes());
+    input.push(0);
+    input.extend_from_slice(args);
+    input
+}
+
+/// Fee maksimum minimum untuk transaksi contract: base fee + gas * harga.
+pub fn contract_max_fee(gas_limit: u64) -> u128 {
+    DRAFT_CONTRACT_BASE_FEE_BASE_UNITS + gas_limit as u128 * DRAFT_GAS_PRICE_BASE_UNITS
+}
+
+/// Validasi bentuk transaksi contract sebelum eksekusi (tanpa state).
+pub fn validate_contract_tx_shape(tx: &TransferTx) -> std::result::Result<(), String> {
+    if tx.gas_limit == 0 || tx.gas_limit > DRAFT_MAX_GAS_PER_TX {
+        return Err(format!(
+            "gas_limit {} di luar rentang 1..={} (draft)",
+            tx.gas_limit, DRAFT_MAX_GAS_PER_TX
+        ));
+    }
+    if tx.fee < contract_max_fee(tx.gas_limit) {
+        return Err(format!(
+            "fee maksimum {} base unit kurang dari base fee + gas_limit * harga gas = {} (draft)",
+            tx.fee,
+            contract_max_fee(tx.gas_limit)
+        ));
+    }
+    let args = match &tx.contract_args {
+        Some(hex) => hex_decode(hex).ok_or("contract_args bukan hex kecil yang valid")?,
+        None => Vec::new(),
+    };
+    if args.len() > DRAFT_MAX_CONTRACT_IO_BYTES {
+        return Err("args contract melebihi batas draft".into());
+    }
+    match tx.kind {
+        TxKind::DeployContract => {
+            if tx.to != tx.from {
+                return Err("deploy contract: to harus alamat pengirim sendiri".into());
+            }
+            if tx.method.is_some() {
+                return Err("deploy contract tidak memakai method".into());
+            }
+            let code_hex = tx
+                .contract_code
+                .as_deref()
+                .ok_or("deploy contract wajib membawa contract_code")?;
+            let code = hex_decode(code_hex).ok_or("contract_code bukan hex kecil yang valid")?;
+            if code.is_empty() {
+                return Err("kode contract kosong".into());
+            }
+        }
+        TxKind::CallContract => {
+            if tx.contract_code.is_some() {
+                return Err("call contract tidak membawa contract_code".into());
+            }
+            let method = tx.method.as_deref().unwrap_or_default();
+            if method.is_empty() || method.len() > 128 {
+                return Err("method call contract kosong atau terlalu panjang".into());
+            }
+        }
+        _ => return Err("bukan transaksi contract".into()),
+    }
+    Ok(())
 }
 
 fn apply_evidence(
@@ -953,7 +1179,8 @@ fn apply_tx(
     chain_id: &str,
     tx: &TransferTx,
     timestamp_unix: u64,
-) -> Result<u128> {
+    height: u64,
+) -> Result<AppliedTx> {
     if tx.chain_id != chain_id {
         return invalid(format!(
             "chain_id transaksi {} tidak cocok dengan chain {}",
@@ -967,6 +1194,17 @@ fn apply_tx(
             "nonce salah: transaksi memakai {}, akun mengharapkan {}",
             tx.nonce, sender.nonce
         ));
+    }
+
+    if tx.is_contract_tx() {
+        return apply_contract_tx(snapshot, chain_id, tx, height);
+    }
+    if tx.contract_code.is_some()
+        || tx.contract_args.is_some()
+        || tx.method.is_some()
+        || tx.gas_limit != 0
+    {
+        return invalid("transaksi non-contract tidak boleh membawa field contract");
     }
 
     let debit = |snapshot: &mut Snapshot, amount: u128| -> Result<()> {
@@ -1083,11 +1321,256 @@ fn apply_tx(
             }
             account.balance = available - tx.fee;
         }
+        TxKind::DeployContract | TxKind::CallContract => {
+            unreachable!("transaksi contract ditangani apply_contract_tx")
+        }
     }
 
     let account = snapshot.accounts.entry(tx.from.clone()).or_default();
     account.nonce += 1;
-    Ok(tx.fee)
+    Ok(AppliedTx {
+        fee: tx.fee,
+        gas_used: 0,
+        outcome: None,
+    })
+}
+
+/// Menerapkan transaksi deploy/call contract.
+///
+/// Kegagalan eksekusi (modul invalid, contract tidak ditemukan, trap,
+/// out-of-gas, revert) BUKAN error block: transaksi tetap final, nonce
+/// naik, fee base + gas terpakai terpotong, sisa fee maksimum dikembalikan,
+/// dan seluruh perubahan state contract (termasuk attached value dan
+/// storage deposit) di-rollback atomik. Error hanya untuk pelanggaran
+/// pra-syarat transaksi (bentuk, saldo untuk amount+fee maksimum+deposit).
+fn apply_contract_tx(
+    snapshot: &mut Snapshot,
+    chain_id: &str,
+    tx: &TransferTx,
+    height: u64,
+) -> Result<AppliedTx> {
+    validate_contract_tx_shape(tx).map_err(StateError::Invalid)?;
+    let args = match &tx.contract_args {
+        Some(hex) => hex_decode(hex).ok_or_else(|| StateError::Invalid("args bukan hex".into()))?,
+        None => Vec::new(),
+    };
+
+    // Tentukan target dan kode; kegagalan di tahap ini menjadi outcome
+    // gagal dengan fee base saja.
+    let (contract_addr, code, entry, input, storage_deposit) = match tx.kind {
+        TxKind::DeployContract => {
+            let code = hex_decode(tx.contract_code.as_deref().unwrap_or_default())
+                .ok_or_else(|| StateError::Invalid("contract_code bukan hex".into()))?;
+            let code_hash = contract_code_hash(&code);
+            let address = contract_address(chain_id, &tx.from, tx.nonce, &code_hash)
+                .ok_or_else(|| StateError::Invalid("alamat deployer tidak valid".into()))?;
+            let deposit = code.len() as u128 * DRAFT_STORAGE_DEPOSIT_PER_CODE_BYTE;
+            (address, code, EntryPoint::Init, args.clone(), deposit)
+        }
+        TxKind::CallContract => {
+            let method = tx.method.as_deref().unwrap_or_default();
+            let input = contract_call_input(method, &args);
+            match snapshot.contracts.get(&tx.to) {
+                Some(contract) => {
+                    let code = contract.code_bytes().ok_or_else(|| {
+                        StateError::Storage("kode contract rusak di state".into())
+                    })?;
+                    (tx.to.clone(), code, EntryPoint::Call, input, 0)
+                }
+                None => {
+                    return failed_contract_outcome(
+                        snapshot,
+                        tx,
+                        None,
+                        format!("contract {} tidak ditemukan", tx.to),
+                    );
+                }
+            }
+        }
+        _ => unreachable!(),
+    };
+
+    if tx.kind == TxKind::DeployContract {
+        if snapshot.contracts.contains_key(&contract_addr) {
+            return failed_contract_outcome(
+                snapshot,
+                tx,
+                Some(contract_addr),
+                "alamat contract sudah terpakai".into(),
+            );
+        }
+        if let Err(error) = zeles_runtime::validate_module(&code) {
+            return failed_contract_outcome(snapshot, tx, Some(contract_addr), error);
+        }
+    }
+
+    // Pra-syarat saldo: attached + fee maksimum + storage deposit.
+    let total_debit = tx
+        .amount
+        .checked_add(tx.fee)
+        .and_then(|value| value.checked_add(storage_deposit))
+        .ok_or_else(|| StateError::Invalid("amount + fee + deposit overflow".into()))?;
+    let sender_balance = snapshot
+        .accounts
+        .get(&tx.from)
+        .map(|account| account.balance)
+        .unwrap_or(0);
+    if sender_balance < total_debit {
+        return invalid(format!(
+            "saldo tidak cukup: punya {sender_balance} base unit, butuh {total_debit} base unit (attached + fee maksimum + storage deposit)"
+        ));
+    }
+
+    let backup = snapshot.clone();
+    {
+        let sender = snapshot.accounts.entry(tx.from.clone()).or_default();
+        sender.balance -= total_debit;
+        sender.nonce += 1;
+        let contract_account = snapshot.accounts.entry(contract_addr.clone()).or_default();
+        contract_account.balance = contract_account
+            .balance
+            .checked_add(tx.amount)
+            .ok_or_else(|| StateError::Invalid("saldo contract overflow".into()))?;
+    }
+    if tx.kind == TxKind::DeployContract {
+        snapshot.contracts.insert(
+            contract_addr.clone(),
+            ContractInfo {
+                address: contract_addr.clone(),
+                code: hex_encode(&code),
+                code_hash: contract_code_hash(&code),
+                deployer: tx.from.clone(),
+                created_height: height,
+                storage: BTreeMap::new(),
+                storage_deposit,
+            },
+        );
+    }
+    let storage: BTreeMap<Vec<u8>, Vec<u8>> = snapshot
+        .contracts
+        .get(&contract_addr)
+        .map(|contract| {
+            contract
+                .storage
+                .iter()
+                .filter_map(|(k, v)| Some((hex_decode(k)?, hex_decode(v)?)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let contract_balance = snapshot
+        .accounts
+        .get(&contract_addr)
+        .map(|account| account.balance)
+        .unwrap_or(0);
+    let outcome = zeles_runtime::execute(
+        &code,
+        entry,
+        &input,
+        ExecutionContext {
+            caller: tx.from.clone(),
+            contract_address: contract_addr.clone(),
+            block_height: height,
+            attached_value: tx.amount,
+            contract_balance,
+            read_only: false,
+        },
+        storage,
+        tx.gas_limit,
+    );
+    let fee_charged =
+        DRAFT_CONTRACT_BASE_FEE_BASE_UNITS + outcome.gas_used as u128 * DRAFT_GAS_PRICE_BASE_UNITS;
+
+    if !outcome.success {
+        // Rollback atomik: pulihkan snapshot, lalu potong fee + nonce saja.
+        *snapshot = backup;
+        let sender = snapshot.accounts.entry(tx.from.clone()).or_default();
+        sender.balance -= fee_charged;
+        sender.nonce += 1;
+        return Ok(AppliedTx {
+            fee: fee_charged,
+            gas_used: outcome.gas_used,
+            outcome: Some(TxOutcome {
+                status: "failed".to_string(),
+                gas_used: outcome.gas_used,
+                fee_charged,
+                contract_address: Some(contract_addr),
+                return_value: if outcome.return_value.is_empty() {
+                    None
+                } else {
+                    Some(hex_encode(&outcome.return_value))
+                },
+                logs: outcome.logs,
+                events: outcome.events,
+                error: outcome.error,
+            }),
+        });
+    }
+
+    // Sukses: simpan storage, terapkan transfer keluar, refund sisa fee.
+    if let Some(contract) = snapshot.contracts.get_mut(&contract_addr) {
+        contract.storage = outcome
+            .storage
+            .iter()
+            .map(|(k, v)| (hex_encode(k), hex_encode(v)))
+            .collect();
+    }
+    for (to, amount) in &outcome.transfers {
+        let contract_account = snapshot.accounts.entry(contract_addr.clone()).or_default();
+        contract_account.balance -= amount;
+        let recipient = snapshot.accounts.entry(to.clone()).or_default();
+        recipient.balance = recipient.balance.checked_add(*amount).ok_or_else(|| {
+            StateError::Invalid("saldo penerima transfer contract overflow".into())
+        })?;
+    }
+    let refund = tx.fee - fee_charged;
+    if refund > 0 {
+        let sender = snapshot.accounts.entry(tx.from.clone()).or_default();
+        sender.balance += refund;
+    }
+    Ok(AppliedTx {
+        fee: fee_charged,
+        gas_used: outcome.gas_used,
+        outcome: Some(TxOutcome {
+            status: "success".to_string(),
+            gas_used: outcome.gas_used,
+            fee_charged,
+            contract_address: Some(contract_addr),
+            return_value: Some(hex_encode(&outcome.return_value)),
+            logs: outcome.logs,
+            events: outcome.events,
+            error: None,
+        }),
+    })
+}
+
+/// Outcome gagal sebelum eksekusi: hanya base fee terpotong, nonce naik.
+fn failed_contract_outcome(
+    snapshot: &mut Snapshot,
+    tx: &TransferTx,
+    contract_address: Option<String>,
+    error: String,
+) -> Result<AppliedTx> {
+    let fee_charged = DRAFT_CONTRACT_BASE_FEE_BASE_UNITS;
+    let sender = snapshot.accounts.entry(tx.from.clone()).or_default();
+    if sender.balance < fee_charged {
+        return invalid("saldo tidak cukup untuk base fee contract");
+    }
+    sender.balance -= fee_charged;
+    sender.nonce += 1;
+    Ok(AppliedTx {
+        fee: fee_charged,
+        gas_used: 0,
+        outcome: Some(TxOutcome {
+            status: "failed".to_string(),
+            gas_used: 0,
+            fee_charged,
+            contract_address,
+            return_value: None,
+            logs: Vec::new(),
+            events: Vec::new(),
+            error: Some(error),
+        }),
+    })
 }
 
 fn distribute_fees(snapshot: &mut Snapshot, total_fees: u128) {
@@ -1539,6 +2022,422 @@ mod tests {
         assert_eq!(reopened.latest_height().unwrap(), 1);
         assert_eq!(reopened.validators().len(), 4);
         assert_eq!(reopened.active_validator_set().validators.len(), 4);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    // ---- Fase 3: contract WASM (WAT uji; contoh Rust asli di examples/) ----
+
+    const COUNTER_WAT: &str = r#"
+(module
+  (import "zeles" "input_read" (func $input_read (param i32)))
+  (import "zeles" "result_set" (func $result_set (param i32 i32)))
+  (import "zeles" "storage_get" (func $storage_get (param i32 i32) (result i32)))
+  (import "zeles" "register_read" (func $register_read (param i32)))
+  (import "zeles" "storage_set" (func $storage_set (param i32 i32 i32 i32)))
+  (import "zeles" "event" (func $event (param i32 i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 0) "count")
+  (data (i32.const 512) "{\"event\":\"increment\"}")
+  (func $load (result i64)
+    (if (result i64) (i32.eq (call $storage_get (i32.const 0) (i32.const 5)) (i32.const -1))
+      (then (i64.const 0))
+      (else (call $register_read (i32.const 128)) (i64.load (i32.const 128)))))
+  (func $save (param $v i64)
+    (i64.store (i32.const 128) (local.get $v))
+    (call $storage_set (i32.const 0) (i32.const 5) (i32.const 128) (i32.const 8)))
+  (func (export "zeles_init") (result i32)
+    (call $input_read (i32.const 64))
+    (call $save (i64.load (i32.const 64)))
+    (i32.const 0))
+  (func (export "zeles_call") (result i32)
+    (local $v i64)
+    (call $input_read (i32.const 64))
+    (local.set $v (call $load))
+    (if (i32.eq (i32.load8_u (i32.const 66)) (i32.const 1))
+      (then (local.set $v (i64.add (local.get $v) (i64.const 1)))
+            (call $save (local.get $v))
+            (call $event (i32.const 512) (i32.const 21))))
+    (i64.store (i32.const 256) (local.get $v))
+    (call $result_set (i32.const 256) (i32.const 8))
+    (i32.const 0)))
+"#;
+
+    // Token uji u64: init amount -> saldo deployer; call 1=transfer
+    // (to 71 byte + amount u64), 2=balance_of (addr 71 byte).
+    const TOKEN_WAT: &str = r#"
+(module
+  (import "zeles" "input_read" (func $input_read (param i32)))
+  (import "zeles" "result_set" (func $result_set (param i32 i32)))
+  (import "zeles" "caller" (func $caller (param i32) (result i32)))
+  (import "zeles" "storage_get" (func $storage_get (param i32 i32) (result i32)))
+  (import "zeles" "register_read" (func $register_read (param i32)))
+  (import "zeles" "storage_set" (func $storage_set (param i32 i32 i32 i32)))
+  (memory (export "memory") 1)
+  (func $copy (param $dst i32) (param $src i32) (param $len i32)
+    (local $i i32)
+    (loop $l
+      (if (i32.lt_u (local.get $i) (local.get $len))
+        (then
+          (i32.store8 (i32.add (local.get $dst) (local.get $i))
+                      (i32.load8_u (i32.add (local.get $src) (local.get $i))))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br $l)))))
+  (func $key_for (param $addr i32)
+    (i32.store8 (i32.const 0) (i32.const 98))
+    (call $copy (i32.const 1) (local.get $addr) (i32.const 71)))
+  (func $bal (param $addr i32) (result i64)
+    (call $key_for (local.get $addr))
+    (if (result i64) (i32.eq (call $storage_get (i32.const 0) (i32.const 72)) (i32.const -1))
+      (then (i64.const 0))
+      (else (call $register_read (i32.const 320)) (i64.load (i32.const 320)))))
+  (func $set_bal (param $addr i32) (param $v i64)
+    (call $key_for (local.get $addr))
+    (i64.store (i32.const 320) (local.get $v))
+    (call $storage_set (i32.const 0) (i32.const 72) (i32.const 320) (i32.const 8)))
+  (func (export "zeles_init") (result i32)
+    (drop (call $caller (i32.const 384)))
+    (call $input_read (i32.const 128))
+    (call $set_bal (i32.const 384) (i64.load (i32.const 128)))
+    (i32.const 0))
+  (func (export "zeles_call") (result i32)
+    (local $amount i64) (local $from_bal i64)
+    (call $input_read (i32.const 128))
+    (if (i32.eq (i32.load8_u (i32.const 130)) (i32.const 2))
+      (then
+        (i64.store (i32.const 448) (call $bal (i32.const 131)))
+        (call $result_set (i32.const 448) (i32.const 8))
+        (return (i32.const 0))))
+    (drop (call $caller (i32.const 384)))
+    (local.set $amount (i64.load (i32.const 202)))
+    (local.set $from_bal (call $bal (i32.const 384)))
+    (if (i64.lt_u (local.get $from_bal) (local.get $amount))
+      (then (return (i32.const 1))))
+    (call $set_bal (i32.const 384) (i64.sub (local.get $from_bal) (local.get $amount)))
+    (call $set_bal (i32.const 131)
+      (i64.add (call $bal (i32.const 131)) (local.get $amount)))
+    (i32.const 0)))
+"#;
+
+    // Escrow uji: init input = alamat beneficiary; call 1=release oleh
+    // deployer, 2=status (saldo contract u128).
+    const ESCROW_WAT: &str = r#"
+(module
+  (import "zeles" "input_read" (func $input_read (param i32)))
+  (import "zeles" "result_set" (func $result_set (param i32 i32)))
+  (import "zeles" "caller" (func $caller (param i32) (result i32)))
+  (import "zeles" "contract_balance" (func $contract_balance (param i32)))
+  (import "zeles" "transfer" (func $transfer (param i32 i32 i32) (result i32)))
+  (import "zeles" "storage_get" (func $storage_get (param i32 i32) (result i32)))
+  (import "zeles" "register_read" (func $register_read (param i32)))
+  (import "zeles" "storage_set" (func $storage_set (param i32 i32 i32 i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 0) "beneficiary")
+  (data (i32.const 32) "deployer")
+  (func $eq71 (param $a i32) (param $b i32) (result i32)
+    (local $i i32)
+    (loop $l
+      (if (i32.lt_u (local.get $i) (i32.const 71))
+        (then
+          (if (i32.ne (i32.load8_u (i32.add (local.get $a) (local.get $i)))
+                      (i32.load8_u (i32.add (local.get $b) (local.get $i))))
+            (then (return (i32.const 0))))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br $l))))
+    (i32.const 1))
+  (func (export "zeles_init") (result i32)
+    (call $input_read (i32.const 128))
+    (call $storage_set (i32.const 0) (i32.const 11) (i32.const 128) (i32.const 71))
+    (drop (call $caller (i32.const 256)))
+    (call $storage_set (i32.const 32) (i32.const 8) (i32.const 256) (i32.const 71))
+    (i32.const 0))
+  (func (export "zeles_call") (result i32)
+    (call $input_read (i32.const 128))
+    (if (i32.eq (i32.load8_u (i32.const 130)) (i32.const 2))
+      (then
+        (call $contract_balance (i32.const 640))
+        (call $result_set (i32.const 640) (i32.const 16))
+        (return (i32.const 0))))
+    (drop (call $caller (i32.const 256)))
+    (drop (call $storage_get (i32.const 32) (i32.const 8)))
+    (call $register_read (i32.const 384))
+    (if (i32.eqz (call $eq71 (i32.const 256) (i32.const 384)))
+      (then (return (i32.const 1))))
+    (drop (call $storage_get (i32.const 0) (i32.const 11)))
+    (call $register_read (i32.const 512))
+    (call $contract_balance (i32.const 640))
+    (if (result i32) (i32.eqz (call $transfer (i32.const 512) (i32.const 71) (i32.const 640)))
+      (then (i32.const 0))
+      (else (i32.const 2)))))
+"#;
+
+    fn deploy_tx(
+        sender: &KeypairZeles,
+        code: &[u8],
+        init_args: &[u8],
+        attached: u128,
+        gas: u64,
+        nonce: u64,
+    ) -> TransferTx {
+        let mut tx = TransferTx::unsigned_deploy(
+            DRAFT_TESTNET_CHAIN_ID,
+            sender.address(),
+            code,
+            init_args,
+            attached,
+            contract_max_fee(gas),
+            gas,
+            nonce,
+        );
+        sender.sign_tx(&mut tx).unwrap();
+        tx
+    }
+
+    fn call_tx(
+        sender: &KeypairZeles,
+        contract: &str,
+        method: &str,
+        args: &[u8],
+        attached: u128,
+        gas: u64,
+        nonce: u64,
+    ) -> TransferTx {
+        let mut tx = TransferTx::unsigned_call(
+            DRAFT_TESTNET_CHAIN_ID,
+            sender.address(),
+            contract,
+            method,
+            args,
+            attached,
+            contract_max_fee(gas),
+            gas,
+            nonce,
+        );
+        sender.sign_tx(&mut tx).unwrap();
+        tx
+    }
+
+    fn outcome_of(state: &State, tx: &TransferTx) -> TxOutcome {
+        state
+            .tx(&tx.tx_id().unwrap())
+            .unwrap()
+            .outcome
+            .expect("transaksi contract punya outcome")
+    }
+
+    fn assert_supply_invariant(state: &State) {
+        let snapshot = state.snapshot();
+        assert_eq!(
+            snapshot.total_accounted() + snapshot.burned,
+            DRAFT_TOTAL_SUPPLY_BASE_UNITS,
+            "invariant supply: terakuntansi + burned = 1 miliar ZEL"
+        );
+    }
+
+    #[test]
+    fn deploy_call_view_counter_and_isolation() {
+        let (dir, mut state, sender, recipient) = funded_state("contract-counter");
+        let code = wat::parse_str(COUNTER_WAT).unwrap();
+        let deploy = deploy_tx(&sender, &code, &41u64.to_le_bytes(), 0, 2_000_000, 0);
+        state.apply_transfer(&deploy).unwrap();
+        let outcome = outcome_of(&state, &deploy);
+        assert!(outcome.success(), "{:?}", outcome.error);
+        let contract = outcome.contract_address.clone().unwrap();
+        assert!(zeles_types::is_valid_address(&contract));
+        // Fee yang terpotong kurang dari fee maksimum (refund sisa gas).
+        assert!(outcome.fee_charged < contract_max_fee(2_000_000));
+        assert!(outcome.gas_used > 0);
+
+        // Increment dari akun lain (recipient tidak punya saldo: danai dulu).
+        let fund = signed_tx(&sender, &recipient, 1_000_000_000, 1_000, 1);
+        state.apply_transfer(&fund).unwrap();
+        let inc = call_tx(&recipient, &contract, "c", &[1], 0, 2_000_000, 0);
+        state.apply_transfer(&inc).unwrap();
+        let inc_outcome = outcome_of(&state, &inc);
+        assert!(inc_outcome.success(), "{:?}", inc_outcome.error);
+        assert_eq!(inc_outcome.events.len(), 1);
+        let value = u64::from_le_bytes(
+            hex_decode(inc_outcome.return_value.as_deref().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap(),
+        );
+        assert_eq!(value, 42);
+
+        // View read-only tidak mengubah state/nonce.
+        let height_before = state.latest_height().unwrap();
+        let view = state
+            .view_contract(&contract, "c", &[2], None, 1_000_000)
+            .unwrap();
+        assert!(view.success());
+        assert_eq!(state.latest_height().unwrap(), height_before);
+
+        // Contract kedua terisolasi storage-nya.
+        let deploy2 = deploy_tx(&sender, &code, &7u64.to_le_bytes(), 0, 2_000_000, 2);
+        state.apply_transfer(&deploy2).unwrap();
+        let contract2 = outcome_of(&state, &deploy2).contract_address.unwrap();
+        assert_ne!(contract, contract2);
+        let view2 = state
+            .view_contract(&contract2, "c", &[2], None, 1_000_000)
+            .unwrap();
+        let value2 = u64::from_le_bytes(
+            hex_decode(view2.return_value.as_deref().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap(),
+        );
+        assert_eq!(value2, 7, "storage contract terisolasi");
+        assert_supply_invariant(&state);
+
+        // Persistensi restart.
+        drop(state);
+        let reopened = State::open(&dir, None).unwrap();
+        let (info, _account) = reopened.contract_info(&contract).unwrap();
+        assert_eq!(info.deployer, sender.address());
+        assert!(!info.storage.is_empty());
+        assert_supply_invariant(&reopened);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn out_of_gas_call_fails_rolls_back_and_charges_fee() {
+        let (dir, mut state, sender, _recipient) = funded_state("contract-oog");
+        let loop_code = wat::parse_str(
+            r#"(module (memory (export "memory") 1)
+                 (func (export "zeles_call") (result i32) (loop (br 0)) (i32.const 0)))"#,
+        )
+        .unwrap();
+        let deploy = deploy_tx(&sender, &loop_code, &[], 5_000_000_000, 1_000_000, 0);
+        state.apply_transfer(&deploy).unwrap();
+        let contract = outcome_of(&state, &deploy).contract_address.unwrap();
+        let balance_before = state.account(sender.address()).unwrap();
+        let call = call_tx(&sender, &contract, "c", &[], 3_000_000_000, 50_000, 1);
+        // Transaksi gagal tetap final di block, bukan error RPC/state.
+        state.apply_transfer(&call).unwrap();
+        let outcome = outcome_of(&state, &call);
+        assert!(!outcome.success());
+        assert_eq!(outcome.error.as_deref(), Some("out of gas"));
+        assert_eq!(outcome.gas_used, 50_000);
+        let balance_after = state.account(sender.address()).unwrap();
+        assert_eq!(balance_after.nonce, balance_before.nonce + 1);
+        // Attached 3 ZEL kembali (rollback), hanya fee terpotong.
+        assert_eq!(
+            balance_before.balance - balance_after.balance,
+            outcome.fee_charged
+        );
+        assert_eq!(state.account(&contract).unwrap().balance, 5_000_000_000);
+        assert_supply_invariant(&state);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn invalid_module_deploy_fails_gracefully() {
+        let (dir, mut state, sender, _recipient) = funded_state("contract-invalid");
+        let illegal = wat::parse_str(
+            r#"(module (import "env" "foo" (func)) (memory (export "memory") 1)
+                 (func (export "zeles_call") (result i32) (i32.const 0)))"#,
+        )
+        .unwrap();
+        let deploy = deploy_tx(&sender, &illegal, &[], 0, 1_000_000, 0);
+        // Mempool menolak sejak awal.
+        assert!(state.validate_tx_for_mempool(&deploy).is_err());
+        // Bila tetap masuk block, outcome gagal rapi dan tidak ada contract.
+        state.apply_transfer(&deploy).unwrap();
+        let outcome = outcome_of(&state, &deploy);
+        assert!(!outcome.success());
+        assert!(state.snapshot().contracts.is_empty());
+        assert_supply_invariant(&state);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn token_accounting_and_insufficient_revert() {
+        let (dir, mut state, sender, recipient) = funded_state("contract-token");
+        let code = wat::parse_str(TOKEN_WAT).unwrap();
+        let deploy = deploy_tx(&sender, &code, &1_000u64.to_le_bytes(), 0, 2_000_000, 0);
+        state.apply_transfer(&deploy).unwrap();
+        let contract = outcome_of(&state, &deploy).contract_address.unwrap();
+        let balance_of = |state: &State, who: &str| -> u64 {
+            let mut args = vec![2u8];
+            args.extend_from_slice(who.as_bytes());
+            let view = state
+                .view_contract(&contract, "t", &args, None, 1_000_000)
+                .unwrap();
+            assert!(view.success(), "{:?}", view.error);
+            u64::from_le_bytes(
+                hex_decode(view.return_value.as_deref().unwrap())
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        assert_eq!(balance_of(&state, sender.address()), 1_000);
+        // Transfer 300 ke recipient.
+        let mut args = vec![1u8];
+        args.extend_from_slice(recipient.address().as_bytes());
+        args.extend_from_slice(&300u64.to_le_bytes());
+        let transfer = call_tx(&sender, &contract, "t", &args, 0, 2_000_000, 1);
+        state.apply_transfer(&transfer).unwrap();
+        assert!(outcome_of(&state, &transfer).success());
+        assert_eq!(balance_of(&state, sender.address()), 700);
+        assert_eq!(balance_of(&state, recipient.address()), 300);
+        // Transfer melebihi saldo revert, saldo tidak berubah.
+        let mut args = vec![1u8];
+        args.extend_from_slice(recipient.address().as_bytes());
+        args.extend_from_slice(&701u64.to_le_bytes());
+        let too_much = call_tx(&sender, &contract, "t", &args, 0, 2_000_000, 2);
+        state.apply_transfer(&too_much).unwrap();
+        assert!(!outcome_of(&state, &too_much).success());
+        assert_eq!(balance_of(&state, sender.address()), 700);
+        assert_eq!(balance_of(&state, recipient.address()), 300);
+        assert_supply_invariant(&state);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn escrow_deposit_release_only_by_deployer() {
+        let (dir, mut state, sender, recipient) = funded_state("contract-escrow");
+        let code = wat::parse_str(ESCROW_WAT).unwrap();
+        // Deploy dengan attached 5 ZEL untuk beneficiary recipient.
+        let deploy = deploy_tx(
+            &sender,
+            &code,
+            recipient.address().as_bytes(),
+            5_000_000_000,
+            2_000_000,
+            0,
+        );
+        state.apply_transfer(&deploy).unwrap();
+        let contract = outcome_of(&state, &deploy).contract_address.unwrap();
+        assert_eq!(state.account(&contract).unwrap().balance, 5_000_000_000);
+        // Status view menunjukkan saldo escrow.
+        let view = state
+            .view_contract(&contract, "e", &[2], None, 1_000_000)
+            .unwrap();
+        assert!(view.success());
+        let escrow_balance = u128::from_le_bytes(
+            hex_decode(view.return_value.as_deref().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap(),
+        );
+        assert_eq!(escrow_balance, 5_000_000_000);
+        // Release oleh bukan deployer gagal (recipient didanai fee dulu).
+        let fund = signed_tx(&sender, &recipient, 1_000_000_000, 1_000, 1);
+        state.apply_transfer(&fund).unwrap();
+        let bad_release = call_tx(&recipient, &contract, "e", &[1], 0, 2_000_000, 0);
+        state.apply_transfer(&bad_release).unwrap();
+        assert!(!outcome_of(&state, &bad_release).success());
+        assert_eq!(state.account(&contract).unwrap().balance, 5_000_000_000);
+        // Release oleh deployer: 5 ZEL ke beneficiary.
+        let release = call_tx(&sender, &contract, "e", &[1], 0, 2_000_000, 2);
+        state.apply_transfer(&release).unwrap();
+        assert!(outcome_of(&state, &release).success());
+        assert_eq!(state.account(&contract).unwrap().balance, 0);
+        // 1 ZEL dana fee + 5 ZEL escrow - fee release gagal.
+        assert_eq!(
+            state.account(recipient.address()).unwrap().balance,
+            1_000_000_000 + 5_000_000_000 - outcome_of(&state, &bad_release).fee_charged
+        );
+        assert_supply_invariant(&state);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

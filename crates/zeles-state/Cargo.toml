@@ -12,7 +12,11 @@ workspace = true
 zeles-types.workspace = true
 zeles-crypto.workspace = true
 zeles-consensus.workspace = true
+zeles-runtime.workspace = true
 redb.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha3.workspace = true
+
+[dev-dependencies]
+wat.workspace = true

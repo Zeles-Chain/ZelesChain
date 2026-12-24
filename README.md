@@ -13,8 +13,8 @@ token native-nya adalah ZELES (ZEL) dengan supply fixed 1.000.000.000 dari
 genesis tanpa mint lagi. Alamat ZELES berawalan `zel` diikuti 68 karakter
 hex.
 
-> **Status: Fase 2 selesai — consensus PoS BFT 4 validator lokal hidup,
-> menuju public testnet.** Proyek ini belum mainnet, belum diaudit, dan
+> **Status: Fase 3 selesai — smart contract WASM hidup di atas consensus
+> PoS BFT 4 validator lokal, menuju public testnet.** Proyek ini belum mainnet, belum diaudit, dan
 > belum aman untuk jaringan publik. Token testnet tidak bernilai dan
 > jaringan testnet dapat di-reset.
 
@@ -35,7 +35,7 @@ crates/            Core Rust: types, crypto, consensus, state, runtime,
                    network, rpc, sdk, contract, node, dan CLI zeles
 packages/sdk-ts/   SDK TypeScript @zeles/sdk
 apps/              Web wallet, faucet, dan explorer (rencana)
-examples/          Contoh smart contract (rencana)
+examples/          Contoh smart contract Rust: counter, token ZRC-20, escrow
 docs/              Arsitektur, roadmap, keputusan, dan branding
 assets/branding/   Logo dan aset branding
 ```
@@ -54,8 +54,10 @@ Fase 1 hidup sebagai devnet single-node dan Fase 2 menambahkan consensus
 PoS BFT 4 validator lokal: proposer bergiliran berbobot stake, prevote dan
 precommit ML-DSA-44, finality minimal 2/3 stake, gossip TCP, mempool,
 staking/delegasi/reward/undelegate, slashing double-sign, jail downtime,
-dan sinkronisasi node baru. Runtime WASM, web wallet, faucet, dan explorer
-belum dibangun. Lihat `docs/roadmap.md` untuk tahapan dan kriteria selesai
+dan sinkronisasi node baru. Fase 3 menambahkan runtime WASM deterministik
+dengan gas metering, host API env v1, pustaka `zeles-contract`, standar
+ZRC-20, dan contoh counter/token/escrow Rust asli. Web wallet, faucet,
+dan explorer belum dibangun. Lihat `docs/roadmap.md` untuk tahapan dan kriteria selesai
 tiap fase, serta `docs/decisions.md` untuk pemisahan keputusan terkunci dan
 parameter draft.
 
@@ -105,6 +107,24 @@ lalu chain tetap berjalan. Perintah staking di CLI: `validators`,
 `staking`, `delegate`, `undelegate`, dan `claim-reward`. Mode consensus
 node memakai `--p2p-listen`, `--peers`, dan `--validator-key`; tanpa kunci
 validator node berjalan sebagai full node.
+
+## Demo Fase 3
+
+Demo smart contract di atas 4 validator (kunci/data hanya di temp;
+membutuhkan target `wasm32-unknown-unknown`):
+
+```bash
+rustup target add wasm32-unknown-unknown
+./scripts/demo-phase3.sh
+```
+
+Demo membangun contoh Rust ke WASM, deploy counter dan increment dari
+dua akun, deploy token ZRC-20 dan transfer, escrow deposit + release,
+view call, call out-of-gas yang gagal rapi tanpa mengubah state, modul
+invalid yang ditolak, restart validator, dan sync full node baru dengan
+state contract. CLI contract: `deploy`, `call`, `view`, `contract`.
+Host API, model gas/fee draft, dan standar ZRC-20 ada di
+`docs/contracts.md`.
 
 ## Lisensi
 

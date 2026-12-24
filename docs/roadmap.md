@@ -46,12 +46,25 @@ Batasan Fase 2: devnet lokal belum diaudit dan belum aman untuk publik.
 Transport P2P belum terenkripsi, belum ada libp2p/discovery, runtime WASM,
 web wallet, faucet, atau explorer.
 
-## Fase 3 — Smart contract WASM
+## Fase 3 — Smart contract WASM ✅ selesai (devnet lokal)
 
-Runtime WASM deterministik, gas metering, `zeles-contract`, standar
-ZRC-20, ZRC-721, dan ZRC-1155, serta contoh counter dan token.
+Runtime WASM deterministik (`wasmi`, fuel/gas metering), host API env v1,
+`zeles-contract`, standar ZRC-20, dan contoh counter, token, serta
+escrow dalam Rust asli yang dikompilasi ke `wasm32-unknown-unknown`.
+Deploy/call/view dari CLI dan SDK, outcome transaksi tercatat, storage
+terisolasi per contract, dan contract immutable.
 
-Selesai bila: contract dapat di-deploy dan dipanggil dari CLI.
+Bukti selesai: `scripts/demo-phase3.sh` menjalankan 4 validator,
+deploy counter (41) lalu increment dari dua akun menjadi 43, deploy
+token ZRC-20 supply 1.000.000 dan transfer 250.000, escrow 5 ZEL
+di-release ke beneficiary, view call membaca state, call out-of-gas
+gagal rapi tanpa mengubah counter, modul invalid ditolak, validator
+restart dan full node baru sync dengan state contract utuh.
+
+Batasan Fase 3: devnet lokal belum diaudit. Cross-contract call sengaja
+ditunda (anti-reentrancy), ZRC-721/ZRC-1155 baru rencana, parameter
+gas/fee/storage deposit masih draft, dan belum ada web wallet, faucet,
+atau explorer.
 
 ## Fase 4 — Produk untuk pengguna dan developer
 

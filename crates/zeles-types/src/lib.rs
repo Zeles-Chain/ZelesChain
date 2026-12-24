@@ -56,6 +56,33 @@ pub const DRAFT_DOUBLE_SIGN_SLASH_BPS: u64 = 500;
 pub const DRAFT_DOWNTIME_JAIL_THRESHOLD: u64 = 10;
 /// DRAFT: batas transaksi per block.
 pub const DRAFT_MAX_TXS_PER_BLOCK: usize = 250;
+/// DRAFT: batas ukuran kode WASM contract (512 KB).
+pub const DRAFT_MAX_CONTRACT_CODE_BYTES: usize = 512 * 1024;
+/// DRAFT: gas maksimum per transaksi contract.
+pub const DRAFT_MAX_GAS_PER_TX: u64 = 10_000_000;
+/// DRAFT: gas maksimum per block.
+pub const DRAFT_MAX_GAS_PER_BLOCK: u64 = 50_000_000;
+/// DRAFT: harga gas dalam base unit per unit gas.
+pub const DRAFT_GAS_PRICE_BASE_UNITS: u128 = 1;
+/// DRAFT: base fee transaksi contract dalam base unit.
+pub const DRAFT_CONTRACT_BASE_FEE_BASE_UNITS: u128 = 1_000;
+/// DRAFT: storage deposit per byte kode contract, dalam base unit.
+/// Deposit terkunci di contract (terakuntansi, tidak dapat ditarik contract).
+pub const DRAFT_STORAGE_DEPOSIT_PER_CODE_BYTE: u128 = 100;
+/// DRAFT: batas memori linear contract dalam byte (16 MiB).
+pub const DRAFT_MAX_CONTRACT_MEMORY_BYTES: usize = 16 * 1024 * 1024;
+/// DRAFT: batas total storage key+value satu contract dalam byte (1 MiB).
+pub const DRAFT_MAX_CONTRACT_STORAGE_BYTES: usize = 1024 * 1024;
+/// DRAFT: batas panjang key storage contract.
+pub const DRAFT_MAX_STORAGE_KEY_BYTES: usize = 256;
+/// DRAFT: batas panjang value storage contract.
+pub const DRAFT_MAX_STORAGE_VALUE_BYTES: usize = 16 * 1024;
+/// DRAFT: batas panjang input/args dan return value contract.
+pub const DRAFT_MAX_CONTRACT_IO_BYTES: usize = 64 * 1024;
+/// Versi host API contract. Import WASM wajib dari modul `zeles`.
+pub const CONTRACT_ENV_VERSION: i32 = 1;
+/// Nama modul import host API contract.
+pub const CONTRACT_ENV_MODULE: &str = "zeles";
 
 /// Domain derivasi alamat dari public key.
 pub const ADDRESS_DOMAIN: &[u8] = b"ZELES-ADDRESS-v1";
@@ -73,6 +100,10 @@ pub const STATE_ROOT_DOMAIN: &[u8] = b"ZELES-STATE-ROOT-v1";
 pub const PROPOSAL_DOMAIN: &[u8] = b"ZELES-PROPOSAL-v1";
 /// Domain payload vote consensus.
 pub const VOTE_DOMAIN: &[u8] = b"ZELES-VOTE-v1";
+/// Domain derivasi alamat contract.
+pub const CONTRACT_ADDRESS_DOMAIN: &[u8] = b"ZELES-CONTRACT-v1";
+/// Domain hash kode contract.
+pub const CONTRACT_CODE_HASH_DOMAIN: &[u8] = b"ZELES-CONTRACT-CODE-v1";
 
 /// Hash SHA3-256 dari gabungan beberapa potongan byte.
 pub fn sha3_256(parts: &[&[u8]]) -> [u8; 32] {
@@ -246,7 +277,12 @@ pub mod u128_string {
 /// `Transfer` adalah format Fase 1. Jenis staking Fase 2 memakai amplop
 /// transaksi yang sama agar nonce, fee, dan verifikasi ML-DSA tetap satu
 /// jalur; field `to` berisi alamat validator untuk delegate/undelegate dan
-/// alamat pengirim sendiri untuk claim reward.
+/// alamat pengirim sendiri untuk claim reward. Fase 3 menambah deploy/call
+/// contract: `to` berisi alamat pengirim sendiri untuk deploy (alamat
+/// contract diturunkan deterministik) dan alamat contract untuk call;
+/// `amount` adalah ZEL yang dilampirkan (attached value), `fee` adalah
+/// batas fee maksimum (base fee + gas), sisa gas yang tidak terpakai
+/// dikembalikan ke pengirim.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TxKind {
@@ -255,6 +291,8 @@ pub enum TxKind {
     Delegate,
     Undelegate,
     ClaimReward,
+    DeployContract,
+    CallContract,
 }
 
 impl TxKind {
@@ -264,6 +302,8 @@ impl TxKind {
             TxKind::Delegate => "delegate",
             TxKind::Undelegate => "undelegate",
             TxKind::ClaimReward => "claim_reward",
+            TxKind::DeployContract => "deploy_contract",
+            TxKind::CallContract => "call_contract",
         }
     }
 }
@@ -286,6 +326,22 @@ pub struct TransferTx {
     pub nonce: u64,
     pub public_key: String,
     pub signature: String,
+    /// Kode WASM (hex) untuk deploy contract.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract_code: Option<String>,
+    /// Argumen init/call (hex dari byte, konvensi JSON) untuk contract.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract_args: Option<String>,
+    /// Nama method untuk call contract.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    /// Batas gas untuk deploy/call contract.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub gas_limit: u64,
+}
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 
 impl TransferTx {
@@ -321,7 +377,72 @@ impl TransferTx {
             nonce,
             public_key: String::new(),
             signature: String::new(),
+            contract_code: None,
+            contract_args: None,
+            method: None,
+            gas_limit: 0,
         }
+    }
+
+    /// Transaksi deploy contract belum ditandatangani. `amount` adalah
+    /// attached deposit awal contract, `fee` batas fee maksimum.
+    #[allow(clippy::too_many_arguments)]
+    pub fn unsigned_deploy(
+        chain_id: impl Into<String>,
+        from: impl Into<String>,
+        code: &[u8],
+        init_args: &[u8],
+        attached: u128,
+        max_fee: u128,
+        gas_limit: u64,
+        nonce: u64,
+    ) -> Self {
+        let from = from.into();
+        let mut tx = Self::unsigned_kind(
+            TxKind::DeployContract,
+            chain_id,
+            from.clone(),
+            from,
+            attached,
+            max_fee,
+            nonce,
+        );
+        tx.contract_code = Some(hex_encode(code));
+        tx.contract_args = Some(hex_encode(init_args));
+        tx.gas_limit = gas_limit;
+        tx
+    }
+
+    /// Transaksi call contract belum ditandatangani.
+    #[allow(clippy::too_many_arguments)]
+    pub fn unsigned_call(
+        chain_id: impl Into<String>,
+        from: impl Into<String>,
+        contract: impl Into<String>,
+        method: impl Into<String>,
+        args: &[u8],
+        attached: u128,
+        max_fee: u128,
+        gas_limit: u64,
+        nonce: u64,
+    ) -> Self {
+        let mut tx = Self::unsigned_kind(
+            TxKind::CallContract,
+            chain_id,
+            from,
+            contract,
+            attached,
+            max_fee,
+            nonce,
+        );
+        tx.method = Some(method.into());
+        tx.contract_args = Some(hex_encode(args));
+        tx.gas_limit = gas_limit;
+        tx
+    }
+
+    pub fn is_contract_tx(&self) -> bool {
+        matches!(self.kind, TxKind::DeployContract | TxKind::CallContract)
     }
 
     /// Payload kanonis yang ditandatangani.
@@ -353,6 +474,26 @@ impl TransferTx {
         payload.extend_from_slice(&self.amount.to_le_bytes());
         payload.extend_from_slice(&self.fee.to_le_bytes());
         payload.extend_from_slice(&self.nonce.to_le_bytes());
+        if self.is_contract_tx() {
+            // Field contract ikut ditandatangani lewat hash-nya agar kode,
+            // args, method, dan gas limit tidak dapat diubah setelah sign.
+            payload.extend_from_slice(&self.gas_limit.to_le_bytes());
+            let method = self.method.as_deref().unwrap_or("");
+            payload.extend_from_slice(&(method.len() as u32).to_le_bytes());
+            payload.extend_from_slice(method.as_bytes());
+            let code = match &self.contract_code {
+                Some(hex) => hex_decode(hex)
+                    .ok_or_else(|| "contract_code bukan hex kecil yang valid".to_string())?,
+                None => Vec::new(),
+            };
+            payload.extend_from_slice(&sha3_256(&[CONTRACT_CODE_HASH_DOMAIN, &code]));
+            let args = match &self.contract_args {
+                Some(hex) => hex_decode(hex)
+                    .ok_or_else(|| "contract_args bukan hex kecil yang valid".to_string())?,
+                None => Vec::new(),
+            };
+            payload.extend_from_slice(&sha3_256(&[b"ZELES-CONTRACT-ARGS-v1", &args]));
+        }
         payload.extend_from_slice(&public_key);
         Ok(payload)
     }
@@ -613,6 +754,95 @@ impl DoubleSignEvidence {
     }
 }
 
+/// Hash kode contract (hex SHA3-256 domain-separated).
+pub fn contract_code_hash(code: &[u8]) -> String {
+    hex_encode(&sha3_256(&[CONTRACT_CODE_HASH_DOMAIN, code]))
+}
+
+/// Alamat contract deterministik dari chain, deployer, nonce deploy, dan
+/// hash kode. Contract immutable: alamat ini tidak pernah menunjuk kode lain.
+pub fn contract_address(
+    chain_id: &str,
+    deployer: &str,
+    nonce: u64,
+    code_hash_hex: &str,
+) -> Option<String> {
+    let deployer_bytes = parse_address(deployer)?;
+    let code_hash = hex_decode(code_hash_hex)?;
+    let digest = sha3_256(&[
+        CONTRACT_ADDRESS_DOMAIN,
+        &(chain_id.len() as u32).to_le_bytes(),
+        chain_id.as_bytes(),
+        &deployer_bytes,
+        &nonce.to_le_bytes(),
+        &code_hash,
+    ]);
+    Some(address_from_digest(&digest))
+}
+
+/// State contract yang tersimpan di chain. Kode immutable sejak deploy;
+/// tidak ada jalur upgrade diam-diam di protokol Fase 3.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContractInfo {
+    pub address: String,
+    /// Kode WASM sebagai hex kecil.
+    pub code: String,
+    pub code_hash: String,
+    pub deployer: String,
+    pub created_height: u64,
+    /// Storage key-value terisolasi per contract; key dan value hex.
+    #[serde(default)]
+    pub storage: std::collections::BTreeMap<String, String>,
+    /// Storage deposit terkunci (base unit), terakuntansi dalam supply.
+    #[serde(with = "u128_string", default)]
+    pub storage_deposit: u128,
+}
+
+impl ContractInfo {
+    pub fn code_bytes(&self) -> Option<Vec<u8>> {
+        hex_decode(&self.code)
+    }
+    /// Total byte storage (key+value) untuk batas draft.
+    pub fn storage_bytes(&self) -> usize {
+        self.storage
+            .iter()
+            .map(|(k, v)| k.len() / 2 + v.len() / 2)
+            .sum()
+    }
+}
+
+/// Hasil eksekusi transaksi contract yang masuk block.
+///
+/// Transaksi contract yang gagal (trap/out-of-gas/revert) tetap final di
+/// block: nonce dan fee gas terpakai tetap terpotong, tetapi perubahan
+/// state contract dan attached value di-rollback atomik.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TxOutcome {
+    /// "success" atau "failed".
+    pub status: String,
+    pub gas_used: u64,
+    #[serde(with = "u128_string")]
+    pub fee_charged: u128,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract_address: Option<String>,
+    /// Return value contract sebagai hex (konvensi JSON untuk contoh Rust).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub return_value: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logs: Vec<String>,
+    /// Event contract (string JSON) sesuai urutan emisi.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl TxOutcome {
+    pub fn success(&self) -> bool {
+        self.status == "success"
+    }
+}
+
 /// Konfigurasi genesis. Total alokasi wajib tepat total supply base unit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GenesisConfig {
@@ -752,10 +982,6 @@ pub struct Block {
     /// Precommit quorum. Tidak ikut hash block (vote menandatangani hash).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub precommits: Vec<Vote>,
-}
-
-fn is_zero_u64(value: &u64) -> bool {
-    *value == 0
 }
 
 impl Block {
@@ -903,6 +1129,18 @@ mod tests {
             params: ChainParams::default(),
         };
         assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn contract_address_is_deterministic_and_valid() {
+        let deployer = sample_address();
+        let hash = contract_code_hash(b"\0asm fake");
+        let a = contract_address(DRAFT_TESTNET_CHAIN_ID, &deployer, 3, &hash).unwrap();
+        let b = contract_address(DRAFT_TESTNET_CHAIN_ID, &deployer, 3, &hash).unwrap();
+        let c = contract_address(DRAFT_TESTNET_CHAIN_ID, &deployer, 4, &hash).unwrap();
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert!(is_valid_address(&a));
     }
 
     #[test]

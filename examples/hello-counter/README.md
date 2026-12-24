@@ -1,14 +1,16 @@
 # Contoh: hello-counter
 
-Rencana contoh smart contract pertama ZELES: counter sederhana dalam Rust
-yang dikompilasi ke WASM.
+Counter Rust pertama ZELES, dikompilasi ke WASM dan dijalankan runtime
+Fase 3. Init args `{"initial":41}`, method `increment` (`{"by":1}`),
+`get`/`value` (view), dan `reset` (hanya deployer).
 
-Status: **belum dibangun** dan sengaja tidak dimasukkan ke Cargo workspace
-sampai runtime WASM dan `zeles-contract` tersedia (Fase 3).
+```bash
+rustup target add wasm32-unknown-unknown
+cargo build --release --target wasm32-unknown-unknown \
+  --manifest-path examples/hello-counter/Cargo.toml
+zeles deploy --key a.sk \
+  --wasm examples/hello-counter/target/wasm32-unknown-unknown/release/hello_counter.wasm \
+  --init-args '{"initial":41}'
+```
 
-Contoh ini nanti menunjukkan:
-
-- Inisialisasi contract dan penyimpanan nilai counter.
-- Method `bump` untuk menambah nilai dan `value` untuk membaca.
-- Event saat nilai berubah.
-- Deploy dan call dari CLI `zeles`, lalu verifikasi source di explorer.
+Lihat `docs/contracts.md` dan `scripts/demo-phase3.sh`.

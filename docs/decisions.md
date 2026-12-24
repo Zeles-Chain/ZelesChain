@@ -61,6 +61,37 @@ dari usulan draft yang masih dapat berubah.
 - **Snapshot state JSON di redb** untuk penerapan block atomik di devnet.
   Public testnet membutuhkan storage trie dan pruning yang sebenarnya.
 
+## Pilihan implementasi Fase 3
+
+- **Engine WASM: `wasmi` 2 (interpreter pure Rust), bukan Wasmtime JIT.**
+  Alasan: eksekusi deterministik antar-node tanpa JIT, fuel metering per
+  instruksi, permukaan audit lebih kecil untuk devnet, dan profil
+  `deterministic` mengkanonikkan NaN. Kompilasi eager dipakai agar fuel
+  tidak bergantung riwayat eksekusi node; modul terkompilasi di-cache
+  berdasarkan hash kode. Feature `auto-dispatch` wajib aktif: tanpa itu
+  dispatch portabel dapat overflow stack pada loop panjang sebelum fuel
+  habis (ditemukan saat test). Konsekuensi: performa interpreter lebih
+  rendah daripada JIT; pilihan engine ditinjau lagi sebelum public
+  testnet berdasarkan benchmark.
+- **Float diizinkan dengan kanonisasi NaN**, karena std Rust untuk
+  `wasm32-unknown-unknown` memancarkan instruksi float. SIMD,
+  relaxed-SIMD, multi-memory, memory64, tail-call, extended-const,
+  custom page sizes, dan wide-arithmetic dinonaktifkan; start function
+  dilarang.
+- **Host API env v1 berversioning** lewat modul import `zeles` dan
+  `env_version`. Input call adalah `method + 0x00 + args` (args contoh
+  resmi JSON) agar dispatch murah dan tidak ambigu.
+- **Cross-contract call ditunda secara eksplisit.** Tidak ada host
+  function pemanggil contract lain di env v1, jadi reentrancy tidak
+  mungkin. Transfer ZEL keluar tidak menjalankan kode penerima.
+- **Contract immutable** dan alamat deterministik dari chain ID,
+  deployer, nonce, dan hash kode. Tidak ada upgrade diam-diam.
+- **Kegagalan eksekusi tetap final di block** (nonce + base fee + gas
+  terpakai terpotong, rollback atomik), mengikuti model chain smart
+  contract umumnya dan mencegah proposer menyensor transaksi gagal.
+- **Contoh contract di luar Cargo workspace utama** agar CI tidak
+  membutuhkan target wasm32; demo Fase 3 membangunnya dari source.
+
 ## Draft (belum final)
 
 - Chain ID testnet `zeles-testnet-1`.
@@ -75,6 +106,15 @@ dari usulan draft yang masih dapat berubah.
 - Jail downtime: melewatkan 10 block berturut-turut sebagai proposer.
 - Self-bond validator mainnet awal 100.000 ZEL.
 - Batas ukuran code contract 512 KB.
+- Gas contract: maksimum 10.000.000 per transaksi dan 50.000.000 per
+  block; harga gas 1 base unit; base fee contract 1.000 base unit;
+  biaya host function dasar 100 + 1/byte, SHA3-256 500, verifikasi
+  ML-DSA 50.000.
+- Storage deposit contract 100 base unit per byte kode; batas memori
+  contract 16 MiB, total storage 1 MiB, key 256 byte, value 16 KiB,
+  input/return 64 KiB.
+- Kedalaman cross-contract call: belum ada (fitur ditunda); parameter
+  kedalaman ditentukan saat fitur dirancang.
 - Batas saldo untuk klaim faucet umum 50 testnet ZEL.
 - Jumlah validator per fase pada roadmap.
 

@@ -1,7 +1,6 @@
-//! SDK Rust ZELES: klien RPC, file kunci, transfer, dan staking bertanda
-//! tangan lokal. CLI `zeles` memakai crate ini agar logika tidak duplikat.
-//!
-//! Contract dan faucet menyusul pada fase berikutnya.
+//! SDK Rust ZELES: klien RPC, file kunci, transfer, staking, dan contract
+//! (deploy/call/view) bertanda tangan lokal. CLI `zeles` memakai crate ini
+//! agar logika tidak duplikat. Faucet menyusul pada fase berikutnya.
 
 use serde::Deserialize;
 use std::fmt;
@@ -11,8 +10,18 @@ use std::path::Path;
 use std::time::Duration;
 use zeles_crypto::KeypairZeles;
 use zeles_types::{
-    hex_decode, hex_encode, DoubleSignEvidence, TransferTx, TxKind, DRAFT_TESTNET_CHAIN_ID,
+    hex_decode, hex_encode, DoubleSignEvidence, TransferTx, TxKind, TxOutcome,
+    DRAFT_CONTRACT_BASE_FEE_BASE_UNITS, DRAFT_GAS_PRICE_BASE_UNITS, DRAFT_TESTNET_CHAIN_ID,
 };
+
+/// Gas limit default SDK/CLI untuk deploy/call contract (draft).
+pub const DRAFT_DEFAULT_GAS_LIMIT: u64 = 2_000_000;
+
+/// Fee maksimum contract: base fee + gas_limit * harga gas (draft).
+/// Sisa gas yang tidak terpakai dikembalikan chain ke pengirim.
+pub fn contract_max_fee(gas_limit: u64) -> u128 {
+    DRAFT_CONTRACT_BASE_FEE_BASE_UNITS + gas_limit as u128 * DRAFT_GAS_PRICE_BASE_UNITS
+}
 
 /// Nama chain yang dilayani crate ini.
 pub const CHAIN_NAME: &str = zeles_types::CHAIN_NAME;
@@ -71,6 +80,9 @@ pub struct SubmitResult {
     pub height: Option<u64>,
     #[serde(default)]
     pub block_hash: Option<String>,
+    /// Outcome eksekusi untuk transaksi contract.
+    #[serde(default)]
+    pub outcome: Option<TxOutcome>,
 }
 
 /// Klien RPC HTTP JSON ZELES.
@@ -211,6 +223,9 @@ impl Client {
                             .get("block_hash")
                             .and_then(|v| v.as_str())
                             .map(str::to_string),
+                        outcome: value
+                            .get("outcome")
+                            .and_then(|v| serde_json::from_value(v.clone()).ok()),
                     });
                 }
                 Err(error) => {
@@ -313,6 +328,115 @@ impl Client {
     /// `GET /staking/{address}` sebagai JSON mentah.
     pub fn staking(&self, address: &str) -> Result<serde_json::Value> {
         self.request("GET", &format!("/staking/{address}"), None)
+    }
+
+    /// Deploy contract WASM. `init_args` adalah byte args init (contoh
+    /// resmi: JSON). Alamat contract ada di `outcome.contract_address`
+    /// setelah final.
+    #[allow(clippy::too_many_arguments)]
+    pub fn deploy_contract(
+        &self,
+        keypair: &KeypairZeles,
+        code: &[u8],
+        init_args: &[u8],
+        attached_base_units: u128,
+        gas_limit: u64,
+        max_fee_base_units: u128,
+    ) -> Result<SubmitResult> {
+        // Retry nonce: node RPC dapat tertinggal satu block dari node
+        // tempat transaksi sebelumnya final.
+        for attempt in 0..5 {
+            let health = self.health()?;
+            let account = self.balance(keypair.address())?;
+            let mut tx = TransferTx::unsigned_deploy(
+                health.chain_id,
+                keypair.address(),
+                code,
+                init_args,
+                attached_base_units,
+                max_fee_base_units,
+                gas_limit,
+                account.nonce,
+            );
+            keypair
+                .sign_tx(&mut tx)
+                .map_err(|error| SdkError(error.to_string()))?;
+            match self.submit_and_wait(&tx) {
+                Ok(result) => return Ok(result),
+                Err(error) if attempt < 4 && error.0.contains("nonce") => {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!("loop retry nonce selalu return")
+    }
+
+    /// Call method contract dengan args byte (contoh resmi: JSON).
+    #[allow(clippy::too_many_arguments)]
+    pub fn call_contract(
+        &self,
+        keypair: &KeypairZeles,
+        contract: &str,
+        method: &str,
+        args: &[u8],
+        attached_base_units: u128,
+        gas_limit: u64,
+        max_fee_base_units: u128,
+    ) -> Result<SubmitResult> {
+        for attempt in 0..5 {
+            let health = self.health()?;
+            let account = self.balance(keypair.address())?;
+            let mut tx = TransferTx::unsigned_call(
+                health.chain_id,
+                keypair.address(),
+                contract,
+                method,
+                args,
+                attached_base_units,
+                max_fee_base_units,
+                gas_limit,
+                account.nonce,
+            );
+            keypair
+                .sign_tx(&mut tx)
+                .map_err(|error| SdkError(error.to_string()))?;
+            match self.submit_and_wait(&tx) {
+                Ok(result) => return Ok(result),
+                Err(error) if attempt < 4 && error.0.contains("nonce") => {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!("loop retry nonce selalu return")
+    }
+
+    /// `GET /contract/{address}` sebagai JSON mentah.
+    pub fn contract_info(&self, address: &str) -> Result<serde_json::Value> {
+        self.request("GET", &format!("/contract/{address}"), None)
+    }
+
+    /// View call read-only. `args` adalah JSON mentah argumen.
+    pub fn view_contract(
+        &self,
+        address: &str,
+        method: &str,
+        args: &[u8],
+    ) -> Result<serde_json::Value> {
+        let args_json: serde_json::Value = if args.is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::from_slice(args)
+                .map_err(|error| SdkError(format!("args view bukan JSON valid: {error}")))?
+        };
+        let body = serde_json::json!({
+            "method": method,
+            "args": args_json,
+            "gas_limit": DRAFT_DEFAULT_GAS_LIMIT,
+        })
+        .to_string();
+        self.request("POST", &format!("/contract/{address}/view"), Some(&body))
     }
 
     /// `POST /evidence` bukti double-sign.

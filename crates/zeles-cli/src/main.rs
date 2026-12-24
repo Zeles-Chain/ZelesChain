@@ -1,15 +1,17 @@
-//! CLI `zeles`: kunci, health, saldo, transfer, dan staking devnet.
-//!
-//! Deploy contract dan klaim faucet menyusul pada fase berikutnya.
+//! CLI `zeles`: kunci, health, saldo, transfer, staking, dan contract
+//! (deploy/call/view) devnet. Klaim faucet menyusul pada fase berikutnya.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 use zeles_crypto::KeypairZeles;
-use zeles_sdk::{load_key_file, save_key_file, Client, DRAFT_DEFAULT_RPC};
+use zeles_sdk::{
+    contract_max_fee, load_key_file, save_key_file, Client, SubmitResult, DRAFT_DEFAULT_GAS_LIMIT,
+    DRAFT_DEFAULT_RPC,
+};
 use zeles_types::{format_zel_amount, parse_zel_amount, DoubleSignEvidence, Vote, VoteKind};
 
 fn usage() -> &'static str {
-    "Penggunaan:\n  zeles key new <file.sk>\n  zeles key address <file.sk>\n  zeles key show <file.sk>\n  zeles health [--rpc URL]\n  zeles balance <zel...> [--rpc URL]\n  zeles transfer --key <file.sk> --to <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles validators [--rpc URL]\n  zeles staking <zel...> [--rpc URL]\n  zeles delegate --key <file.sk> --validator <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles undelegate --key <file.sk> --validator <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles claim-reward --key <file.sk> --validator <zel...> [--fee <ZEL>] [--rpc URL]\n  zeles test-double-sign --key <file.sk> [--rpc URL]  (TEST ONLY)\n  zeles --version"
+    "Penggunaan:\n  zeles key new <file.sk>\n  zeles key address <file.sk>\n  zeles key show <file.sk>\n  zeles health [--rpc URL]\n  zeles balance <zel...> [--rpc URL]\n  zeles transfer --key <file.sk> --to <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles validators [--rpc URL]\n  zeles staking <zel...> [--rpc URL]\n  zeles delegate --key <file.sk> --validator <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles undelegate --key <file.sk> --validator <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles claim-reward --key <file.sk> --validator <zel...> [--fee <ZEL>] [--rpc URL]\n  zeles deploy --key <file.sk> --wasm <file.wasm> [--init-args '<JSON>'] [--attached <ZEL>] [--gas N] [--fee <ZEL>] [--rpc URL]\n  zeles call --key <file.sk> --contract <zel...> --method <nama> [--args '<JSON>'] [--attached <ZEL>] [--gas N] [--fee <ZEL>] [--rpc URL]\n  zeles view --contract <zel...> --method <nama> [--args '<JSON>'] [--rpc URL]\n  zeles contract <zel...> [--rpc URL]\n  zeles test-double-sign --key <file.sk> [--rpc URL]  (TEST ONLY)\n  zeles --version"
 }
 
 fn flag(args: &[String], name: &str) -> Option<String> {
@@ -23,6 +25,55 @@ fn rpc_client(args: &[String]) -> Result<Client, String> {
         .or_else(|| std::env::var("ZELES_RPC").ok())
         .unwrap_or_else(|| DRAFT_DEFAULT_RPC.to_string());
     Client::new(url).map_err(|error| error.to_string())
+}
+
+fn print_outcome(result: &SubmitResult) {
+    println!("tx_id: {}", result.tx_id);
+    println!("height: {}", result.height.unwrap_or(0));
+    if let Some(outcome) = &result.outcome {
+        println!("status: {}", outcome.status);
+        println!("gas_used: {}", outcome.gas_used);
+        println!(
+            "fee_charged: {} ZEL ({} base unit)",
+            format_zel_amount(outcome.fee_charged),
+            outcome.fee_charged
+        );
+        if let Some(address) = &outcome.contract_address {
+            println!("contract_address: {address}");
+        }
+        if let Some(return_value) = &outcome.return_value {
+            if let Some(bytes) = zeles_types::hex_decode(return_value) {
+                if let Ok(text) = String::from_utf8(bytes) {
+                    if !text.is_empty() {
+                        println!("return: {text}");
+                    }
+                }
+            }
+        }
+        for event in &outcome.events {
+            println!("event: {event}");
+        }
+        for log in &outcome.logs {
+            println!("log: {log}");
+        }
+        if let Some(error) = &outcome.error {
+            println!("error: {error}");
+        }
+    }
+}
+
+fn gas_and_fee(args: &[String]) -> Result<(u64, u128), String> {
+    let gas: u64 = match flag(args, "--gas") {
+        Some(text) => text
+            .parse()
+            .map_err(|_| format!("--gas tidak valid: {text}"))?,
+        None => DRAFT_DEFAULT_GAS_LIMIT,
+    };
+    let fee = match flag(args, "--fee") {
+        Some(text) => parse_zel_amount(&text).map_err(|error| error.to_string())?,
+        None => contract_max_fee(gas),
+    };
+    Ok((gas, fee))
 }
 
 fn run() -> Result<(), String> {
@@ -213,6 +264,100 @@ fn run() -> Result<(), String> {
             println!("Reward dari validator {validator} di-claim");
             println!("tx_id: {}", result.tx_id);
             println!("height: {}", result.height.unwrap_or(0));
+            Ok(())
+        }
+        Some("deploy") => {
+            let key_path = flag(&args, "--key")
+                .map(PathBuf::from)
+                .ok_or_else(|| format!("--key wajib diisi\n{}", usage()))?;
+            let wasm_path = flag(&args, "--wasm")
+                .map(PathBuf::from)
+                .ok_or_else(|| format!("--wasm wajib diisi\n{}", usage()))?;
+            let code = std::fs::read(&wasm_path)
+                .map_err(|error| format!("gagal membaca {}: {error}", wasm_path.display()))?;
+            let init_args = flag(&args, "--init-args").unwrap_or_else(|| "{}".to_string());
+            let attached =
+                parse_zel_amount(&flag(&args, "--attached").unwrap_or_else(|| "0".to_string()))
+                    .map_err(|error| error.to_string())?;
+            let (gas, fee) = gas_and_fee(&args)?;
+            let keypair = load_key_file(&key_path).map_err(|error| error.to_string())?;
+            let client = rpc_client(&args)?;
+            let result = client
+                .deploy_contract(&keypair, &code, init_args.as_bytes(), attached, gas, fee)
+                .map_err(|error| error.to_string())?;
+            println!(
+                "Deploy contract {} byte dari {} (attached {} ZEL, gas limit {gas})",
+                code.len(),
+                keypair.address(),
+                format_zel_amount(attached)
+            );
+            print_outcome(&result);
+            if result.outcome.as_ref().map(|o| o.success()) == Some(false) {
+                return Err("deploy contract gagal (lihat outcome di atas)".into());
+            }
+            Ok(())
+        }
+        Some("call") => {
+            let key_path = flag(&args, "--key")
+                .map(PathBuf::from)
+                .ok_or_else(|| format!("--key wajib diisi\n{}", usage()))?;
+            let contract = flag(&args, "--contract")
+                .ok_or_else(|| format!("--contract wajib diisi\n{}", usage()))?;
+            let method = flag(&args, "--method")
+                .ok_or_else(|| format!("--method wajib diisi\n{}", usage()))?;
+            let call_args = flag(&args, "--args").unwrap_or_else(|| "{}".to_string());
+            let attached =
+                parse_zel_amount(&flag(&args, "--attached").unwrap_or_else(|| "0".to_string()))
+                    .map_err(|error| error.to_string())?;
+            let (gas, fee) = gas_and_fee(&args)?;
+            let keypair = load_key_file(&key_path).map_err(|error| error.to_string())?;
+            let client = rpc_client(&args)?;
+            let result = client
+                .call_contract(
+                    &keypair,
+                    &contract,
+                    &method,
+                    call_args.as_bytes(),
+                    attached,
+                    gas,
+                    fee,
+                )
+                .map_err(|error| error.to_string())?;
+            println!("Call {method} pada contract {contract}");
+            print_outcome(&result);
+            if result.outcome.as_ref().map(|o| o.success()) == Some(false) {
+                return Err("call contract gagal (lihat outcome di atas)".into());
+            }
+            Ok(())
+        }
+        Some("view") => {
+            let contract = flag(&args, "--contract")
+                .ok_or_else(|| format!("--contract wajib diisi\n{}", usage()))?;
+            let method = flag(&args, "--method")
+                .ok_or_else(|| format!("--method wajib diisi\n{}", usage()))?;
+            let view_args = flag(&args, "--args").unwrap_or_else(|| "{}".to_string());
+            let client = rpc_client(&args)?;
+            let value = client
+                .view_contract(&contract, &method, view_args.as_bytes())
+                .map_err(|error| error.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&value).unwrap_or_default()
+            );
+            Ok(())
+        }
+        Some("contract") => {
+            let address = args
+                .get(1)
+                .ok_or_else(|| format!("alamat contract wajib diisi\n{}", usage()))?;
+            let client = rpc_client(&args)?;
+            let value = client
+                .contract_info(address)
+                .map_err(|error| error.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&value).unwrap_or_default()
+            );
             Ok(())
         }
         Some("test-double-sign") => {

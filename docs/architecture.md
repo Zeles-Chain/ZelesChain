@@ -105,6 +105,43 @@ Consensus PoS BFT devnet lokal sudah hidup dengan 4 validator:
   reward, dan block final tersimpan di `redb`; validator restart dapat
   catch-up dan full node baru memverifikasi finality saat sync.
 
-Batasan Fase 2: devnet lokal belum diaudit, belum ada runtime WASM, web
-wallet, faucet, explorer, rate limit RPC, enkripsi P2P, atau perlindungan
-DoS yang layak publik.
+Batasan Fase 2: devnet lokal belum diaudit, belum ada web wallet,
+faucet, explorer, rate limit RPC, enkripsi P2P, atau perlindungan DoS
+yang layak publik.
+
+## Status implementasi Fase 3
+
+Smart contract WASM hidup di atas consensus Fase 2:
+
+- **Runtime** `zeles-runtime` memakai interpreter `wasmi` 2 dengan fuel
+  metering dan kompilasi eager agar gas identik di semua node. Fitur
+  nondeterministik (SIMD, multi-memory, memory64, tail-call, dan
+  sejenisnya) dinonaktifkan; float hanya dengan kanonisasi NaN profil
+  deterministic. Modul terkompilasi di-cache per node agar validator
+  tidak mengompilasi ulang pada setiap proposal/preview.
+- **Host API env v1** (modul import `zeles`): input/result, caller,
+  alamat contract, block height, attached value, saldo contract, storage
+  key-value terisolasi, log/event, transfer ZEL keluar, precompile
+  SHA3-256 dan verifikasi ML-DSA-44, serta panic. Tidak ada filesystem,
+  jaringan, clock acak, atau randomness.
+- **Transaksi contract**: deploy (kode + init args + attached) dengan
+  alamat deterministik dan call (method + args + attached + gas limit)
+  masuk mempool, gossip, dan block consensus yang sama dengan transfer
+  dan staking. Fee predictable draft: base fee + gas terpakai, sisa fee
+  maksimum dikembalikan. Kegagalan eksekusi tetap final (nonce + fee
+  terpotong) dengan rollback state atomik.
+- **Storage contract** persisten di snapshot `redb` yang sama, ikut
+  state root, selamat restart, dan ikut sync node baru lewat block
+  final. Contract immutable; storage deposit draft terkunci dan
+  terakuntansi sehingga invariant supply tetap tepat 1 miliar ZEL.
+- **Keamanan**: validasi modul/import/ukuran saat deploy, batas memori
+  dan storage, dan cross-contract call yang sengaja ditunda sehingga
+  reentrancy tidak mungkin di env v1.
+- **Developer**: pustaka `zeles-contract`, contoh Rust counter, token
+  ZRC-20, dan escrow di `examples/`, CLI `deploy`/`call`/`view`/
+  `contract`, SDK Rust deploy/call/view, RPC `GET /contract/{address}`
+  dan `POST /contract/{address}/view`. Detail di `docs/contracts.md`.
+
+Batasan Fase 3: devnet lokal belum diaudit, belum ada cross-contract
+call, ZRC-721/ZRC-1155, verifikasi source explorer, web wallet, faucet,
+explorer, rate limit RPC, enkripsi P2P, atau storage trie/pruning.

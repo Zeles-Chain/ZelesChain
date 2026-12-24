@@ -21,3 +21,4 @@ dist/
 /data/
 *.redb
 genesis.local.json
+examples/*/target/
