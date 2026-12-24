@@ -46,6 +46,17 @@ pub const DRAFT_BLOCK_TIME_SECS: u64 = 2;
 pub const DRAFT_TOTAL_SUPPLY_BASE_UNITS: u128 =
     TOTAL_SUPPLY_ZEL as u128 * 10u128.pow(DRAFT_TOKEN_DECIMALS as u32);
 
+/// DRAFT: masa unbonding delegasi dalam detik (14 hari).
+pub const DRAFT_UNBONDING_SECS: u64 = 14 * 24 * 60 * 60;
+/// DRAFT: bagian fee untuk reward validator/delegator dalam basis point.
+pub const DRAFT_FEE_REWARD_BPS: u64 = 8_000;
+/// DRAFT: slashing double-sign dalam basis point dari total stake validator.
+pub const DRAFT_DOUBLE_SIGN_SLASH_BPS: u64 = 500;
+/// DRAFT: jumlah block berturut-turut yang dilewatkan proposer sebelum jail.
+pub const DRAFT_DOWNTIME_JAIL_THRESHOLD: u64 = 10;
+/// DRAFT: batas transaksi per block.
+pub const DRAFT_MAX_TXS_PER_BLOCK: usize = 250;
+
 /// Domain derivasi alamat dari public key.
 pub const ADDRESS_DOMAIN: &[u8] = b"ZELES-ADDRESS-v1";
 /// Domain checksum alamat.
@@ -58,6 +69,10 @@ pub const TX_ID_DOMAIN: &[u8] = b"ZELES-TX-ID-v1";
 pub const BLOCK_HASH_DOMAIN: &[u8] = b"ZELES-BLOCK-v1";
 /// Domain state root.
 pub const STATE_ROOT_DOMAIN: &[u8] = b"ZELES-STATE-ROOT-v1";
+/// Domain payload proposal consensus.
+pub const PROPOSAL_DOMAIN: &[u8] = b"ZELES-PROPOSAL-v1";
+/// Domain payload vote consensus.
+pub const VOTE_DOMAIN: &[u8] = b"ZELES-VOTE-v1";
 
 /// Hash SHA3-256 dari gabungan beberapa potongan byte.
 pub fn sha3_256(parts: &[&[u8]]) -> [u8; 32] {
@@ -226,13 +241,42 @@ pub mod u128_string {
     }
 }
 
-/// Transaksi transfer native ZEL (Fase 1).
+/// Jenis transaksi native ZELES.
+///
+/// `Transfer` adalah format Fase 1. Jenis staking Fase 2 memakai amplop
+/// transaksi yang sama agar nonce, fee, dan verifikasi ML-DSA tetap satu
+/// jalur; field `to` berisi alamat validator untuk delegate/undelegate dan
+/// alamat pengirim sendiri untuk claim reward.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TxKind {
+    #[default]
+    Transfer,
+    Delegate,
+    Undelegate,
+    ClaimReward,
+}
+
+impl TxKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TxKind::Transfer => "transfer",
+            TxKind::Delegate => "delegate",
+            TxKind::Undelegate => "undelegate",
+            TxKind::ClaimReward => "claim_reward",
+        }
+    }
+}
+
+/// Transaksi native ZEL.
 ///
 /// `amount` dan `fee` dalam base unit. `public_key` dan `signature` adalah
 /// hex kecil dari byte ML-DSA-44 (public key 1.312 byte, signature 2.420 byte).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransferTx {
     pub chain_id: String,
+    #[serde(default)]
+    pub kind: TxKind,
     pub from: String,
     pub to: String,
     #[serde(with = "u128_string")]
@@ -254,8 +298,22 @@ impl TransferTx {
         fee: u128,
         nonce: u64,
     ) -> Self {
+        Self::unsigned_kind(TxKind::Transfer, chain_id, from, to, amount, fee, nonce)
+    }
+
+    /// Transaksi jenis tertentu yang belum ditandatangani.
+    pub fn unsigned_kind(
+        kind: TxKind,
+        chain_id: impl Into<String>,
+        from: impl Into<String>,
+        to: impl Into<String>,
+        amount: u128,
+        fee: u128,
+        nonce: u64,
+    ) -> Self {
         Self {
             chain_id: chain_id.into(),
+            kind,
             from: from.into(),
             to: to.into(),
             amount,
@@ -281,6 +339,13 @@ impl TransferTx {
             .ok_or_else(|| "public_key bukan hex kecil yang valid".to_string())?;
         let mut payload = Vec::with_capacity(128 + public_key.len());
         payload.extend_from_slice(TX_SIGNING_DOMAIN);
+        // Transfer Fase 1 tidak menyertakan kind agar payload lama tetap
+        // valid. Jenis staking menyertakan kind agar tidak dapat diubah
+        // menjadi transfer (atau sebaliknya) setelah ditandatangani.
+        if self.kind != TxKind::Transfer {
+            payload.extend_from_slice(self.kind.as_str().as_bytes());
+            payload.push(0);
+        }
         payload.extend_from_slice(&(self.chain_id.len() as u32).to_le_bytes());
         payload.extend_from_slice(self.chain_id.as_bytes());
         payload.extend_from_slice(&from);
@@ -309,11 +374,254 @@ pub struct GenesisAllocation {
     pub amount: u128,
 }
 
+/// Validator genesis (set kurasi awal Fase 2).
+///
+/// `stake` adalah bagian dari alokasi genesis validator yang langsung
+/// dibonding; saldo likuid awal validator adalah alokasi dikurangi stake.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GenesisValidator {
+    pub address: String,
+    pub public_key: String,
+    #[serde(with = "u128_string")]
+    pub stake: u128,
+}
+
+/// Parameter chain yang dapat diatur di genesis devnet.
+///
+/// Semua nilai default adalah DRAFT dan belum final untuk public testnet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChainParams {
+    #[serde(default = "default_unbonding_secs")]
+    pub unbonding_secs: u64,
+    #[serde(default = "default_fee_reward_bps")]
+    pub fee_reward_bps: u64,
+    #[serde(default = "default_double_sign_slash_bps")]
+    pub double_sign_slash_bps: u64,
+    #[serde(default = "default_downtime_jail_threshold")]
+    pub downtime_jail_threshold: u64,
+}
+
+fn default_unbonding_secs() -> u64 {
+    DRAFT_UNBONDING_SECS
+}
+fn default_fee_reward_bps() -> u64 {
+    DRAFT_FEE_REWARD_BPS
+}
+fn default_double_sign_slash_bps() -> u64 {
+    DRAFT_DOUBLE_SIGN_SLASH_BPS
+}
+fn default_downtime_jail_threshold() -> u64 {
+    DRAFT_DOWNTIME_JAIL_THRESHOLD
+}
+
+impl Default for ChainParams {
+    fn default() -> Self {
+        Self {
+            unbonding_secs: DRAFT_UNBONDING_SECS,
+            fee_reward_bps: DRAFT_FEE_REWARD_BPS,
+            double_sign_slash_bps: DRAFT_DOUBLE_SIGN_SLASH_BPS,
+            downtime_jail_threshold: DRAFT_DOWNTIME_JAIL_THRESHOLD,
+        }
+    }
+}
+
+impl ChainParams {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.fee_reward_bps > 10_000 {
+            return Err("fee_reward_bps tidak boleh melebihi 10000".into());
+        }
+        if self.double_sign_slash_bps > 10_000 {
+            return Err("double_sign_slash_bps tidak boleh melebihi 10000".into());
+        }
+        if self.downtime_jail_threshold == 0 {
+            return Err("downtime_jail_threshold harus lebih dari 0".into());
+        }
+        Ok(())
+    }
+}
+
+/// State validator yang tersimpan di chain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Validator {
+    pub address: String,
+    pub public_key: String,
+    #[serde(with = "u128_string")]
+    pub self_stake: u128,
+    /// Reward self-stake yang belum di-claim.
+    #[serde(with = "u128_string", default)]
+    pub pending_reward: u128,
+    #[serde(default)]
+    pub jailed: bool,
+    #[serde(default)]
+    pub missed_blocks: u64,
+    #[serde(with = "u128_string", default)]
+    pub slashed_total: u128,
+}
+
+/// Delegasi dari satu delegator ke satu validator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Delegation {
+    pub delegator: String,
+    pub validator: String,
+    #[serde(with = "u128_string")]
+    pub amount: u128,
+    #[serde(with = "u128_string", default)]
+    pub pending_reward: u128,
+}
+
+/// Dana undelegate yang menunggu masa unbonding selesai.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnbondingEntry {
+    pub delegator: String,
+    pub validator: String,
+    #[serde(with = "u128_string")]
+    pub amount: u128,
+    pub release_unix: u64,
+}
+
+/// Tahap vote BFT.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoteKind {
+    Prevote,
+    Precommit,
+}
+
+impl VoteKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            VoteKind::Prevote => "prevote",
+            VoteKind::Precommit => "precommit",
+        }
+    }
+}
+
+/// Vote validator atas satu block hash pada height/round tertentu.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Vote {
+    pub chain_id: String,
+    pub height: u64,
+    pub round: u64,
+    pub kind: VoteKind,
+    pub block_hash: String,
+    pub validator: String,
+    pub public_key: String,
+    pub signature: String,
+}
+
+impl Vote {
+    pub fn unsigned(
+        chain_id: impl Into<String>,
+        height: u64,
+        round: u64,
+        kind: VoteKind,
+        block_hash: impl Into<String>,
+        validator: impl Into<String>,
+    ) -> Self {
+        Self {
+            chain_id: chain_id.into(),
+            height,
+            round,
+            kind,
+            block_hash: block_hash.into(),
+            validator: validator.into(),
+            public_key: String::new(),
+            signature: String::new(),
+        }
+    }
+
+    pub fn signing_payload(&self) -> Vec<u8> {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(VOTE_DOMAIN);
+        payload.extend_from_slice(&(self.chain_id.len() as u32).to_le_bytes());
+        payload.extend_from_slice(self.chain_id.as_bytes());
+        payload.extend_from_slice(&self.height.to_le_bytes());
+        payload.extend_from_slice(&self.round.to_le_bytes());
+        payload.extend_from_slice(self.kind.as_str().as_bytes());
+        payload.push(0);
+        payload.extend_from_slice(self.block_hash.as_bytes());
+        payload.push(0);
+        if let Some(address) = parse_address(&self.validator) {
+            payload.extend_from_slice(&address);
+        } else {
+            payload.extend_from_slice(self.validator.as_bytes());
+        }
+        payload
+    }
+}
+
+/// Proposal block dari proposer untuk satu height/round.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Proposal {
+    pub chain_id: String,
+    pub height: u64,
+    pub round: u64,
+    pub proposer: String,
+    pub block: Block,
+    pub public_key: String,
+    pub signature: String,
+}
+
+impl Proposal {
+    pub fn signing_payload(&self) -> Vec<u8> {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(PROPOSAL_DOMAIN);
+        payload.extend_from_slice(&(self.chain_id.len() as u32).to_le_bytes());
+        payload.extend_from_slice(self.chain_id.as_bytes());
+        payload.extend_from_slice(&self.height.to_le_bytes());
+        payload.extend_from_slice(&self.round.to_le_bytes());
+        if let Some(address) = parse_address(&self.proposer) {
+            payload.extend_from_slice(&address);
+        } else {
+            payload.extend_from_slice(self.proposer.as_bytes());
+        }
+        payload.extend_from_slice(self.block.hash.as_bytes());
+        payload
+    }
+}
+
+/// Bukti double-sign: dua vote bertentangan dari validator yang sama pada
+/// height, round, dan tahap yang sama.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoubleSignEvidence {
+    pub vote_a: Vote,
+    pub vote_b: Vote,
+}
+
+impl DoubleSignEvidence {
+    /// ID bukti deterministik untuk mencegah slashing ganda atas bukti sama.
+    pub fn evidence_id(&self) -> String {
+        fn vote_bytes(vote: &Vote) -> Vec<u8> {
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(vote.chain_id.as_bytes());
+            bytes.push(0);
+            bytes.extend_from_slice(&vote.height.to_le_bytes());
+            bytes.extend_from_slice(&vote.round.to_le_bytes());
+            bytes.extend_from_slice(vote.kind.as_str().as_bytes());
+            bytes.push(0);
+            bytes.extend_from_slice(vote.block_hash.as_bytes());
+            bytes.push(0);
+            bytes.extend_from_slice(vote.validator.as_bytes());
+            bytes.push(0);
+            bytes.extend_from_slice(vote.signature.as_bytes());
+            bytes
+        }
+        let a = vote_bytes(&self.vote_a);
+        let b = vote_bytes(&self.vote_b);
+        let (first, second) = if a <= b { (a, b) } else { (b, a) };
+        hex_encode(&sha3_256(&[b"ZELES-EVIDENCE-v1", &first, &second]))
+    }
+}
+
 /// Konfigurasi genesis. Total alokasi wajib tepat total supply base unit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GenesisConfig {
     pub chain_id: String,
     pub allocations: Vec<GenesisAllocation>,
+    #[serde(default)]
+    pub validators: Vec<GenesisValidator>,
+    #[serde(default)]
+    pub params: ChainParams,
 }
 
 impl GenesisConfig {
@@ -325,6 +633,8 @@ impl GenesisConfig {
                 address: address.into(),
                 amount: DRAFT_TOTAL_SUPPLY_BASE_UNITS,
             }],
+            validators: Vec::new(),
+            params: ChainParams::default(),
         }
     }
 
@@ -361,6 +671,53 @@ impl GenesisConfig {
                 DRAFT_TOTAL_SUPPLY_BASE_UNITS, TOTAL_SUPPLY_ZEL
             ));
         }
+        self.params.validate()?;
+        let mut validator_seen = HashSet::new();
+        for validator in &self.validators {
+            if !is_valid_address(&validator.address) {
+                return Err(format!(
+                    "alamat validator genesis tidak valid: {}",
+                    validator.address
+                ));
+            }
+            if !validator_seen.insert(validator.address.clone()) {
+                return Err(format!("validator genesis duplikat: {}", validator.address));
+            }
+            if validator.stake == 0 {
+                return Err(format!(
+                    "stake validator {} harus lebih dari 0",
+                    validator.address
+                ));
+            }
+            let public_key = hex_decode(&validator.public_key).ok_or_else(|| {
+                format!(
+                    "public_key validator {} bukan hex kecil yang valid",
+                    validator.address
+                )
+            })?;
+            if public_key.len() != 1312 {
+                return Err(format!(
+                    "public_key validator {} harus 1312 byte ML-DSA-44",
+                    validator.address
+                ));
+            }
+            let allocation = self
+                .allocations
+                .iter()
+                .find(|allocation| allocation.address == validator.address)
+                .ok_or_else(|| {
+                    format!(
+                        "validator {} tidak punya alokasi genesis",
+                        validator.address
+                    )
+                })?;
+            if validator.stake > allocation.amount {
+                return Err(format!(
+                    "stake validator {} melebihi alokasi genesisnya",
+                    validator.address
+                ));
+            }
+        }
         Ok(())
     }
 }
@@ -373,7 +730,10 @@ pub struct Account {
     pub nonce: u64,
 }
 
-/// Block Fase 1: satu block per transaksi (genesis adalah block 0 kosong).
+/// Block ZELES. Genesis adalah block 0 kosong. Block Fase 2 membawa
+/// proposer, round, bukti double-sign yang diterapkan, dan precommit
+/// quorum yang memfinalkannya. Field Fase 2 memakai default agar JSON
+/// block Fase 1 tetap dapat dibaca.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Block {
     pub height: u64,
@@ -383,6 +743,19 @@ pub struct Block {
     pub transactions: Vec<TransferTx>,
     pub state_root: String,
     pub hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposer: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub round: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<DoubleSignEvidence>,
+    /// Precommit quorum. Tidak ikut hash block (vote menandatangani hash).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub precommits: Vec<Vote>,
+}
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 
 impl Block {
@@ -397,6 +770,15 @@ impl Block {
             parts.extend_from_slice(tx_id.as_bytes());
         }
         parts.extend_from_slice(self.state_root.as_bytes());
+        if self.proposer.is_some() || self.round != 0 || !self.evidence.is_empty() {
+            parts.extend_from_slice(b"ZELES-BLOCK-CONSENSUS-v1");
+            parts.extend_from_slice(self.proposer.as_deref().unwrap_or("").as_bytes());
+            parts.push(0);
+            parts.extend_from_slice(&self.round.to_le_bytes());
+            for evidence in &self.evidence {
+                parts.extend_from_slice(evidence.evidence_id().as_bytes());
+            }
+        }
         hex_encode(&sha3_256(&[&parts]))
     }
 
@@ -420,7 +802,31 @@ impl Block {
             transactions,
             state_root,
             hash: String::new(),
+            proposer: None,
+            round: 0,
+            evidence: Vec::new(),
+            precommits: Vec::new(),
         };
+        block.hash = block.compute_hash();
+        Ok(block)
+    }
+
+    /// Membuat block consensus Fase 2 (precommit diisi setelah quorum).
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_consensus(
+        height: u64,
+        prev_hash: String,
+        timestamp_unix: u64,
+        transactions: Vec<TransferTx>,
+        state_root: String,
+        proposer: String,
+        round: u64,
+        evidence: Vec<DoubleSignEvidence>,
+    ) -> Result<Self, String> {
+        let mut block = Self::new(height, prev_hash, timestamp_unix, transactions, state_root)?;
+        block.proposer = Some(proposer);
+        block.round = round;
+        block.evidence = evidence;
         block.hash = block.compute_hash();
         Ok(block)
     }
@@ -493,6 +899,8 @@ mod tests {
         let bad = GenesisConfig {
             chain_id: DRAFT_TESTNET_CHAIN_ID.into(),
             allocations: vec![GenesisAllocation { address, amount: 1 }],
+            validators: Vec::new(),
+            params: ChainParams::default(),
         };
         assert!(bad.validate().is_err());
     }

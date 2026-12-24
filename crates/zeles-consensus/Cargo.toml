@@ -10,3 +10,5 @@ workspace = true
 
 [dependencies]
 zeles-types.workspace = true
+zeles-crypto.workspace = true
+serde.workspace = true

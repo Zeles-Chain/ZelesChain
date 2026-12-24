@@ -1,7 +1,7 @@
-//! SDK Rust ZELES Fase 1: klien RPC, file kunci, dan transfer bertanda
+//! SDK Rust ZELES: klien RPC, file kunci, transfer, dan staking bertanda
 //! tangan lokal. CLI `zeles` memakai crate ini agar logika tidak duplikat.
 //!
-//! Staking, contract, dan faucet menyusul pada fase berikutnya.
+//! Contract dan faucet menyusul pada fase berikutnya.
 
 use serde::Deserialize;
 use std::fmt;
@@ -10,7 +10,9 @@ use std::net::TcpStream;
 use std::path::Path;
 use std::time::Duration;
 use zeles_crypto::KeypairZeles;
-use zeles_types::{hex_decode, hex_encode, TransferTx, DRAFT_TESTNET_CHAIN_ID};
+use zeles_types::{
+    hex_decode, hex_encode, DoubleSignEvidence, TransferTx, TxKind, DRAFT_TESTNET_CHAIN_ID,
+};
 
 /// Nama chain yang dilayani crate ini.
 pub const CHAIN_NAME: &str = zeles_types::CHAIN_NAME;
@@ -63,8 +65,12 @@ impl Balance {
 #[derive(Debug, Clone, Deserialize)]
 pub struct SubmitResult {
     pub tx_id: String,
-    pub height: u64,
-    pub block_hash: String,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub height: Option<u64>,
+    #[serde(default)]
+    pub block_hash: Option<String>,
 }
 
 /// Klien RPC HTTP JSON ZELES.
@@ -188,7 +194,131 @@ impl Client {
         keypair
             .sign_transfer(&mut tx)
             .map_err(|error| SdkError(error.to_string()))?;
-        self.submit_tx(&tx)
+        self.submit_and_wait(&tx)
+    }
+
+    /// Menunggu transaksi final (mode consensus) dengan polling `GET /tx`.
+    pub fn wait_final(&self, tx_id: &str, timeout: Duration) -> Result<SubmitResult> {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            match self.request("GET", &format!("/tx/{tx_id}"), None) {
+                Ok(value) => {
+                    return Ok(SubmitResult {
+                        tx_id: tx_id.to_string(),
+                        status: Some("final".to_string()),
+                        height: value.get("height").and_then(|v| v.as_u64()),
+                        block_hash: value
+                            .get("block_hash")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string),
+                    });
+                }
+                Err(error) => {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(SdkError(format!(
+                            "transaksi {tx_id} belum final sebelum timeout: {error}"
+                        )));
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            }
+        }
+    }
+
+    fn submit_and_wait(&self, tx: &TransferTx) -> Result<SubmitResult> {
+        let result = self.submit_tx(tx)?;
+        if result.status.as_deref() == Some("pending") {
+            self.wait_final(&result.tx_id, Duration::from_secs(60))
+        } else {
+            Ok(result)
+        }
+    }
+
+    /// Transaksi native generik bertanda tangan lokal.
+    pub fn send_tx(
+        &self,
+        keypair: &KeypairZeles,
+        kind: TxKind,
+        to: &str,
+        amount_base_units: u128,
+        fee_base_units: u128,
+    ) -> Result<SubmitResult> {
+        let health = self.health()?;
+        let account = self.balance(keypair.address())?;
+        let mut tx = TransferTx::unsigned_kind(
+            kind,
+            health.chain_id,
+            keypair.address(),
+            to,
+            amount_base_units,
+            fee_base_units,
+            account.nonce,
+        );
+        keypair
+            .sign_tx(&mut tx)
+            .map_err(|error| SdkError(error.to_string()))?;
+        self.submit_and_wait(&tx)
+    }
+
+    /// Delegate stake ke validator.
+    pub fn delegate(
+        &self,
+        keypair: &KeypairZeles,
+        validator: &str,
+        amount_base_units: u128,
+        fee_base_units: u128,
+    ) -> Result<SubmitResult> {
+        self.send_tx(
+            keypair,
+            TxKind::Delegate,
+            validator,
+            amount_base_units,
+            fee_base_units,
+        )
+    }
+
+    /// Undelegate stake dari validator (masuk unbonding).
+    pub fn undelegate(
+        &self,
+        keypair: &KeypairZeles,
+        validator: &str,
+        amount_base_units: u128,
+        fee_base_units: u128,
+    ) -> Result<SubmitResult> {
+        self.send_tx(
+            keypair,
+            TxKind::Undelegate,
+            validator,
+            amount_base_units,
+            fee_base_units,
+        )
+    }
+
+    /// Claim reward dari delegasi ke validator (dan self-reward bila
+    /// pengirim adalah validator itu sendiri).
+    pub fn claim_reward(
+        &self,
+        keypair: &KeypairZeles,
+        validator: &str,
+        fee_base_units: u128,
+    ) -> Result<SubmitResult> {
+        self.send_tx(keypair, TxKind::ClaimReward, validator, 0, fee_base_units)
+    }
+
+    /// `GET /validators` sebagai JSON mentah.
+    pub fn validators(&self) -> Result<serde_json::Value> {
+        self.request("GET", "/validators", None)
+    }
+
+    /// `GET /staking/{address}` sebagai JSON mentah.
+    pub fn staking(&self, address: &str) -> Result<serde_json::Value> {
+        self.request("GET", &format!("/staking/{address}"), None)
+    }
+
+    /// `POST /evidence` bukti double-sign.
+    pub fn submit_evidence(&self, evidence: &DoubleSignEvidence) -> Result<serde_json::Value> {
+        let body = serde_json::to_string(evidence).map_err(|error| SdkError(error.to_string()))?;
+        self.request("POST", "/evidence", Some(&body))
     }
 }
 

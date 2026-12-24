@@ -28,13 +28,23 @@ Batasan Fase 1: ini devnet single-node. Belum ada consensus
 multi-validator, staking, gossip, runtime WASM, web wallet, faucet, atau
 explorer. Satu transaksi valid menjadi satu block dan fee dibakar.
 
-## Fase 2 — Consensus multi-validator
+## Fase 2 — Consensus multi-validator ✅ selesai (devnet lokal)
 
-Empat validator lokal, PoS BFT, staking, delegasi, reward, slashing,
-jail, gossip, dan sinkronisasi node baru.
+Empat validator lokal, PoS BFT dua tahap vote, proposer berbobot stake,
+finality minimal 2/3 stake, timeout round, gossip TCP, mempool, staking,
+delegasi, reward dari fee, undelegate/unbonding, slashing double-sign,
+jail downtime, persistensi, dan sinkronisasi node baru.
 
-Selesai bila: satu validator dimatikan dan chain tetap berjalan, serta
-validator yang double-sign terkena slashing.
+Bukti selesai: `scripts/demo-phase2.sh` menjalankan 4 validator,
+transfer final konsisten di semua node, satu validator dimatikan dan
+chain tetap final dengan quorum 75% stake, validator restart catch-up,
+full node baru sync, delegate + claim reward + undelegate berjalan, dan
+validator double-sign terkena slash draft 5% + jail lalu chain tetap
+final dengan 3 validator aktif.
+
+Batasan Fase 2: devnet lokal belum diaudit dan belum aman untuk publik.
+Transport P2P belum terenkripsi, belum ada libp2p/discovery, runtime WASM,
+web wallet, faucet, atau explorer.
 
 ## Fase 3 — Smart contract WASM
 

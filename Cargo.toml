@@ -22,6 +22,8 @@ license = "MIT"
 
 [workspace.dependencies]
 zeles-types = { path = "crates/zeles-types" }
+zeles-consensus = { path = "crates/zeles-consensus" }
+zeles-network = { path = "crates/zeles-network" }
 zeles-crypto = { path = "crates/zeles-crypto" }
 zeles-state = { path = "crates/zeles-state" }
 zeles-rpc = { path = "crates/zeles-rpc" }

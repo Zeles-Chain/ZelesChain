@@ -13,10 +13,10 @@ token native-nya adalah ZELES (ZEL) dengan supply fixed 1.000.000.000 dari
 genesis tanpa mint lagi. Alamat ZELES berawalan `zel` diikuti 68 karakter
 hex.
 
-> **Status: Fase 1 selesai — devnet single-node hidup, menuju public
-> testnet.** Proyek ini belum mainnet dan belum punya consensus
-> multi-validator. Token testnet tidak bernilai dan jaringan testnet dapat
-> di-reset.
+> **Status: Fase 2 selesai — consensus PoS BFT 4 validator lokal hidup,
+> menuju public testnet.** Proyek ini belum mainnet, belum diaudit, dan
+> belum aman untuk jaringan publik. Token testnet tidak bernilai dan
+> jaringan testnet dapat di-reset.
 
 ## Ringkasan desain
 
@@ -50,13 +50,14 @@ cargo run -p zeles-cli -- --version
 cd packages/sdk-ts && npm test
 ```
 
-Fase 1 sudah hidup sebagai devnet single-node: kunci ML-DSA-44, alamat
-`zel...` ber-checksum, genesis tepat 1.000.000.000 ZEL, transfer
-terverifikasi, state persisten, RPC HTTP JSON, SDK Rust, dan CLI dasar.
-Consensus multi-validator, staking, runtime WASM, web wallet, faucet, dan
-explorer belum dibangun. Lihat `docs/roadmap.md` untuk tahapan dan kriteria
-selesai tiap fase, serta `docs/decisions.md` untuk pemisahan keputusan
-terkunci dan parameter draft.
+Fase 1 hidup sebagai devnet single-node dan Fase 2 menambahkan consensus
+PoS BFT 4 validator lokal: proposer bergiliran berbobot stake, prevote dan
+precommit ML-DSA-44, finality minimal 2/3 stake, gossip TCP, mempool,
+staking/delegasi/reward/undelegate, slashing double-sign, jail downtime,
+dan sinkronisasi node baru. Runtime WASM, web wallet, faucet, dan explorer
+belum dibangun. Lihat `docs/roadmap.md` untuk tahapan dan kriteria selesai
+tiap fase, serta `docs/decisions.md` untuk pemisahan keputusan terkunci dan
+parameter draft.
 
 ## Demo Fase 1
 
@@ -87,6 +88,23 @@ cargo build -p zeles-node -p zeles-cli
 File `.sk` berisi seed rahasia: simpan offline, jangan commit, jangan
 bagikan. Genesis dev mendanai satu alamat uji dengan seluruh supply
 testnet; itu hanya untuk devnet lokal.
+
+## Demo Fase 2
+
+Demo consensus 4 validator yang bisa diulang (kunci dan data hanya di
+direktori temp, proses dibersihkan sendiri):
+
+```bash
+./scripts/demo-phase2.sh
+```
+
+Demo membuktikan transfer final di semua node, chain tetap final dengan
+satu validator mati, restart catch-up, full node baru sync, delegate +
+claim reward + undelegate, dan validator double-sign terkena slash + jail
+lalu chain tetap berjalan. Perintah staking di CLI: `validators`,
+`staking`, `delegate`, `undelegate`, dan `claim-reward`. Mode consensus
+node memakai `--p2p-listen`, `--peers`, dan `--validator-key`; tanpa kunci
+validator node berjalan sebagai full node.
 
 ## Lisensi
 

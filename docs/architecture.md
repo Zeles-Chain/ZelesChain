@@ -67,9 +67,44 @@ Parameter teknis yang masih draft tercatat di `docs/decisions.md`.
 
 ## Status implementasi Fase 1
 
-Single node devnet sudah hidup: genesis tervalidasi tepat
-1.000.000.000 ZEL, transfer ML-DSA-44 terverifikasi penuh (alamat,
-public key, signature, nonce, saldo), state persisten di `redb`, satu
-transaksi valid menjadi satu block dengan state root deterministik, dan
-RPC HTTP JSON dasar. Consensus multi-validator, staking, gossip, runtime
-WASM, web wallet, faucet, dan explorer belum dibangun.
+Single node devnet hidup: genesis tervalidasi tepat 1.000.000.000 ZEL,
+transfer ML-DSA-44 terverifikasi penuh (alamat, public key, signature,
+nonce, saldo), state persisten di `redb`, dan RPC HTTP JSON dasar. Mode
+ini dipertahankan untuk demo dan pengembangan lokal.
+
+## Status implementasi Fase 2
+
+Consensus PoS BFT devnet lokal sudah hidup dengan 4 validator:
+
+- **Proposer** dipilih deterministik berbobot stake dari hash chain ID,
+  height, dan round. Semua node menghitung proposer yang sama.
+- **Dua tahap vote**: prevote atas proposal valid, precommit setelah
+  quorum prevote, dan block final hanya dengan precommit minimal 2/3
+  total stake aktif. Vote ditandatangani ML-DSA-44 domain-separated dan
+  ditolak bila dari non-validator, signature rusak, atau konteks salah.
+- **Timeout round**: proposer mati/diam menaikkan round ke proposer
+  berikutnya. Dengan 4 validator setara, 3 validator (75% stake) tetap
+  memfinalkan block.
+- **Jaringan** memakai TCP JSON-lines untuk gossip transaksi, proposal,
+  vote, block final, bukti double-sign, dan sinkronisasi block. Transport
+  ini belum terenkripsi dan belum autentikasi peer; libp2p adalah
+  pekerjaan public testnet. Jangan paparkan port P2P devnet ke publik.
+- **Mempool** menerima transaksi di node mana pun, meng-gossip-nya, dan
+  proposer mengurutkan transaksi deterministik menurut tx_id. Block dapat
+  berisi banyak transaksi (draft maksimum 250).
+- **Staking**: delegate, undelegate dengan unbonding, dan claim reward
+  adalah transaksi native bertanda tangan. Delegasi mengubah stake
+  validator untuk height berikutnya. Fee block consensus dibagi draft
+  80% reward validator/delegator proporsional stake dan 20% burn; reward
+  hanya dari fee sehingga supply tidak pernah bertambah.
+- **Slashing dan jail**: bukti dua vote bertentangan terverifikasi
+  kriptografis memotong draft 5% stake validator (self + delegasi
+  proporsional, dibakar) dan men-jail validator dari set aktif. Proposer
+  yang melewatkan draft 10 block berturut-turut di-jail karena downtime.
+- **Persistensi dan sync**: snapshot state, validator set, delegasi,
+  reward, dan block final tersimpan di `redb`; validator restart dapat
+  catch-up dan full node baru memverifikasi finality saat sync.
+
+Batasan Fase 2: devnet lokal belum diaudit, belum ada runtime WASM, web
+wallet, faucet, explorer, rate limit RPC, enkripsi P2P, atau perlindungan
+DoS yang layak publik.

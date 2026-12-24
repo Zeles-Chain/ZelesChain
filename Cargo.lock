@@ -438,6 +438,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "zeles-cli"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "zeles-crypto",
  "zeles-sdk",
  "zeles-types",
@@ -447,6 +448,8 @@ dependencies = [
 name = "zeles-consensus"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "zeles-crypto",
  "zeles-types",
 ]
 
@@ -471,6 +474,8 @@ dependencies = [
 name = "zeles-network"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "zeles-types",
 ]
 
@@ -478,8 +483,13 @@ dependencies = [
 name = "zeles-node"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "serde_json",
+ "zeles-consensus",
+ "zeles-crypto",
+ "zeles-network",
  "zeles-rpc",
+ "zeles-sdk",
  "zeles-state",
  "zeles-types",
 ]
@@ -519,6 +529,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha3",
+ "zeles-consensus",
  "zeles-crypto",
  "zeles-types",
 ]

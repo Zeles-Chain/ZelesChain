@@ -44,6 +44,23 @@ dari usulan draft yang masih dapat berubah.
   ada validator. Ini perilaku devnet single-node, bukan desain final
   consensus.
 
+## Pilihan implementasi Fase 2
+
+- **BFT dua tahap vote** (prevote lalu precommit) dengan finality minimal
+  2/3 total stake aktif. Alasan: model finality yang terbukti dan mudah
+  diaudit dibanding consensus eksperimental.
+- **Proposer deterministik berbobot stake** dari hash chain ID, height,
+  dan round; timeout menaikkan round bila proposer mati.
+- **Transport devnet TCP JSON-lines**, bukan libp2p dulu. Alasan: cukup
+  untuk 4 validator lokal dan mudah diaudit. Konsekuensi: belum ada
+  enkripsi/autentikasi peer, jadi port P2P tidak boleh dipaparkan ke
+  publik. libp2p direncanakan untuk public testnet.
+- **Reward hanya dari fee** dengan pembagian draft 80% validator/delegator
+  dan 20% burn. Tidak ada mint baru; slashing juga dibakar. Akuntansi
+  supply dapat diaudit: dana terakuntansi + burned = supply genesis.
+- **Snapshot state JSON di redb** untuk penerapan block atomik di devnet.
+  Public testnet membutuhkan storage trie dan pruning yang sebenarnya.
+
 ## Draft (belum final)
 
 - Chain ID testnet `zeles-testnet-1`.
@@ -54,6 +71,8 @@ dari usulan draft yang masih dapat berubah.
   staking 25%, ekosistem/grants 15%, tim 10% dengan vesting, treasury 10%,
   likuiditas 5%.
 - Pembagian fee: 80% validator dan delegator, 20% dibakar.
+- Slashing double-sign: 5% total stake validator, lalu jail.
+- Jail downtime: melewatkan 10 block berturut-turut sebagai proposer.
 - Self-bond validator mainnet awal 100.000 ZEL.
 - Batas ukuran code contract 512 KB.
 - Batas saldo untuk klaim faucet umum 50 testnet ZEL.

@@ -1,21 +1,27 @@
-//! RPC HTTP JSON ZELES Fase 1 untuk wallet, explorer, dan SDK.
+//! RPC HTTP JSON ZELES untuk wallet, explorer, dan SDK.
 //!
 //! Endpoint:
 //! - `GET /health`
 //! - `GET /balance/{address}`
-//! - `POST /tx` (body: transaksi transfer JSON)
+//! - `POST /tx` (body: transaksi native JSON; transfer maupun staking)
 //! - `GET /tx/{id}`
 //! - `GET /block/latest`
 //! - `GET /block/{height}`
+//! - `GET /validators`
+//! - `GET /staking/{address}`
+//! - `POST /evidence` (bukti double-sign; mode consensus)
 //!
-//! Ini devnet single-node. Rate limit, WebSocket, dan API key menyusul pada
-//! fase berikutnya; jangan paparkan RPC ini ke internet publik apa adanya.
+//! Mode single-node Fase 1 menerapkan transaksi langsung. Mode consensus
+//! Fase 2 memakai hook submit untuk memasukkan transaksi ke mempool dan
+//! meng-gossip-nya; respons POST /tx berstatus `pending` sampai final.
+//! Rate limit dan WebSocket menyusul; jangan paparkan RPC ini ke internet
+//! publik apa adanya.
 
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 use zeles_state::{State, StateError};
-use zeles_types::{format_zel_amount, TransferTx};
+use zeles_types::{format_zel_amount, DoubleSignEvidence, TransferTx};
 
 /// Nama chain yang dilayani crate ini.
 pub const CHAIN_NAME: &str = zeles_types::CHAIN_NAME;
@@ -46,8 +52,20 @@ fn state_error_response(error: StateError) -> Response<std::io::Cursor<Vec<u8>>>
     }
 }
 
+/// Hook submit mode consensus. Mengembalikan JSON respons atau pesan error.
+pub type SubmitHook =
+    Arc<dyn Fn(serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync>;
+
+/// Hook opsional untuk node consensus.
+#[derive(Clone, Default)]
+pub struct RpcHooks {
+    pub submit_tx: Option<SubmitHook>,
+    pub submit_evidence: Option<SubmitHook>,
+}
+
 fn handle(
     state: &Arc<Mutex<State>>,
+    hooks: &RpcHooks,
     request: &mut tiny_http::Request,
 ) -> Response<std::io::Cursor<Vec<u8>>> {
     let method = request.method().clone();
@@ -74,6 +92,8 @@ fn handle(
                     "chain_id": state.chain_id(),
                     "latest_height": block.height,
                     "latest_block_hash": block.hash,
+                    "mode": if hooks.submit_tx.is_some() { "consensus" } else { "single" },
+                    "validators": state.validators().len(),
                 }),
             ),
             Err(error) => state_error_response(error),
@@ -109,11 +129,22 @@ fn handle(
                 Ok(tx_id) => tx_id,
                 Err(error) => return error_response(400, error),
             };
+            if let Some(hook) = &hooks.submit_tx {
+                // Lepaskan lock state sebelum hook agar hook bebas membaca
+                // state lewat jalur node.
+                drop(state);
+                let value = serde_json::to_value(&tx).unwrap_or_default();
+                return match hook(value) {
+                    Ok(result) => json_response(202, result),
+                    Err(message) => error_response(400, message),
+                };
+            }
             match state.apply_transfer(&tx) {
                 Ok(block) => json_response(
                     200,
                     serde_json::json!({
                         "tx_id": tx_id,
+                        "status": "final",
                         "height": block.height,
                         "block_hash": block.hash,
                     }),
@@ -133,6 +164,78 @@ fn handle(
             ),
             Err(error) => state_error_response(error),
         },
+        (Method::Get, ["validators"]) => {
+            let validators: Vec<serde_json::Value> = state
+                .validators()
+                .into_iter()
+                .map(|(validator, total_stake)| {
+                    serde_json::json!({
+                        "address": validator.address,
+                        "public_key": validator.public_key,
+                        "self_stake_base_units": validator.self_stake.to_string(),
+                        "total_stake_base_units": total_stake.to_string(),
+                        "total_stake_zel": format_zel_amount(total_stake),
+                        "pending_reward_base_units": validator.pending_reward.to_string(),
+                        "jailed": validator.jailed,
+                        "missed_blocks": validator.missed_blocks,
+                        "slashed_total_base_units": validator.slashed_total.to_string(),
+                    })
+                })
+                .collect();
+            json_response(
+                200,
+                serde_json::json!({
+                    "chain_id": state.chain_id(),
+                    "latest_height": state.latest_height().unwrap_or(0),
+                    "validators": validators,
+                }),
+            )
+        }
+        (Method::Get, ["staking", address]) => match state.staking_info(address) {
+            Ok(info) => json_response(
+                200,
+                serde_json::json!({
+                    "address": info.address,
+                    "is_validator": info.is_validator,
+                    "jailed": info.jailed,
+                    "self_stake_base_units": info.self_stake.to_string(),
+                    "total_stake_as_validator_base_units":
+                        info.total_stake_as_validator.to_string(),
+                    "delegations": info.delegations,
+                    "unbonding": info.unbonding,
+                    "pending_reward_base_units": info.pending_reward.to_string(),
+                    "pending_reward_zel": format_zel_amount(info.pending_reward),
+                }),
+            ),
+            Err(error) => state_error_response(error),
+        },
+        (Method::Post, ["evidence"]) => {
+            let mut body = String::new();
+            let read = request
+                .as_reader()
+                .take(MAX_BODY_BYTES + 1)
+                .read_to_string(&mut body);
+            if read.is_err() || body.len() as u64 > MAX_BODY_BYTES {
+                return error_response(400, "body bukti tidak dapat dibaca atau terlalu besar");
+            }
+            let evidence: DoubleSignEvidence = match serde_json::from_str(&body) {
+                Ok(evidence) => evidence,
+                Err(error) => {
+                    return error_response(400, format!("JSON bukti tidak valid: {error}"))
+                }
+            };
+            match &hooks.submit_evidence {
+                Some(hook) => {
+                    drop(state);
+                    let value = serde_json::to_value(&evidence).unwrap_or_default();
+                    match hook(value) {
+                        Ok(result) => json_response(202, result),
+                        Err(message) => error_response(400, message),
+                    }
+                }
+                None => error_response(400, "node ini tidak menerima bukti (bukan mode consensus)"),
+            }
+        }
         (Method::Get, ["block", "latest"]) => match state.latest_block() {
             Ok(block) => json_response(200, serde_json::to_value(block).unwrap_or_default()),
             Err(error) => state_error_response(error),
@@ -153,13 +256,21 @@ fn handle(
     }
 }
 
-/// Menjalankan server RPC sampai proses dihentikan.
+/// Menjalankan server RPC single-node sampai proses dihentikan.
 pub fn serve(state: State, listen: &str) -> std::io::Result<()> {
+    serve_shared(Arc::new(Mutex::new(state)), listen, RpcHooks::default())
+}
+
+/// Menjalankan server RPC dengan state bersama dan hook consensus.
+pub fn serve_shared(
+    state: Arc<Mutex<State>>,
+    listen: &str,
+    hooks: RpcHooks,
+) -> std::io::Result<()> {
     let server = Server::http(listen)
         .map_err(|error| std::io::Error::other(format!("gagal listen {listen}: {error}")))?;
-    let state = Arc::new(Mutex::new(state));
     for mut request in server.incoming_requests() {
-        let response = handle(&state, &mut request);
+        let response = handle(&state, &hooks, &mut request);
         // Klien yang putus di tengah jalan bukan alasan node berhenti.
         let _ = request.respond(response);
     }

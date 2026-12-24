@@ -8,7 +8,8 @@
 use ml_dsa::{Keypair, MlDsa44, Signature, SigningKey, VerifyingKey};
 use std::fmt;
 use zeles_types::{
-    address_from_digest, hex_decode, hex_encode, sha3_256, TransferTx, ADDRESS_DOMAIN,
+    address_from_digest, hex_decode, hex_encode, sha3_256, DoubleSignEvidence, Proposal,
+    TransferTx, Vote, ADDRESS_DOMAIN,
 };
 
 /// Nama chain yang dilayani crate ini.
@@ -102,8 +103,9 @@ impl KeypairZeles {
         Ok(signature.encode().to_vec())
     }
 
-    /// Mengisi public key dan signature pada transaksi transfer.
-    pub fn sign_transfer(&self, tx: &mut TransferTx) -> Result<()> {
+    /// Mengisi public key dan signature pada transaksi native apa pun
+    /// (transfer maupun staking).
+    pub fn sign_tx(&self, tx: &mut TransferTx) -> Result<()> {
         if tx.from != self.address {
             return Err(CryptoError(format!(
                 "alamat from {} tidak cocok dengan kunci {}",
@@ -113,6 +115,37 @@ impl KeypairZeles {
         tx.public_key = self.public_key_hex();
         let payload = tx.signing_payload().map_err(CryptoError)?;
         tx.signature = hex_encode(&self.sign(&payload)?);
+        Ok(())
+    }
+
+    /// Alias Fase 1 untuk `sign_tx`.
+    pub fn sign_transfer(&self, tx: &mut TransferTx) -> Result<()> {
+        self.sign_tx(tx)
+    }
+
+    /// Menandatangani vote consensus sebagai validator.
+    pub fn sign_vote(&self, vote: &mut Vote) -> Result<()> {
+        if vote.validator != self.address {
+            return Err(CryptoError(format!(
+                "validator vote {} tidak cocok dengan kunci {}",
+                vote.validator, self.address
+            )));
+        }
+        vote.public_key = self.public_key_hex();
+        vote.signature = hex_encode(&self.sign(&vote.signing_payload())?);
+        Ok(())
+    }
+
+    /// Menandatangani proposal consensus sebagai proposer.
+    pub fn sign_proposal(&self, proposal: &mut Proposal) -> Result<()> {
+        if proposal.proposer != self.address {
+            return Err(CryptoError(format!(
+                "proposer {} tidak cocok dengan kunci {}",
+                proposal.proposer, self.address
+            )));
+        }
+        proposal.public_key = self.public_key_hex();
+        proposal.signature = hex_encode(&self.sign(&proposal.signing_payload())?);
         Ok(())
     }
 }
@@ -141,9 +174,9 @@ pub fn verify_signature(public_key: &[u8], message: &[u8], signature: &[u8]) -> 
     verifying_key.verify_with_context(message, SIGNING_CONTEXT, &signature)
 }
 
-/// Memverifikasi transaksi transfer: format alamat, public key cocok dengan
+/// Memverifikasi transaksi native: format alamat, public key cocok dengan
 /// alamat `from`, dan signature valid atas payload kanonis.
-pub fn verify_transfer(tx: &TransferTx) -> Result<()> {
+pub fn verify_tx(tx: &TransferTx) -> Result<()> {
     if !zeles_types::is_valid_address(&tx.from) {
         return Err(CryptoError(format!("alamat from tidak valid: {}", tx.from)));
     }
@@ -177,6 +210,90 @@ pub fn verify_transfer(tx: &TransferTx) -> Result<()> {
     if !verify_signature(&public_key, &payload, &signature) {
         return Err(CryptoError("signature transaksi tidak valid".into()));
     }
+    Ok(())
+}
+
+/// Alias Fase 1 untuk `verify_tx`.
+pub fn verify_transfer(tx: &TransferTx) -> Result<()> {
+    verify_tx(tx)
+}
+
+fn verify_signed(
+    address: &str,
+    public_key_hex: &str,
+    signature_hex: &str,
+    payload: &[u8],
+    what: &str,
+) -> Result<()> {
+    if !zeles_types::is_valid_address(address) {
+        return Err(CryptoError(format!("alamat {what} tidak valid: {address}")));
+    }
+    let public_key = hex_decode(public_key_hex)
+        .ok_or_else(|| CryptoError(format!("public_key {what} bukan hex yang valid")))?;
+    if public_key.len() != PUBLIC_KEY_LEN {
+        return Err(CryptoError(format!(
+            "panjang public_key {what} {} byte, wajib {PUBLIC_KEY_LEN} byte",
+            public_key.len()
+        )));
+    }
+    if address_from_public_key(&public_key) != address {
+        return Err(CryptoError(format!(
+            "public_key {what} tidak cocok dengan alamat {address}"
+        )));
+    }
+    let signature = hex_decode(signature_hex)
+        .ok_or_else(|| CryptoError(format!("signature {what} bukan hex yang valid")))?;
+    if signature.len() != SIGNATURE_LEN || !verify_signature(&public_key, payload, &signature) {
+        return Err(CryptoError(format!("signature {what} tidak valid")));
+    }
+    Ok(())
+}
+
+/// Memverifikasi signature vote dan kecocokan public key dengan validator.
+pub fn verify_vote(vote: &Vote) -> Result<()> {
+    verify_signed(
+        &vote.validator,
+        &vote.public_key,
+        &vote.signature,
+        &vote.signing_payload(),
+        "vote",
+    )
+}
+
+/// Memverifikasi signature proposal dan kecocokan public key dengan proposer.
+pub fn verify_proposal(proposal: &Proposal) -> Result<()> {
+    verify_signed(
+        &proposal.proposer,
+        &proposal.public_key,
+        &proposal.signature,
+        &proposal.signing_payload(),
+        "proposal",
+    )
+}
+
+/// Memverifikasi bukti double-sign secara kriptografis: kedua vote valid,
+/// dari validator yang sama, pada chain/height/round/tahap yang sama, tetapi
+/// untuk block hash yang berbeda.
+pub fn verify_double_sign_evidence(evidence: &DoubleSignEvidence) -> Result<()> {
+    let a = &evidence.vote_a;
+    let b = &evidence.vote_b;
+    if a.validator != b.validator
+        || a.chain_id != b.chain_id
+        || a.height != b.height
+        || a.round != b.round
+        || a.kind != b.kind
+    {
+        return Err(CryptoError(
+            "bukti double-sign harus dua vote validator/height/round/tahap yang sama".into(),
+        ));
+    }
+    if a.block_hash == b.block_hash {
+        return Err(CryptoError(
+            "bukti double-sign harus untuk dua block hash berbeda".into(),
+        ));
+    }
+    verify_vote(a)?;
+    verify_vote(b)?;
     Ok(())
 }
 

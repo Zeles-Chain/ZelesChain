@@ -16,3 +16,4 @@ workspace = true
 zeles-types.workspace = true
 zeles-crypto.workspace = true
 zeles-sdk.workspace = true
+serde_json.workspace = true
