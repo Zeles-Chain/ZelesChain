@@ -2,11 +2,15 @@
 //!
 //! Endpoint:
 //! - `GET /health`
+//! - `GET /network` (ringkasan chain untuk frontend)
+//! - `GET /blocks?limit=20&before=<height>` (ringkasan block, terbaru dulu)
 //! - `GET /balance/{address}`
+//! - `GET /address/{address}` (akun + contract + validator dalam satu respons)
+//! - `GET /address/{address}/txs?limit=50&offset=0` (riwayat, terbaru dulu)
 //! - `POST /tx` (body: transaksi native JSON; transfer maupun staking)
-//! - `GET /tx/{id}`
-//! - `GET /block/latest`
-//! - `GET /block/{height}`
+//! - `GET /tx/{id}` (dengan `"status":"final"`)
+//! - `GET /block/latest` dan `GET /block/{height}` (termasuk `tx_records`
+//!   yang sejajar dengan `tx_ids`)
 //! - `GET /validators`
 //! - `GET /staking/{address}`
 //! - `POST /evidence` (bukti double-sign; mode consensus)
@@ -17,14 +21,28 @@
 //! Mode single-node Fase 1 menerapkan transaksi langsung. Mode consensus
 //! Fase 2 memakai hook submit untuk memasukkan transaksi ke mempool dan
 //! meng-gossip-nya; respons POST /tx berstatus `pending` sampai final.
-//! Rate limit dan WebSocket menyusul; jangan paparkan RPC ini ke internet
-//! publik apa adanya.
+//!
+//! CORS: semua respons JSON membawa `Access-Control-Allow-Origin: *` dan
+//! preflight `OPTIONS` dijawab 204, agar web wallet/explorer lokal bisa
+//! membaca RPC ini dari browser.
+//!
+//! Rate limit dasar per IP: maksimum 600 request per menit per alamat IP
+//! (jendela tetap), di luar preflight OPTIONS. Melebihi batas dibalas 429
+//! JSON `{"error": ...}`. Batas ini sengaja longgar untuk devnet lokal dan
+//! demo/e2e; jangan paparkan RPC ini ke internet publik apa adanya —
+//! public testnet membutuhkan perlindungan DoS yang sebenarnya.
 
+use std::collections::HashMap;
 use std::io::Read;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 use zeles_state::{State, StateError};
-use zeles_types::{format_zel_amount, hex_decode, DoubleSignEvidence, TransferTx};
+use zeles_types::{
+    format_zel_amount, hex_decode, is_valid_address, Block, DoubleSignEvidence, TransferTx,
+    TOKEN_NAME, TOKEN_TICKER, TOTAL_SUPPLY_ZEL,
+};
 
 /// Nama chain yang dilayani crate ini.
 pub const CHAIN_NAME: &str = zeles_types::CHAIN_NAME;
@@ -33,14 +51,169 @@ pub const CHAIN_NAME: &str = zeles_types::CHAIN_NAME;
 /// sampai batas draft 512 KB (~1 MB hex) plus kunci/signature ML-DSA-44.
 const MAX_BODY_BYTES: u64 = 4_000_000;
 
+fn header(name: &[u8], value: &[u8]) -> Header {
+    Header::from_bytes(name, value).expect("header statis valid")
+}
+
 fn json_response(status: u16, value: serde_json::Value) -> Response<std::io::Cursor<Vec<u8>>> {
     let body = serde_json::to_vec(&value).unwrap_or_else(|_| b"{\"error\":\"internal\"}".to_vec());
     Response::from_data(body)
         .with_status_code(StatusCode(status))
-        .with_header(
-            Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..])
-                .expect("header statis valid"),
-        )
+        .with_header(header(b"Content-Type", b"application/json"))
+        .with_header(header(b"Access-Control-Allow-Origin", b"*"))
+}
+
+/// Jawaban preflight CORS: 204 tanpa body.
+fn preflight_response() -> Response<std::io::Cursor<Vec<u8>>> {
+    Response::from_data(Vec::new())
+        .with_status_code(StatusCode(204))
+        .with_header(header(b"Access-Control-Allow-Origin", b"*"))
+        .with_header(header(
+            b"Access-Control-Allow-Methods",
+            b"GET, POST, OPTIONS",
+        ))
+        .with_header(header(b"Access-Control-Allow-Headers", b"Content-Type"))
+}
+
+/// Batas request per IP per menit (di luar preflight OPTIONS).
+const RATE_LIMIT_PER_MINUTE: u32 = 600;
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+
+/// Rate limiter jendela tetap per alamat IP. Cukup untuk devnet lokal;
+/// lihat dokumentasi modul.
+#[derive(Default)]
+struct RateLimiter {
+    windows: HashMap<IpAddr, (Instant, u32)>,
+}
+
+impl RateLimiter {
+    /// `true` bila request dari `ip` pada waktu `now` masih dalam batas.
+    fn allow(&mut self, ip: IpAddr, now: Instant) -> bool {
+        // Pangkas jendela lama sesekali agar map tidak tumbuh tanpa batas.
+        if self.windows.len() > 4096 {
+            self.windows
+                .retain(|_, (start, _)| now.duration_since(*start) < RATE_LIMIT_WINDOW);
+        }
+        let entry = self.windows.entry(ip).or_insert((now, 0));
+        if now.duration_since(entry.0) >= RATE_LIMIT_WINDOW {
+            *entry = (now, 0);
+        }
+        if entry.1 >= RATE_LIMIT_PER_MINUTE {
+            return false;
+        }
+        entry.1 += 1;
+        true
+    }
+}
+
+/// Parsing query string sederhana: `?a=1&b=2` menjadi pasangan nama/nilai
+/// dengan percent-decoding dasar. Parameter tanpa `=` atau percent-encoding
+/// rusak adalah error.
+fn parse_query(url: &str) -> Result<Vec<(String, String)>, String> {
+    let Some((_, query)) = url.split_once('?') else {
+        return Ok(Vec::new());
+    };
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut params = Vec::new();
+    for pair in query.split('&') {
+        let (name, value) = pair
+            .split_once('=')
+            .ok_or_else(|| format!("parameter query tidak valid: {pair}"))?;
+        if name.is_empty() {
+            return Err("parameter query tanpa nama".to_string());
+        }
+        params.push((percent_decode(name)?, percent_decode(value)?));
+    }
+    Ok(params)
+}
+
+fn percent_decode(text: &str) -> Result<String, String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' => {
+                let hex = text
+                    .get(i + 1..i + 3)
+                    .ok_or_else(|| format!("percent-encoding tidak valid: {text}"))?;
+                let byte = u8::from_str_radix(hex, 16)
+                    .map_err(|_| format!("percent-encoding tidak valid: {text}"))?;
+                out.push(byte);
+                i += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).map_err(|_| format!("parameter query bukan UTF-8 valid: {text}"))
+}
+
+/// Nilai parameter query sebagai u64 non-negatif. Parameter yang muncul
+/// lebih dari sekali atau bukan angka murni adalah error.
+fn query_u64(params: &[(String, String)], name: &str) -> Result<Option<u64>, String> {
+    let mut found: Option<&str> = None;
+    for (key, value) in params {
+        if key == name {
+            if found.is_some() {
+                return Err(format!("parameter {name} muncul lebih dari sekali"));
+            }
+            found = Some(value);
+        }
+    }
+    match found {
+        None => Ok(None),
+        Some(value) => {
+            if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(format!("parameter {name} tidak valid: {value}"));
+            }
+            value
+                .parse::<u64>()
+                .map(Some)
+                .map_err(|_| format!("parameter {name} tidak valid: {value}"))
+        }
+    }
+}
+
+/// `limit` query dengan default dan clamp 1..=100.
+fn query_limit(params: &[(String, String)], default: u64) -> Result<usize, String> {
+    Ok(query_u64(params, "limit")?.unwrap_or(default).clamp(1, 100) as usize)
+}
+
+/// JSON block lengkap (field lama) ditambah `tx_records` yang sejajar
+/// dengan `tx_ids`; `outcome` null bila catatan transaksi tidak ada.
+fn block_json(state: &State, block: &Block) -> serde_json::Value {
+    let mut value = serde_json::to_value(block).unwrap_or_default();
+    let tx_records: Vec<serde_json::Value> = block
+        .tx_ids
+        .iter()
+        .zip(block.transactions.iter())
+        .map(|(tx_id, tx)| {
+            let outcome = state.tx(tx_id).ok().and_then(|record| record.outcome);
+            serde_json::json!({
+                "tx_id": tx_id,
+                "height": block.height,
+                "block_hash": block.hash,
+                "tx": tx,
+                "outcome": outcome,
+            })
+        })
+        .collect();
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "tx_records".to_string(),
+            serde_json::Value::Array(tx_records),
+        );
+    }
+    value
 }
 
 fn error_response(status: u16, message: impl Into<String>) -> Response<std::io::Cursor<Vec<u8>>> {
@@ -69,9 +242,23 @@ pub struct RpcHooks {
 fn handle(
     state: &Arc<Mutex<State>>,
     hooks: &RpcHooks,
+    rate_limiter: &mut RateLimiter,
     request: &mut tiny_http::Request,
 ) -> Response<std::io::Cursor<Vec<u8>>> {
     let method = request.method().clone();
+    if method == Method::Options {
+        return preflight_response();
+    }
+    let ip = request
+        .remote_addr()
+        .map(|addr| addr.ip())
+        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    if !rate_limiter.allow(ip, Instant::now()) {
+        return error_response(
+            429,
+            format!("terlalu banyak request dari IP ini (batas {RATE_LIMIT_PER_MINUTE} per menit)"),
+        );
+    }
     let url = request.url().to_string();
     let path = url.split('?').next().unwrap_or("/").to_string();
     let segments: Vec<&str> = path
@@ -79,6 +266,10 @@ fn handle(
         .split('/')
         .filter(|s| !s.is_empty())
         .collect();
+    let query = match parse_query(&url) {
+        Ok(query) => query,
+        Err(message) => return error_response(400, message),
+    };
 
     let mut state = match state.lock() {
         Ok(state) => state,
@@ -101,6 +292,154 @@ fn handle(
             ),
             Err(error) => state_error_response(error),
         },
+        (Method::Get, ["network"]) => match state.latest_block() {
+            Ok(block) => {
+                let validators = state.validators();
+                let total_stake: u128 = validators.iter().map(|(_, stake)| *stake).sum();
+                json_response(
+                    200,
+                    serde_json::json!({
+                        "chain_name": CHAIN_NAME,
+                        "chain_id": state.chain_id(),
+                        "latest_height": block.height,
+                        "latest_block_hash": block.hash,
+                        "mode": if hooks.submit_tx.is_some() { "consensus" } else { "single" },
+                        "validators_total": validators.len(),
+                        "validators_active": state.active_validator_set().validators.len(),
+                        "total_stake_base_units": total_stake.to_string(),
+                        "total_stake_zel": format_zel_amount(total_stake),
+                        "finality": "2/3 stake",
+                        "token_name": TOKEN_NAME,
+                        "token_ticker": TOKEN_TICKER,
+                        "total_supply_zel": TOTAL_SUPPLY_ZEL,
+                    }),
+                )
+            }
+            Err(error) => state_error_response(error),
+        },
+        (Method::Get, ["blocks"]) => {
+            let limit = match query_limit(&query, 20) {
+                Ok(limit) => limit,
+                Err(message) => return error_response(400, message),
+            };
+            let before = match query_u64(&query, "before") {
+                Ok(before) => before,
+                Err(message) => return error_response(400, message),
+            };
+            match state.blocks(limit, before) {
+                Ok(blocks) => {
+                    let summaries: Vec<serde_json::Value> = blocks
+                        .iter()
+                        .map(|block| {
+                            serde_json::json!({
+                                "height": block.height,
+                                "hash": block.hash,
+                                "prev_hash": block.prev_hash,
+                                "timestamp_unix": block.timestamp_unix,
+                                "proposer": block.proposer,
+                                "round": block.round,
+                                "tx_count": block.tx_ids.len(),
+                                "state_root": block.state_root,
+                                "precommit_count": block.precommits.len(),
+                            })
+                        })
+                        .collect();
+                    json_response(
+                        200,
+                        serde_json::json!({
+                            "chain_id": state.chain_id(),
+                            "latest_height": state.latest_height().unwrap_or(0),
+                            "blocks": summaries,
+                        }),
+                    )
+                }
+                Err(error) => state_error_response(error),
+            }
+        }
+        (Method::Get, ["address", address]) => {
+            if !is_valid_address(address) {
+                return error_response(400, format!("alamat tidak valid: {address}"));
+            }
+            let account = match state.account(address) {
+                Ok(account) => account,
+                Err(error) => return state_error_response(error),
+            };
+            let staking = match state.staking_info(address) {
+                Ok(info) => info,
+                Err(error) => return state_error_response(error),
+            };
+            let contract = match state.contract_info(address) {
+                Ok((contract, _)) => serde_json::json!({
+                    "code_hash": contract.code_hash,
+                    "code_size_bytes": contract.code.len() / 2,
+                    "deployer": contract.deployer,
+                    "created_height": contract.created_height,
+                    "storage_deposit_base_units": contract.storage_deposit.to_string(),
+                    "storage_entries": contract.storage.len(),
+                    "storage_bytes": contract.storage_bytes(),
+                    "immutable": true,
+                }),
+                Err(StateError::NotFound(_)) => serde_json::Value::Null,
+                Err(error) => return state_error_response(error),
+            };
+            let is_contract = !contract.is_null();
+            json_response(
+                200,
+                serde_json::json!({
+                    "address": address,
+                    "balance_base_units": account.balance.to_string(),
+                    "balance_zel": format_zel_amount(account.balance),
+                    "nonce": account.nonce,
+                    "is_contract": is_contract,
+                    "contract": contract,
+                    "is_validator": staking.is_validator,
+                    "jailed": staking.jailed,
+                    "pending_reward_base_units": staking.pending_reward.to_string(),
+                    "pending_reward_zel": format_zel_amount(staking.pending_reward),
+                }),
+            )
+        }
+        (Method::Get, ["address", address, "txs"]) => {
+            if !is_valid_address(address) {
+                return error_response(400, format!("alamat tidak valid: {address}"));
+            }
+            let limit = match query_limit(&query, 50) {
+                Ok(limit) => limit,
+                Err(message) => return error_response(400, message),
+            };
+            let offset = match query_u64(&query, "offset") {
+                Ok(offset) => offset.unwrap_or(0),
+                Err(message) => return error_response(400, message),
+            };
+            let offset_usize = usize::try_from(offset).unwrap_or(usize::MAX);
+            match state.address_txs(address, limit, offset_usize) {
+                Ok((total, records)) => {
+                    let transactions: Vec<serde_json::Value> = records
+                        .into_iter()
+                        .map(|(tx_id, record)| {
+                            serde_json::json!({
+                                "tx_id": tx_id,
+                                "height": record.height,
+                                "block_hash": record.block_hash,
+                                "tx": record.tx,
+                                "outcome": record.outcome,
+                            })
+                        })
+                        .collect();
+                    json_response(
+                        200,
+                        serde_json::json!({
+                            "address": address,
+                            "total": total,
+                            "limit": limit,
+                            "offset": offset,
+                            "transactions": transactions,
+                        }),
+                    )
+                }
+                Err(error) => state_error_response(error),
+            }
+        }
         (Method::Get, ["balance", address]) => match state.account(address) {
             Ok(account) => json_response(
                 200,
@@ -164,6 +503,7 @@ fn handle(
                 200,
                 serde_json::json!({
                     "tx_id": tx_id,
+                    "status": "final",
                     "height": record.height,
                     "block_hash": record.block_hash,
                     "tx": record.tx,
@@ -320,7 +660,7 @@ fn handle(
             }
         }
         (Method::Get, ["block", "latest"]) => match state.latest_block() {
-            Ok(block) => json_response(200, serde_json::to_value(block).unwrap_or_default()),
+            Ok(block) => json_response(200, block_json(&state, &block)),
             Err(error) => state_error_response(error),
         },
         (Method::Get, ["block", height]) => {
@@ -328,7 +668,7 @@ fn handle(
                 return error_response(400, format!("tinggi block tidak valid: {height}"));
             };
             match state.block(height) {
-                Ok(block) => json_response(200, serde_json::to_value(block).unwrap_or_default()),
+                Ok(block) => json_response(200, block_json(&state, &block)),
                 Err(error) => state_error_response(error),
             }
         }
@@ -352,10 +692,63 @@ pub fn serve_shared(
 ) -> std::io::Result<()> {
     let server = Server::http(listen)
         .map_err(|error| std::io::Error::other(format!("gagal listen {listen}: {error}")))?;
+    let mut rate_limiter = RateLimiter::default();
     for mut request in server.incoming_requests() {
-        let response = handle(&state, &hooks, &mut request);
+        let response = handle(&state, &hooks, &mut rate_limiter, &mut request);
         // Klien yang putus di tengah jalan bukan alasan node berhenti.
         let _ = request.respond(response);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn query_parsing_and_validation() {
+        let params = parse_query("/blocks?limit=20&before=5").unwrap();
+        assert_eq!(query_limit(&params, 20).unwrap(), 20);
+        assert_eq!(query_u64(&params, "before").unwrap(), Some(5));
+        assert!(parse_query("/blocks").unwrap().is_empty());
+        // Clamp limit 1..=100.
+        assert_eq!(
+            query_limit(&parse_query("/blocks?limit=0").unwrap(), 20).unwrap(),
+            1
+        );
+        assert_eq!(
+            query_limit(&parse_query("/blocks?limit=9999").unwrap(), 20).unwrap(),
+            100
+        );
+        assert_eq!(
+            query_limit(&parse_query("/blocks").unwrap(), 50).unwrap(),
+            50
+        );
+        // Nilai invalid, duplikat, dan bentuk rusak ditolak.
+        assert!(query_u64(&parse_query("/blocks?before=-1").unwrap(), "before").is_err());
+        assert!(query_u64(&parse_query("/blocks?before=abc").unwrap(), "before").is_err());
+        assert!(query_u64(&parse_query("/blocks?before=").unwrap(), "before").is_err());
+        assert!(query_u64(&parse_query("/blocks?before=1&before=2").unwrap(), "before").is_err());
+        assert!(parse_query("/blocks?limit").is_err());
+        assert!(parse_query("/blocks?limit=%zz").is_err());
+        assert_eq!(
+            query_u64(&parse_query("/x?offset=%32").unwrap(), "offset").unwrap(),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn rate_limiter_allows_then_blocks_then_resets() {
+        let mut limiter = RateLimiter::default();
+        let ip = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
+        let other = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
+        let start = Instant::now();
+        for _ in 0..RATE_LIMIT_PER_MINUTE {
+            assert!(limiter.allow(ip, start));
+        }
+        assert!(!limiter.allow(ip, start));
+        // IP lain tidak ikut terblokir; jendela baru membuka lagi.
+        assert!(limiter.allow(other, start));
+        assert!(limiter.allow(ip, start + RATE_LIMIT_WINDOW));
+    }
 }

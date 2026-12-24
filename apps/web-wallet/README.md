@@ -1,22 +1,77 @@
 # ZELES Wallet (web)
 
-Web wallet adalah platform wallet pertama ZELES CHAIN.
+Web wallet ZELES CHAIN untuk **devnet lokal**. ZEL devnet tidak bernilai dan
+jaringan bisa di-reset. Jangan memakai seed phrase yang menyimpan aset asli
+di wallet ini.
 
-Status: **belum dibangun**. Folder ini adalah penanda rencana, bukan UI.
+Status: **Fase 4 — dibangun** (statis, tanpa build step, tanpa framework/CDN).
 
-Fitur versi pertama yang direncanakan:
+## Menjalankan
 
-- Bikin dan import akun dari seed phrase 24 kata; satu seed, banyak akun.
-- Kunci terenkripsi di perangkat dengan password pengguna; signing lokal,
-  kunci tidak pernah dikirim ke server.
-- Saldo ZEL, kirim/terima, QR code alamat `zel...`.
-- Riwayat transaksi dengan tautan ke explorer.
-- Klaim faucet testnet dari dalam wallet.
-- Staking: delegate ke validator, klaim reward, unstake.
-- Token ZRC-20 dan NFT ZRC-721 yang dimiliki.
-- Ganti jaringan testnet/mainnet dan mode watch-only.
-- Connect ke dApp dengan tampilan isi transaksi yang bisa dibaca manusia
-  sebelum pengguna menyetujui tanda tangan.
+Wallet disajikan server devnet di `/wallet/` bersama SDK di `/sdk/` dan logo
+di `/assets/zeles-logo.png`, karena `app.js` mengimpor SDK dari
+`../sdk/index.js`. Membuka `index.html` langsung dari file tidak akan jalan
+(modul ES + WASM butuh HTTP). Bila SDK/WASM belum dibangun, wallet menampilkan
+pesan error yang jelas alih-alih layar kosong.
 
-Ditunda: swap/DEX di dalam wallet, bridge, dan login email.
-Extension browser dan aplikasi mobile menyusul setelah web wallet stabil.
+Konfigurasi runtime (query mengalahkan localStorage mengalahkan default):
+
+| Pengaturan | Query | localStorage | Default |
+| --- | --- | --- | --- |
+| RPC node | `?rpc=` | `zeles.rpcUrl` | `DRAFT_DEFAULT_RPC` dari SDK |
+| Explorer | `?explorer=` | `zeles.explorerUrl` | `../explorer/` |
+| Faucet | `?faucet=` | `zeles.faucetUrl` | `http://127.0.0.1:18081` |
+
+## Fitur
+
+- Buat wallet baru: seed phrase 24 kata (grid bernomor), wajib centang
+  "sudah saya catat", konfirmasi 3 kata acak, password, passphrase BIP39
+  opsional (dengan penjelasan), indeks akun.
+- Impor seed phrase 24 kata dengan validasi checksum, passphrase opsional,
+  indeks akun.
+- Dashboard: status RPC (chain_id, height), alamat + salin + QR code lokal
+  (`qr.js`, byte mode EC M, tanpa library), saldo, nonce, auto-refresh 5 detik.
+- Kirim ZEL dengan validasi checksum alamat langsung, fee yang bisa diubah
+  (default dari SDK), layar konfirmasi sebelum tanda tangan, link explorer.
+- Terima: alamat + QR + klaim faucet (`POST {faucet}/api/claim`).
+- Staking: daftar validator, delegate/undelegate/claim reward, posisi saya
+  (delegasi, pending reward, unbonding).
+- Contract: view read-only, call dengan konfirmasi, deploy dari file `.wasm`
+  dan menampilkan alamat contract hasil deploy.
+- Riwayat transaksi dari RPC dengan link explorer.
+- Pengaturan: URL RPC/explorer/faucet, ganti indeks akun (derive ulang dari
+  seed tersimpan), ekspor seed phrase dengan password ulang.
+
+## Keamanan
+
+- Seed phrase **tidak pernah dikirim ke server**. Signing ML-DSA-44 terjadi
+  lokal via SDK/WASM; RPC hanya menerima transaksi bertanda tangan.
+- Salinan di perangkat: localStorage kunci `zeles.wallet.v1`, berisi JSON
+  `{v, kdf, iterations, cipher, salt, iv, ciphertext}` (base64). Plaintext
+  `{phrase, passphrase, accountIndex}` dienkripsi **AES-GCM-256** dengan kunci
+  dari **PBKDF2-HMAC-SHA256, 210.000 iterasi**, salt acak 16 byte, IV acak
+  12 byte (WebCrypto). Password tidak disimpan; kunci turunan hanya di memori
+  selama sesi terbuka.
+- Auto-lock setelah 5 menit tanpa aktivitas + tombol "Kunci sekarang".
+  Mengunci membuang seed dari memori tab.
+- Hapus wallet dari perangkat wajib mengetik `HAPUS`.
+- Password yang lupa tidak bisa dipulihkan; pulihkan dari seed phrase.
+- Passphrase BIP39 mengubah seed menjadi wallet berbeda. Wallet tidak
+  menampilkan passphrase saat ekspor — pengguna harus mengingatnya sendiri.
+- Ini wallet devnet yang belum diaudit. Jangan simpan aset asli.
+
+## File
+
+- `index.html` — struktur layar (buat/impor/unlock/dashboard).
+- `app.js` — logika wallet (ES module, impor SDK dari `../sdk/index.js`).
+- `qr.js` — encoder QR lokal (byte mode, EC M, versi 1–6; alamat 71 karakter
+  masuk versi 5-M) + gambar ke canvas hitam di atas putih dengan quiet zone.
+- `style.css` — tema hitam + oranye `#FF6B00`, responsif, tanpa font eksternal.
+
+## Batasan jujur
+
+- Butuh SDK TypeScript + WASM yang sudah dibangun dan disajikan di `/sdk/`.
+- QR diverifikasi dengan decoder roundtrip buatan sendiri (format BCH +
+  sindrom Reed-Solomon + parse byte-mode), belum diuji dengan aplikasi
+  kamera/decoder eksternal.
+- Belum ada: token ZRC-20/NFT di UI, watch-only, connect dApp, extension.

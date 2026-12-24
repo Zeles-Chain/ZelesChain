@@ -66,13 +66,23 @@ ditunda (anti-reentrancy), ZRC-721/ZRC-1155 baru rencana, parameter
 gas/fee/storage deposit masih draft, dan belum ada web wallet, faucet,
 atau explorer.
 
-## Fase 4 — Produk untuk pengguna dan developer
+## Fase 4 — Produk untuk pengguna dan developer ✅ selesai (devnet lokal)
 
 SDK Rust dan TypeScript, web wallet, faucet testnet hybrid, explorer, dan
 dokumentasi quickstart.
 
-Selesai bila: pengguna baru dapat membuat wallet, klaim faucet, dan deploy
-contract contoh dalam waktu sekitar 15 menit.
+Bukti selesai: `./scripts/devnet.sh` menjalankan 4 validator, RPC,
+faucet, dan frontend statis dalam satu perintah tanpa server/VPS;
+`node scripts/devnet-e2e.mjs` membuktikan wallet seed phrase 24 kata,
+klaim faucet 10 ZEL, transfer SDK TypeScript final, riwayat alamat,
+deploy/call/view counter (41 → 42), dan delegate terhadap devnet hidup.
+Seed phrase yang sama menghasilkan alamat yang sama di CLI Rust, SDK
+TypeScript/WASM, dan web wallet (test vector TEST ONLY terkunci di test).
+
+Batasan Fase 4: devnet lokal belum diaudit dan belum public testnet.
+Captcha faucet (Turnstile) hanya hook konfigurasi dan nonaktif di lokal;
+mode developer terverifikasi belum aktif tanpa OAuth. RPC rate limit dan
+indeks riwayat alamat masih kelas devnet; P2P belum terenkripsi.
 
 ## Fase 5 — Public testnet
 

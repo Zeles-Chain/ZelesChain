@@ -5,6 +5,15 @@
 //! dengan API seed deterministik 32 byte. Lihat `docs/decisions.md` untuk
 //! alasan pilihan library dan peringatan auditnya.
 
+pub mod mnemonic;
+
+pub use mnemonic::{
+    account_seed_from_bip39_seed, account_seed_from_mnemonic, bip39_wordlist,
+    entropy_from_mnemonic, generate_mnemonic, keypair_from_mnemonic, mnemonic_from_entropy,
+    normalize_mnemonic, seed_from_mnemonic, validate_mnemonic, BIP39_SEED_LEN,
+    MNEMONIC_ENTROPY_LEN, MNEMONIC_WORD_COUNT, SEED_PHRASE_DOMAIN,
+};
+
 use ml_dsa::{Keypair, MlDsa44, Signature, SigningKey, VerifyingKey};
 use std::fmt;
 use zeles_types::{
@@ -65,11 +74,26 @@ impl KeypairZeles {
     }
 
     /// Membuat keypair baru dari entropi sistem operasi.
+    ///
+    /// Di target `wasm32` fungsi ini mengembalikan error: entropi harus
+    /// disediakan JavaScript (mis. `crypto.getRandomValues`) lalu
+    /// diteruskan ke `KeypairZeles::from_seed`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn generate() -> Result<Self> {
         let mut seed = [0u8; SEED_LEN];
         getrandom::fill(&mut seed)
             .map_err(|error| CryptoError(format!("gagal mengambil entropi sistem: {error}")))?;
         Ok(Self::from_seed(seed))
+    }
+
+    /// Lihat versi non-WASM; di WASM entropi disediakan JavaScript.
+    #[cfg(target_arch = "wasm32")]
+    pub fn generate() -> Result<Self> {
+        Err(CryptoError(
+            "KeypairZeles::generate tidak tersedia di wasm32: sediakan seed 32 byte dari \
+             JavaScript (crypto.getRandomValues) lalu panggil KeypairZeles::from_seed"
+                .into(),
+        ))
     }
 
     /// Seed rahasia. Hanya untuk ditulis ke file kunci milik pengguna.

@@ -1,0 +1,22 @@
+[package]
+name = "zeles-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Binding WASM core kripto ZELES (ML-DSA-44, seed phrase, signing transaksi) untuk SDK TypeScript dan web wallet."
+
+# Catatan: crate ini sengaja tidak mewarisi lints workspace karena
+# wasm-bindgen menghasilkan kode unsafe di hasil ekspansi makronya,
+# sedangkan lint workspace melarang unsafe_code. Kode tulisan tangan di
+# crate ini tetap tidak memakai unsafe.
+[lints]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+zeles-types.workspace = true
+zeles-crypto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen.workspace = true

@@ -1,17 +1,22 @@
 {
-  "name": "@zeles/sdk",
-  "version": "0.1.0",
-  "license": "MIT",
-  "description": "SDK TypeScript ZELES CHAIN untuk web wallet dan dApp.",
-  "type": "module",
-  "main": "src/index.ts",
-  "exports": {
-    ".": "./src/index.ts"
-  },
-  "scripts": {
-    "test": "node --test test/*.test.mjs"
-  },
+  "description": "SDK ZELES CHAIN untuk web wallet, faucet, explorer, dan dApp: ESM JavaScript polos + core kripto Rust (ML-DSA-44, seed phrase BIP39) dikompilasi ke WASM.",
   "engines": {
     "node": ">=22"
-  }
+  },
+  "exports": {
+    ".": {
+      "default": "./src/index.js",
+      "types": "./src/index.d.ts"
+    }
+  },
+  "license": "MIT",
+  "main": "src/index.js",
+  "name": "@zeles/sdk",
+  "scripts": {
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "type": "module",
+  "types": "src/index.d.ts",
+  "version": "0.1.0"
 }

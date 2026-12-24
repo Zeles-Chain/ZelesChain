@@ -3,7 +3,7 @@ name = "zeles-crypto"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Kriptografi ZELES: kunci dan tanda tangan ML-DSA-44 post-quantum serta derivasi alamat zel..."
+description = "Kriptografi ZELES: kunci dan tanda tangan ML-DSA-44 post-quantum, seed phrase BIP39, serta derivasi alamat zel..."
 
 [lints]
 workspace = true
@@ -11,5 +11,12 @@ workspace = true
 [dependencies]
 zeles-types.workspace = true
 ml-dsa.workspace = true
-getrandom.workspace = true
 sha3.workspace = true
+sha2.workspace = true
+unicode-normalization = "0.1"
+
+# Entropi sistem hanya di target non-WASM. Di wasm32 entropi disediakan
+# JavaScript (crypto.getRandomValues) dan diteruskan ke mnemonic_from_entropy
+# / KeypairZeles::from_seed, jadi crate ini tetap bisa dikompilasi ke WASM.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+getrandom.workspace = true

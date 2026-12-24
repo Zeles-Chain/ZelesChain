@@ -1,9 +1,10 @@
 //! CLI `zeles`: kunci, health, saldo, transfer, staking, dan contract
 //! (deploy/call/view) devnet. Klaim faucet menyusul pada fase berikutnya.
 
+use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use zeles_crypto::KeypairZeles;
+use zeles_crypto::{generate_mnemonic, keypair_from_mnemonic};
 use zeles_sdk::{
     contract_max_fee, load_key_file, save_key_file, Client, SubmitResult, DRAFT_DEFAULT_GAS_LIMIT,
     DRAFT_DEFAULT_RPC,
@@ -11,7 +12,7 @@ use zeles_sdk::{
 use zeles_types::{format_zel_amount, parse_zel_amount, DoubleSignEvidence, Vote, VoteKind};
 
 fn usage() -> &'static str {
-    "Penggunaan:\n  zeles key new <file.sk>\n  zeles key address <file.sk>\n  zeles key show <file.sk>\n  zeles health [--rpc URL]\n  zeles balance <zel...> [--rpc URL]\n  zeles transfer --key <file.sk> --to <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles validators [--rpc URL]\n  zeles staking <zel...> [--rpc URL]\n  zeles delegate --key <file.sk> --validator <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles undelegate --key <file.sk> --validator <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles claim-reward --key <file.sk> --validator <zel...> [--fee <ZEL>] [--rpc URL]\n  zeles deploy --key <file.sk> --wasm <file.wasm> [--init-args '<JSON>'] [--attached <ZEL>] [--gas N] [--fee <ZEL>] [--rpc URL]\n  zeles call --key <file.sk> --contract <zel...> --method <nama> [--args '<JSON>'] [--attached <ZEL>] [--gas N] [--fee <ZEL>] [--rpc URL]\n  zeles view --contract <zel...> --method <nama> [--args '<JSON>'] [--rpc URL]\n  zeles contract <zel...> [--rpc URL]\n  zeles test-double-sign --key <file.sk> [--rpc URL]  (TEST ONLY)\n  zeles --version"
+    "Penggunaan:\n  zeles key new <file.sk> [--account N] [--passphrase-env VAR]\n  zeles key restore <file.sk> [--account N] [--passphrase-env VAR]  (seed phrase dibaca dari stdin)\n  zeles key address <file.sk>\n  zeles key show <file.sk>\n  zeles health [--rpc URL]\n  zeles balance <zel...> [--rpc URL]\n  zeles transfer --key <file.sk> --to <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles validators [--rpc URL]\n  zeles staking <zel...> [--rpc URL]\n  zeles delegate --key <file.sk> --validator <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles undelegate --key <file.sk> --validator <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles claim-reward --key <file.sk> --validator <zel...> [--fee <ZEL>] [--rpc URL]\n  zeles deploy --key <file.sk> --wasm <file.wasm> [--init-args '<JSON>'] [--attached <ZEL>] [--gas N] [--fee <ZEL>] [--rpc URL]\n  zeles call --key <file.sk> --contract <zel...> --method <nama> [--args '<JSON>'] [--attached <ZEL>] [--gas N] [--fee <ZEL>] [--rpc URL]\n  zeles view --contract <zel...> --method <nama> [--args '<JSON>'] [--rpc URL]\n  zeles contract <zel...> [--rpc URL]\n  zeles test-double-sign --key <file.sk> [--rpc URL]  (TEST ONLY)\n  zeles --version"
 }
 
 fn flag(args: &[String], name: &str) -> Option<String> {
@@ -76,6 +77,64 @@ fn gas_and_fee(args: &[String]) -> Result<(u64, u128), String> {
     Ok((gas, fee))
 }
 
+/// Argumen `key new` / `key restore`: path file kunci, index akun, dan
+/// passphrase. Passphrase hanya boleh datang dari environment variable yang
+/// disebut namanya lewat `--passphrase-env`, tidak pernah dari argv (argv
+/// terlihat proses lain dan tersimpan di history shell). Seed phrase juga
+/// tidak pernah diterima lewat argv.
+fn parse_key_args(args: &[String]) -> Result<(PathBuf, u32, String), String> {
+    let path = args
+        .get(2)
+        .filter(|value| !value.starts_with("--"))
+        .map(PathBuf::from)
+        .ok_or_else(|| format!("path file kunci wajib diisi\n{}", usage()))?;
+    let mut account: u32 = 0;
+    let mut passphrase = String::new();
+    let mut rest = args[3..].iter();
+    while let Some(flag_name) = rest.next() {
+        match flag_name.as_str() {
+            "--account" => {
+                let value = rest
+                    .next()
+                    .ok_or_else(|| "--account wajib diikuti nomor akun".to_string())?;
+                account = value
+                    .parse::<u32>()
+                    .map_err(|_| format!("--account tidak valid: {value}"))?;
+            }
+            "--passphrase-env" => {
+                let var_name = rest
+                    .next()
+                    .ok_or_else(|| "--passphrase-env wajib diikuti nama variabel".to_string())?;
+                passphrase = std::env::var(var_name).map_err(|_| {
+                    format!("environment variable {var_name} tidak terisi (passphrase kosong tidak diasumsikan)")
+                })?;
+            }
+            "--passphrase" => {
+                return Err(
+                    "passphrase tidak boleh lewat argv; pakai --passphrase-env NAMA_VAR"
+                        .to_string(),
+                );
+            }
+            other => {
+                return Err(format!("argumen tidak dikenal: {other}\n{}", usage()));
+            }
+        }
+    }
+    Ok((path, account, passphrase))
+}
+
+/// Memastikan file kunci belum ada sebelum phrase dibuat/diminta, agar
+/// kegagalan tidak mencetak seed phrase baru yang membingungkan.
+fn ensure_key_file_absent(path: &PathBuf) -> Result<(), String> {
+    if std::fs::symlink_metadata(path).is_ok() {
+        return Err(format!(
+            "file kunci {} sudah ada; menolak menimpa. Pilih path lain.",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -85,17 +144,60 @@ fn run() -> Result<(), String> {
         }
         Some("key") => match args.get(1).map(String::as_str) {
             Some("new") => {
-                let path = args
-                    .get(2)
-                    .map(PathBuf::from)
-                    .ok_or_else(|| format!("path file kunci wajib diisi\n{}", usage()))?;
-                let keypair = KeypairZeles::generate().map_err(|error| error.to_string())?;
+                let (path, account, passphrase) = parse_key_args(&args)?;
+                // Cek dulu sebelum membuat/mencetak phrase apa pun.
+                ensure_key_file_absent(&path)?;
+                let (phrase, _) = generate_mnemonic().map_err(|error| error.to_string())?;
+                let keypair = keypair_from_mnemonic(&phrase, &passphrase, account)
+                    .map_err(|error| error.to_string())?;
+                // Simpan file kunci dulu (create_new, 0600, tolak timpa);
+                // phrase hanya dicetak setelah file berhasil dibuat.
                 save_key_file(&path, &keypair).map_err(|error| error.to_string())?;
+                println!(
+                    "PERINGATAN KERAS: seed phrase 24 kata di bawah ini adalah kunci utama \
+                     akunmu. Siapa pun yang memilikinya menguasai seluruh dana, tanpa \
+                     kecuali. Tulis di kertas dan simpan offline. JANGAN difoto, \
+                     di-screenshot, diketik di website mana pun, atau dibagikan ke siapa \
+                     pun — termasuk yang mengaku tim ZELES. Jika seed phrase hilang, akun \
+                     tidak bisa dipulihkan oleh siapa pun."
+                );
+                if !passphrase.is_empty() {
+                    println!(
+                        "Catatan: akun ini juga dilindungi passphrase; restore tanpa \
+                         passphrase yang sama menghasilkan alamat yang berbeda."
+                    );
+                }
+                println!("Seed phrase (24 kata):");
+                println!("{phrase}");
                 println!("Alamat: {}", keypair.address());
+                println!("Akun: {account}");
                 println!("File kunci: {}", path.display());
                 println!(
-                    "PERINGATAN: file ini berisi seed rahasia. Siapa pun yang memilikinya \
-                     menguasai akun. Simpan offline, jangan commit, jangan bagikan."
+                    "PERINGATAN: file kunci berisi seed turunan akun ini. Simpan offline, \
+                     jangan commit, jangan bagikan."
+                );
+                Ok(())
+            }
+            Some("restore") => {
+                let (path, account, passphrase) = parse_key_args(&args)?;
+                ensure_key_file_absent(&path)?;
+                // Phrase hanya dari stdin, tidak pernah dari argv.
+                eprint!("Masukkan seed phrase 24 kata: ");
+                std::io::stderr().flush().ok();
+                let mut line = String::new();
+                std::io::stdin()
+                    .lock()
+                    .read_line(&mut line)
+                    .map_err(|error| format!("gagal membaca seed phrase dari stdin: {error}"))?;
+                let keypair = keypair_from_mnemonic(line.trim(), &passphrase, account)
+                    .map_err(|error| error.to_string())?;
+                save_key_file(&path, &keypair).map_err(|error| error.to_string())?;
+                println!("Alamat: {}", keypair.address());
+                println!("Akun: {account}");
+                println!("File kunci: {}", path.display());
+                println!(
+                    "PERINGATAN: file kunci berisi seed turunan akun ini. Simpan offline, \
+                     jangan commit, jangan bagikan."
                 );
                 Ok(())
             }

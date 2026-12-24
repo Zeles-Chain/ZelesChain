@@ -34,6 +34,7 @@ core sendiri dalam Rust. Target terdekat adalah public testnet.
 | `crates/zeles-node` | Binary validator dan full node |
 | `crates/zeles-sdk` | SDK Rust |
 | `crates/zeles-contract` | Pustaka menulis contract WASM dalam Rust |
+| `crates/zeles-wasm` | Core kripto Rust untuk SDK TypeScript/browser (WASM) |
 | `crates/zeles-cli` | CLI `zeles` |
 | `packages/sdk-ts` | SDK TypeScript `@zeles/sdk` |
 | `apps/web-wallet` | Web wallet (platform pertama) |
@@ -46,10 +47,14 @@ Alamat berbentuk `zel` diikuti 68 karakter hex: 32 byte digest
 `SHA3-256("ZELES-ADDRESS-v1" || public_key)` ditambah 2 byte checksum
 domain-separated. Validasi alamat memeriksa prefix, hex kecil, dan
 checksum. Payload transaksi domain-separated dan chain ID ikut
-ditandatangani untuk mencegah replay transaksi antar-chain. Wallet yang
-direncanakan memakai seed phrase 24 kata; kunci disimpan terenkripsi di
-perangkat dan signing berjalan lokal. CLI Fase 1 memakai file seed hex
-dengan permission ketat sebagai alat devnet, bukan wallet final.
+ditandatangani untuk mencegah replay transaksi antar-chain. Sejak Fase 4
+akun diturunkan dari seed phrase BIP39 English 24 kata: seed BIP39
+(PBKDF2-HMAC-SHA512, passphrase opsional) di-hash domain-separated
+`SHA3-256("ZELES-SEED-PHRASE-v1" || seed64 || indeks akun u32 LE)`
+menjadi seed ML-DSA-44, identik di CLI Rust, SDK TypeScript/WASM, dan
+web wallet. Web wallet menyimpan seed phrase terenkripsi di perangkat
+(AES-GCM-256, PBKDF2-HMAC-SHA256 210.000 iterasi) dan signing berjalan
+lokal; CLI menyimpan seed turunan akun sebagai file hex permission 0600.
 
 ## Validator
 
@@ -145,3 +150,48 @@ Smart contract WASM hidup di atas consensus Fase 2:
 Batasan Fase 3: devnet lokal belum diaudit, belum ada cross-contract
 call, ZRC-721/ZRC-1155, verifikasi source explorer, web wallet, faucet,
 explorer, rate limit RPC, enkripsi P2P, atau storage trie/pruning.
+
+## Status implementasi Fase 4
+
+Produk pengguna/developer hidup di atas devnet Fase 2–3:
+
+- **Seed phrase 24 kata** BIP39 English di `zeles-crypto` (wordlist
+  tertanam, checksum SHA-256, PBKDF2-HMAC-SHA512 dengan NFKD penuh,
+  passphrase opsional, indeks akun). CLI `key new` mencetak phrase dan
+  `key restore` membacanya dari stdin; file kunci lama tetap didukung.
+- **SDK TypeScript `@zeles/sdk`** (`packages/sdk-ts`): ESM JavaScript +
+  deklarasi TypeScript agar browser statis bisa import tanpa build step.
+  Kripto (mnemonic, ML-DSA-44 sign/verify, payload transaksi) berasal
+  dari core Rust `crates/zeles-wasm` yang dikompilasi ke WASM dengan
+  `npm run build:wasm`; artefak `.wasm` tidak di-commit dan dibangun
+  dari source. Klien RPC mencakup saldo, transfer, staking, contract
+  deploy/call/view, block/tx/riwayat, dan tunggu finality.
+- **RPC frontend**: `GET /network`, `GET /blocks`, `GET /address/{a}`,
+  `GET /address/{a}/txs`, `tx_records` pada block, CORS untuk frontend
+  lokal, dan rate limit dasar per IP (600 request/menit). Query riwayat
+  masih scan devnet; public testnet membutuhkan indeks persisten dan
+  perlindungan DoS yang sebenarnya.
+- **Web wallet statis** (`apps/web-wallet`): buat/impor/unlock wallet,
+  QR alamat lokal, kirim dengan konfirmasi fee predictable, klaim
+  faucet, staking, contract view/call/deploy, riwayat, pengaturan RPC.
+  Seed terenkripsi di `localStorage`, auto-lock, kunci tidak pernah ke
+  server. Siap di-host statis gratis bersama folder `sdk/` + `wasm/` +
+  `assets/` (layout yang dirakit `scripts/devnet.sh`).
+- **Faucet** (`apps/faucet`): backend Node tanpa dependensi, klaim
+  publik draft 10 ZEL dengan cooldown per alamat+IP, batas saldo
+  penerima, budget harian, antrean serial, dan hook captcha Turnstile
+  via env (nonaktif di lokal). Mode developer terverifikasi baru
+  konfigurasi; OAuth belum dibangun. Kunci faucet hanya dari file lokal
+  ter-gitignore/env.
+- **Explorer statis** (`apps/explorer`): status jaringan, block,
+  transaksi beserta outcome contract, alamat, validator, pencarian
+  height/tx/alamat, auto-refresh. Berjalan dengan fetch RPC mandiri
+  tanpa WASM.
+- **Paket test lokal**: `./scripts/devnet.sh` (4 validator + RPC +
+  faucet + frontend, Ctrl-C bersih, `--reset`/`--no-build`) dan bukti
+  otomatis `node scripts/devnet-e2e.mjs`.
+
+Batasan Fase 4: devnet lokal belum diaudit, belum public testnet,
+captcha/OAuth faucet belum aktif, QR wallet belum diuji kamera eksternal,
+rate limit/indeks RPC kelas devnet, P2P belum terenkripsi, dan library
+ML-DSA belum diaudit independen.

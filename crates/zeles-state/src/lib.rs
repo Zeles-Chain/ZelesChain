@@ -542,6 +542,94 @@ impl State {
         self.tx(tx_id).is_ok()
     }
 
+    /// Daftar block terbaru dulu, paling banyak `limit` block.
+    ///
+    /// `before` eksklusif: hanya block dengan height < `before` yang
+    /// dikembalikan. Tanpa `before`, mulai dari block terbaru. `before`
+    /// yang melebihi height terbaru diperlakukan seperti mulai dari
+    /// terbaru; `before = 0` menghasilkan daftar kosong.
+    pub fn blocks(&self, limit: usize, before: Option<u64>) -> Result<Vec<Block>> {
+        let latest = self.latest_height()?;
+        let start = match before {
+            None => latest,
+            Some(0) => return Ok(Vec::new()),
+            Some(before) => (before - 1).min(latest),
+        };
+        let mut blocks = Vec::with_capacity(limit.min(100));
+        let mut height = start;
+        loop {
+            if blocks.len() >= limit {
+                break;
+            }
+            blocks.push(self.block(height)?);
+            if height == 0 {
+                break;
+            }
+            height -= 1;
+        }
+        Ok(blocks)
+    }
+
+    /// Riwayat transaksi satu alamat, terbaru dulu (height menurun; di
+    /// dalam satu block urutan terbalik dari urutan masuknya).
+    ///
+    /// Cocok bila `tx.from == address`, `tx.to == address`, atau
+    /// `outcome.contract_address == address` (mis. alamat contract hasil
+    /// deploy). Mengembalikan `(total, halaman)`; `total` adalah jumlah
+    /// seluruh transaksi yang cocok sebelum `offset`/`limit` diterapkan.
+    ///
+    /// Implementasi memindai block dari yang terbaru — cukup untuk devnet
+    /// kecil. Public testnet membutuhkan indeks per alamat yang persisten.
+    pub fn address_txs(
+        &self,
+        address: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<(usize, Vec<(String, TxRecord)>)> {
+        if !zeles_types::is_valid_address(address) {
+            return invalid(format!("alamat tidak valid: {address}"));
+        }
+        let read = self.db.begin_read()?;
+        let txs_table = read.open_table(TXS)?;
+        let mut matches: Vec<(String, TxRecord)> = Vec::new();
+        let mut height = self.latest_height()?;
+        loop {
+            let block = self.block(height)?;
+            for (tx_id, tx) in block.tx_ids.iter().zip(block.transactions.iter()).rev() {
+                let outcome = match txs_table.get(tx_id.as_str())? {
+                    Some(value) => {
+                        let record: TxRecord = serde_json::from_str(value.value())
+                            .map_err(|error| StateError::Storage(error.to_string()))?;
+                        record.outcome
+                    }
+                    None => None,
+                };
+                let contract_match = outcome
+                    .as_ref()
+                    .and_then(|outcome| outcome.contract_address.as_deref())
+                    == Some(address);
+                if tx.from == address || tx.to == address || contract_match {
+                    matches.push((
+                        tx_id.clone(),
+                        TxRecord {
+                            tx: tx.clone(),
+                            height: block.height,
+                            block_hash: block.hash.clone(),
+                            outcome,
+                        },
+                    ));
+                }
+            }
+            if height == 0 {
+                break;
+            }
+            height -= 1;
+        }
+        let total = matches.len();
+        let page = matches.into_iter().skip(offset).take(limit).collect();
+        Ok((total, page))
+    }
+
     /// Daftar validator beserta stake total, termasuk yang di-jail.
     pub fn validators(&self) -> Vec<(Validator, u128)> {
         self.snapshot
@@ -1695,6 +1783,50 @@ mod tests {
         );
         assert_eq!(state.account(recipient.address()).unwrap().balance, 1_500);
         assert_eq!(state.tx(&tx.tx_id().unwrap()).unwrap().height, 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn blocks_and_address_txs_queries() {
+        let (dir, mut state, sender, recipient) = funded_state("queries");
+        let tx1 = signed_tx(&sender, &recipient, 100, 1, 0);
+        state.apply_transfer(&tx1).unwrap();
+        let tx2 = signed_tx(&sender, &recipient, 200, 1, 1);
+        state.apply_transfer(&tx2).unwrap();
+
+        // Terbaru dulu, before eksklusif.
+        let heights: Vec<u64> = state
+            .blocks(20, None)
+            .unwrap()
+            .iter()
+            .map(|b| b.height)
+            .collect();
+        assert_eq!(heights, vec![2, 1, 0]);
+        let heights: Vec<u64> = state
+            .blocks(20, Some(2))
+            .unwrap()
+            .iter()
+            .map(|b| b.height)
+            .collect();
+        assert_eq!(heights, vec![1, 0]);
+        assert!(state.blocks(20, Some(0)).unwrap().is_empty());
+        assert_eq!(state.blocks(1, None).unwrap()[0].height, 2);
+
+        // Riwayat penerima: total + pagination, terbaru dulu.
+        let (total, page) = state.address_txs(recipient.address(), 50, 0).unwrap();
+        assert_eq!(total, 2);
+        assert_eq!(page[0].0, tx2.tx_id().unwrap());
+        assert_eq!(page[0].1.height, 2);
+        assert_eq!(page[1].0, tx1.tx_id().unwrap());
+        let (total, page) = state.address_txs(recipient.address(), 1, 1).unwrap();
+        assert_eq!(total, 2);
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].0, tx1.tx_id().unwrap());
+        // Pengirim juga cocok; alamat asing kosong; alamat invalid ditolak.
+        assert_eq!(state.address_txs(sender.address(), 50, 0).unwrap().0, 2);
+        let stranger = KeypairZeles::from_seed([0x55; 32]);
+        assert_eq!(state.address_txs(stranger.address(), 50, 0).unwrap().0, 0);
+        assert!(state.address_txs("zelbukanalamat", 50, 0).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 

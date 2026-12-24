@@ -92,6 +92,35 @@ dari usulan draft yang masih dapat berubah.
 - **Contoh contract di luar Cargo workspace utama** agar CI tidak
   membutuhkan target wasm32; demo Fase 3 membangunnya dari source.
 
+
+## Pilihan implementasi Fase 4
+
+- **Seed phrase BIP39 English 24 kata** dengan derivasi akun
+  domain-separated ZELES (`ZELES-SEED-PHRASE-v1` + indeks akun), bukan
+  jalur BIP32/BIP44: ML-DSA tidak punya standar derivasi HD, jadi skema
+  sederhana yang terdokumentasi dan identik di Rust/TypeScript dipilih.
+  Passphrase BIP39 opsional didukung; lupa passphrase berarti akun lain.
+- **Kripto browser dari core Rust WASM** (`crates/zeles-wasm` +
+  wasm-bindgen), bukan implementasi JavaScript: satu implementasi
+  ML-DSA/mnemonic/payload untuk node, CLI, SDK, dan wallet. Artefak
+  `.wasm` dibangun dari source (`npm run build:wasm`) dan tidak
+  di-commit; CI tetap hijau tanpa artefak (test WASM skip rapi).
+- **SDK TypeScript sebagai ESM JavaScript + `.d.ts`**, agar frontend
+  statis berjalan tanpa build step dan siap di-host gratis. Pengguna
+  tidak punya server/VPS: frontend statis, validator komunitas, dan
+  faucet kecil yang kelak bisa dititipkan adalah arah infrastrukturnya.
+- **Wallet menyimpan seed terenkripsi di browser** (AES-GCM-256,
+  PBKDF2-HMAC-SHA256 210.000 iterasi, auto-lock 5 menit). Tidak ada
+  akun server dan tidak ada pemulihan password; 24 kata adalah
+  satu-satunya cadangan.
+- **Faucet backend Node tanpa dependensi** dengan cooldown/budget/antrean
+  serial; captcha Turnstile hanya aktif bila kunci env dipasang, dan
+  mode developer terverifikasi ditunda sampai OAuth dibangun. Status
+  itu dinyatakan jujur di API dan UI, tidak pura-pura aktif.
+- **RPC devnet membuka CORS `*` dan rate limit longgar per IP** agar
+  frontend lokal mudah dites; keduanya bukan konfigurasi public
+  testnet final.
+
 ## Draft (belum final)
 
 - Chain ID testnet `zeles-testnet-1`.
@@ -116,6 +145,9 @@ dari usulan draft yang masih dapat berubah.
 - Kedalaman cross-contract call: belum ada (fitur ditunda); parameter
   kedalaman ditentukan saat fitur dirancang.
 - Batas saldo untuk klaim faucet umum 50 testnet ZEL.
+- Fee default transfer/staking SDK/wallet 0,001 ZEL; gas limit default contract 2.000.000.
+- Faucet: budget harian 10.000 ZEL; cooldown devnet lokal 60 detik (testnet draft 24 jam).
+- Rate limit RPC devnet 600 request/menit/IP.
 - Jumlah validator per fase pada roadmap.
 
 ## Keputusan terbuka

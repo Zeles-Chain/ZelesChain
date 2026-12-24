@@ -19,6 +19,10 @@ dist/
 
 # Data node lokal dan file kunci uji
 /data/
+.devnet/
 *.redb
 genesis.local.json
 examples/*/target/
+
+# Artefak WASM SDK (dibangun dari source: npm run build:wasm di packages/sdk-ts)
+packages/sdk-ts/wasm/

@@ -13,10 +13,11 @@ token native-nya adalah ZELES (ZEL) dengan supply fixed 1.000.000.000 dari
 genesis tanpa mint lagi. Alamat ZELES berawalan `zel` diikuti 68 karakter
 hex.
 
-> **Status: Fase 3 selesai — smart contract WASM hidup di atas consensus
-> PoS BFT 4 validator lokal, menuju public testnet.** Proyek ini belum mainnet, belum diaudit, dan
-> belum aman untuk jaringan publik. Token testnet tidak bernilai dan
-> jaringan testnet dapat di-reset.
+> **Status: Fase 4 selesai — siap dites lokal satu perintah: 4 validator,
+> web wallet seed phrase 24 kata, faucet, explorer, dan SDK TypeScript
+> dengan core kripto Rust WASM.** Ini devnet lokal menuju public testnet,
+> belum mainnet, belum diaudit, dan belum aman untuk jaringan publik.
+> Token devnet/testnet tidak bernilai dan jaringan dapat di-reset.
 
 ## Ringkasan desain
 
@@ -32,22 +33,85 @@ hex.
 
 ```text
 crates/            Core Rust: types, crypto, consensus, state, runtime,
-                   network, rpc, sdk, contract, node, dan CLI zeles
-packages/sdk-ts/   SDK TypeScript @zeles/sdk
-apps/              Web wallet, faucet, dan explorer (rencana)
+                   network, rpc, sdk, contract, wasm, node, dan CLI zeles
+packages/sdk-ts/   SDK TypeScript @zeles/sdk (kripto Rust via WASM)
+apps/              Web wallet, faucet, dan explorer
 examples/          Contoh smart contract Rust: counter, token ZRC-20, escrow
 docs/              Arsitektur, roadmap, keputusan, dan branding
 assets/branding/   Logo dan aset branding
 ```
 
-## Mulai
+## Coba ZELES dalam 15 menit
 
-Butuh Rust stable dan Node.js 22+ untuk test SDK TypeScript.
+Prasyarat: Rust stable (dengan target `wasm32-unknown-unknown`), Node.js
+22+, dan `curl`. Tidak butuh server/VPS; semuanya jalan di komputermu.
+
+```bash
+rustup target add wasm32-unknown-unknown
+./scripts/devnet.sh
+```
+
+Perintah itu membangun node, CLI, core kripto WASM, dan contoh contract,
+membuat genesis devnet (4 validator + faucet + akun demo, supply tepat
+1 miliar ZEL), lalu menjalankan semuanya. Buka:
+
+- Halaman awal: <http://127.0.0.1:18080/>
+- Web wallet: <http://127.0.0.1:18080/wallet/>
+- Explorer: <http://127.0.0.1:18080/explorer/>
+- Faucet: <http://127.0.0.1:18081/>
+- RPC: `http://127.0.0.1:26657`
+
+Langkah test manual:
+
+1. Di web wallet, **buat wallet baru**: catat 24 kata, konfirmasi, set
+   password. Jangan pakai seed phrase yang sama dengan aset asli.
+2. **Klaim faucet** 10 ZEL devnet dari wallet (cooldown lokal 60 detik;
+   parameter testnet publik draft 24 jam).
+3. **Kirim** sebagian ZEL ke alamat lain (mis. alamat demo yang tercetak
+   di terminal), cek layar konfirmasi fee, lalu buka link transaksinya di
+   explorer.
+4. Di menu **Staking**, delegate sebagian ZEL ke validator, lihat posisi
+   dan pending reward, lalu undelegate (unbonding devnet dipercepat 60
+   detik; draft testnet 14 hari).
+5. Di menu **Contract**, deploy `hello-counter.wasm` (unduh dari
+   <http://127.0.0.1:18080/examples/hello-counter.wasm>), call
+   `increment`, lalu view `get`.
+6. Kunci wallet, unlock lagi dengan password, dan coba impor seed phrase
+   yang sama di browser/profil lain: alamatnya harus sama persis.
+
+Berhenti dengan `Ctrl-C`. Data devnet tersimpan di `.devnet/`
+(ter-gitignore); `./scripts/devnet.sh --reset` mulai dari genesis baru,
+`--no-build` melewati build. Port dapat diubah lewat env
+`ZELES_DEVNET_RPC_BASE`, `ZELES_DEVNET_P2P_BASE`, `ZELES_STATIC_PORT`,
+dan `FAUCET_PORT`.
+
+Bukti otomatis terhadap devnet yang sedang berjalan (wallet seed phrase,
+klaim faucet, transfer SDK TypeScript, deploy/call/view counter,
+delegate):
+
+```bash
+node scripts/devnet-e2e.mjs
+```
+
+Troubleshooting:
+
+- **Port sudah dipakai**: hentikan proses lama atau ubah env port di atas.
+- **Wallet bilang artefak WASM belum ada**: jalankan
+  `cd packages/sdk-ts && npm run build:wasm` (sekali saja memasang
+  `wasm-bindgen-cli` versi terkunci), lalu ulangi `devnet.sh`.
+- **Faucet menolak klaim**: cek cooldown, saldo penerima di atas batas
+  50 ZEL, atau saldo faucet; pesan errornya menjelaskan alasannya.
+- **Saldo tidak berubah**: pastikan RPC wallet menunjuk
+  `http://127.0.0.1:26657` dan devnet masih berjalan; refresh dashboard.
+- **Lupa password wallet**: password tidak bisa direset; impor ulang dari
+  24 kata (plus passphrase bila dipakai).
+
+## Mulai (developer)
 
 ```bash
 cargo test --workspace
 cargo run -p zeles-cli -- --version
-cd packages/sdk-ts && npm test
+cd packages/sdk-ts && npm run build:wasm && npm test
 ```
 
 Fase 1 hidup sebagai devnet single-node dan Fase 2 menambahkan consensus
@@ -56,8 +120,13 @@ precommit ML-DSA-44, finality minimal 2/3 stake, gossip TCP, mempool,
 staking/delegasi/reward/undelegate, slashing double-sign, jail downtime,
 dan sinkronisasi node baru. Fase 3 menambahkan runtime WASM deterministik
 dengan gas metering, host API env v1, pustaka `zeles-contract`, standar
-ZRC-20, dan contoh counter/token/escrow Rust asli. Web wallet, faucet,
-dan explorer belum dibangun. Lihat `docs/roadmap.md` untuk tahapan dan kriteria selesai
+ZRC-20, dan contoh counter/token/escrow Rust asli. Fase 4 menambahkan
+seed phrase BIP39 24 kata yang identik di CLI, SDK TypeScript, dan web
+wallet; SDK TypeScript penuh dengan ML-DSA-44 dari core Rust yang
+dikompilasi ke WASM; RPC frontend (`/network`, `/blocks`,
+`/address/{alamat}`, riwayat transaksi, CORS, rate limit dasar); web
+wallet statis terenkripsi lokal; faucet backend kecil; explorer statis;
+dan paket test lokal `scripts/devnet.sh`. Lihat `docs/roadmap.md` untuk tahapan dan kriteria selesai
 tiap fase, serta `docs/decisions.md` untuk pemisahan keputusan terkunci dan
 parameter draft.
 
@@ -125,6 +194,26 @@ invalid yang ditolak, restart validator, dan sync full node baru dengan
 state contract. CLI contract: `deploy`, `call`, `view`, `contract`.
 Host API, model gas/fee draft, dan standar ZRC-20 ada di
 `docs/contracts.md`.
+
+## Fase 4: wallet, faucet, explorer, SDK TypeScript
+
+Seed phrase 24 kata (BIP39 English) menurunkan akun ML-DSA-44 secara
+deterministik dan identik di semua permukaan:
+
+```bash
+./target/debug/zeles key new /tmp/wallet.sk      # cetak 24 kata + alamat
+./target/debug/zeles key restore /tmp/wallet2.sk # baca 24 kata dari stdin
+```
+
+Passphrase BIP39 opsional hanya lewat `--passphrase-env NAMA_VAR`.
+Web wallet menyimpan seed terenkripsi di browser (AES-GCM-256, kunci
+PBKDF2-HMAC-SHA256 210.000 iterasi) dan menandatangani lokal; seed tidak
+pernah dikirim ke server. SDK TypeScript di `packages/sdk-ts` memakai
+core Rust yang sama lewat WASM (`npm run build:wasm`), bukan implementasi
+kripto JavaScript terpisah. Faucet lokal ada di `apps/faucet` (captcha
+Turnstile opsional via env, nonaktif di lokal; mode developer
+terverifikasi belum aktif tanpa OAuth). Detail keamanan dan batasan ada
+di README tiap app dan `docs/architecture.md`.
 
 ## Lisensi
 

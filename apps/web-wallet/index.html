@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZELES Wallet — Devnet</title>
+<meta name="description" content="Web wallet ZELES CHAIN untuk devnet lokal. ZEL devnet tidak bernilai.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="devnet-banner" role="alert">DEVNET LOKAL — ZEL tidak bernilai, jaringan bisa di-reset.</div>
+<header class="top">
+  <img class="logo" src="../assets/zeles-logo.png" alt="ZELES CHAIN"
+       onerror="this.classList.add('hidden');document.getElementById('logo-fallback').classList.remove('hidden')">
+  <span id="logo-fallback" class="logo-fallback hidden">ZELES</span>
+  <div>
+    <div><strong>ZELES Wallet</strong></div>
+    <div class="tagline">Post-Quantum. Proof-of-Stake. Built to Last.</div>
+  </div>
+</header>
+<main>
+  <p id="wasm-error" class="card error hidden" role="alert"></p>
+
+  <!-- Sambutan / pilihan awal -->
+  <section id="screen-welcome" class="card hidden">
+    <h1>Selamat datang di ZELES Wallet</h1>
+    <p>Wallet ini berjalan sepenuhnya di browser kamu. Seed phrase tidak pernah
+       dikirim ke server mana pun; tanda tangan transaksi dibuat lokal dengan
+       ML-DSA-44 (post-quantum).</p>
+    <div class="warn"><strong>Peringatan:</strong> ini wallet devnet. Jangan pernah
+      memakai seed phrase yang menyimpan aset asli di sini, dan jangan bagikan
+      seed phrase ke siapa pun.</div>
+    <button id="btn-goto-create" type="button">Buat wallet baru</button>
+    <button id="btn-goto-import" type="button" class="secondary">Impor seed phrase</button>
+  </section>
+
+  <!-- Buat wallet baru -->
+  <section id="screen-create" class="card hidden">
+    <h1>Buat wallet baru</h1>
+    <div id="create-step-seed">
+      <p>Ini 24 kata seed phrase kamu. Tulis di kertas dan simpan offline.
+         Siapa pun yang punya kata-kata ini bisa menguasai wallet-nya.
+         Seed ini hanya untuk devnet — jangan pakai untuk aset asli.</p>
+      <div id="seed-grid" class="seed-grid" aria-label="Seed phrase 24 kata"></div>
+      <label><input type="checkbox" id="create-noted"> Sudah saya catat dan simpan di tempat aman</label>
+      <h3>Konfirmasi 3 kata</h3>
+      <p class="hint">Ketik ulang kata pada posisi berikut untuk memastikan catatanmu benar.</p>
+      <div id="create-confirm-words"></div>
+      <button id="btn-create-next" type="button">Lanjut</button>
+      <button id="btn-create-cancel" type="button" class="secondary">Batal</button>
+      <p id="create-error" class="error" role="alert"></p>
+    </div>
+    <div id="create-step-password" class="hidden">
+      <h2>Amankan wallet di perangkat ini</h2>
+      <p>Seed phrase akan dienkripsi di browser ini (localStorage) dengan
+         password kamu. Password ini tidak bisa dipulihkan — kalau lupa,
+         kamu harus impor ulang seed phrase-nya.</p>
+      <label for="create-password">Password (minimal 8 karakter)</label>
+      <input id="create-password" type="password" autocomplete="new-password">
+      <label for="create-password2">Ulangi password</label>
+      <input id="create-password2" type="password" autocomplete="new-password">
+      <label for="create-passphrase">Passphrase BIP39 (opsional)</label>
+      <input id="create-passphrase" type="text" autocomplete="off">
+      <p class="hint">Passphrase adalah kata sandi tambahan yang mengubah seed
+        menjadi wallet yang sama sekali berbeda. Kosongkan kalau tidak yakin.
+        Kalau dipakai, passphrase wajib diingat persis — tanpa itu alamatmu
+        akan berbeda dan saldo terlihat kosong.</p>
+      <label for="create-account">Indeks akun</label>
+      <input id="create-account" type="number" min="0" step="1" value="0">
+      <button id="btn-create-finish" type="button">Simpan &amp; buka wallet</button>
+      <button id="btn-create-back" type="button" class="secondary">Kembali</button>
+      <p id="create-password-error" class="error" role="alert"></p>
+    </div>
+  </section>
+
+  <!-- Impor -->
+  <section id="screen-import" class="card hidden">
+    <h1>Impor seed phrase</h1>
+    <div class="warn">Hanya impor seed devnet/testnet di sini. Jangan masukkan
+      seed yang menyimpan aset asli.</div>
+    <label for="import-phrase">Seed phrase 24 kata</label>
+    <textarea id="import-phrase" autocomplete="off" spellcheck="false"
+      placeholder="kata1 kata2 kata3 ..."></textarea>
+    <p id="import-phrase-status" class="hint"></p>
+    <label for="import-passphrase">Passphrase BIP39 (opsional, isi bila wallet dibuat dengan passphrase)</label>
+    <input id="import-passphrase" type="text" autocomplete="off">
+    <label for="import-account">Indeks akun</label>
+    <input id="import-account" type="number" min="0" step="1" value="0">
+    <label for="import-password">Buat password untuk perangkat ini (minimal 8 karakter)</label>
+    <input id="import-password" type="password" autocomplete="new-password">
+    <label for="import-password2">Ulangi password</label>
+    <input id="import-password2" type="password" autocomplete="new-password">
+    <button id="btn-import-finish" type="button">Impor &amp; buka wallet</button>
+    <button id="btn-import-cancel" type="button" class="secondary">Batal</button>
+    <p id="import-error" class="error" role="alert"></p>
+  </section>
+
+  <!-- Unlock -->
+  <section id="screen-unlock" class="card hidden">
+    <h1>Wallet terkunci</h1>
+    <p>Masukkan password untuk membuka wallet yang tersimpan terenkripsi di
+       browser ini.</p>
+    <label for="unlock-password">Password</label>
+    <input id="unlock-password" type="password" autocomplete="current-password">
+    <button id="btn-unlock" type="button">Buka wallet</button>
+    <p id="unlock-error" class="error" role="alert"></p>
+    <h3>Lupa password?</h3>
+    <p class="hint">Password tidak bisa dipulihkan. Hapus wallet dari perangkat
+      ini lalu impor ulang seed phrase-nya.</p>
+    <label for="delete-confirm">Ketik HAPUS untuk menghapus wallet dari perangkat ini</label>
+    <input id="delete-confirm" type="text" autocomplete="off">
+    <button id="btn-delete-wallet" type="button" class="danger">Hapus wallet</button>
+    <p id="delete-error" class="error" role="alert"></p>
+  </section>
+
+  <!-- Dashboard -->
+  <section id="screen-dashboard" class="hidden">
+    <div class="card">
+      <p><span id="rpc-dot" class="status-dot" aria-hidden="true"></span><span id="rpc-status">Menghubungi RPC…</span></p>
+      <p class="hint">Alamat akun <span id="dash-account-index"></span></p>
+      <p class="mono" id="dash-address"></p>
+      <button id="btn-copy-address" type="button" class="secondary small">Salin alamat</button>
+      <span id="copy-feedback" class="ok-msg" role="status"></span>
+      <div class="balance-big"><span id="dash-balance">—</span> ZEL</div>
+      <p class="hint">Nonce: <span id="dash-nonce">—</span> ·
+        <button id="btn-refresh" type="button" class="secondary small">Refresh</button>
+        <button id="btn-lock" type="button" class="secondary small">Kunci sekarang</button></p>
+      <p id="dash-error" class="error" role="alert"></p>
+    </div>
+
+    <nav class="tabs" role="tablist" aria-label="Menu wallet">
+      <button type="button" role="tab" data-tab="kirim" aria-selected="true">Kirim</button>
+      <button type="button" role="tab" data-tab="terima" aria-selected="false">Terima</button>
+      <button type="button" role="tab" data-tab="staking" aria-selected="false">Staking</button>
+      <button type="button" role="tab" data-tab="contract" aria-selected="false">Contract</button>
+      <button type="button" role="tab" data-tab="riwayat" aria-selected="false">Riwayat</button>
+      <button type="button" role="tab" data-tab="pengaturan" aria-selected="false">Pengaturan</button>
+    </nav>
+
+    <!-- Kirim -->
+    <div id="tab-kirim" class="card" role="tabpanel">
+      <h2>Kirim ZEL</h2>
+      <div id="send-form">
+        <label for="send-to">Alamat tujuan (zel…)</label>
+        <input id="send-to" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
+        <p id="send-to-status" class="hint"></p>
+        <div class="row">
+          <div>
+            <label for="send-amount">Jumlah (ZEL)</label>
+            <input id="send-amount" type="text" inputmode="decimal" placeholder="1.5">
+          </div>
+          <div>
+            <label for="send-fee">Fee (ZEL)</label>
+            <input id="send-fee" type="text" inputmode="decimal">
+          </div>
+        </div>
+        <button id="btn-send-review" type="button">Periksa sebelum kirim</button>
+        <p id="send-error" class="error" role="alert"></p>
+      </div>
+      <div id="send-confirm" class="hidden">
+        <h3>Konfirmasi transaksi</h3>
+        <table>
+          <tr><th>Dari</th><td class="mono" id="confirm-from"></td></tr>
+          <tr><th>Ke</th><td class="mono" id="confirm-to"></td></tr>
+          <tr><th>Jumlah</th><td id="confirm-amount"></td></tr>
+          <tr><th>Fee</th><td id="confirm-fee"></td></tr>
+          <tr><th>Total terpotong</th><td id="confirm-total"></td></tr>
+        </table>
+        <button id="btn-send-confirm" type="button">Tanda tangani &amp; kirim</button>
+        <button id="btn-send-cancel" type="button" class="secondary">Batal</button>
+        <p id="send-result" class="ok-msg" role="status"></p>
+        <p id="send-confirm-error" class="error" role="alert"></p>
+      </div>
+    </div>
+
+    <!-- Terima -->
+    <div id="tab-terima" class="card hidden" role="tabpanel">
+      <h2>Terima ZEL</h2>
+      <p>Bagikan alamat ini atau QR-nya. Ini alamat devnet — ZEL yang masuk
+         tidak bernilai.</p>
+      <div class="qr-wrap"><canvas id="receive-qr" width="232" height="232"
+        role="img" aria-label="QR code alamat wallet"></canvas></div>
+      <p class="mono" id="receive-address"></p>
+      <button id="btn-copy-address-2" type="button" class="secondary">Salin alamat</button>
+      <h3>Klaim faucet devnet</h3>
+      <p class="hint">Minta ZEL devnet gratis ke alamat ini dari faucet lokal.</p>
+      <button id="btn-claim-faucet" type="button">Klaim dari faucet</button>
+      <p id="faucet-result" class="ok-msg" role="status"></p>
+      <p id="faucet-error" class="error" role="alert"></p>
+    </div>
+
+    <!-- Staking -->
+    <div id="tab-staking" class="card hidden" role="tabpanel">
+      <h2>Staking</h2>
+      <p class="hint">Delegate ZEL ke validator untuk ikut mengamankan jaringan
+        dan menerima bagian fee. Unbonding butuh waktu sebelum ZEL kembali
+        (parameter draft).</p>
+      <div class="table-scroll"><table>
+        <thead><tr><th>Validator</th><th>Total stake</th><th>Status</th><th></th></tr></thead>
+        <tbody id="validators-body"><tr><td colspan="4">Memuat…</td></tr></tbody>
+      </table></div>
+      <label for="stake-validator">Validator terpilih</label>
+      <input id="stake-validator" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
+      <div class="row">
+        <div>
+          <label for="stake-amount">Jumlah (ZEL)</label>
+          <input id="stake-amount" type="text" inputmode="decimal" placeholder="10">
+        </div>
+        <div>
+          <label for="stake-fee">Fee (ZEL)</label>
+          <input id="stake-fee" type="text" inputmode="decimal">
+        </div>
+      </div>
+      <button id="btn-delegate" type="button">Delegate</button>
+      <button id="btn-undelegate" type="button" class="secondary">Undelegate</button>
+      <button id="btn-claim-reward" type="button" class="secondary">Klaim reward</button>
+      <p id="stake-result" class="ok-msg" role="status"></p>
+      <p id="stake-error" class="error" role="alert"></p>
+      <h3>Posisi saya</h3>
+      <div id="my-staking"><p class="hint">Memuat…</p></div>
+    </div>
+
+    <!-- Contract -->
+    <div id="tab-contract" class="card hidden" role="tabpanel">
+      <h2>Smart contract (WASM)</h2>
+      <h3>Lihat (view, gratis, read-only)</h3>
+      <label for="view-address">Alamat contract</label>
+      <input id="view-address" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
+      <label for="view-method">Method</label>
+      <input id="view-method" type="text" autocomplete="off" placeholder="get">
+      <label for="view-args">Argumen (JSON)</label>
+      <textarea id="view-args" spellcheck="false">{}</textarea>
+      <button id="btn-view" type="button">Panggil view</button>
+      <pre id="view-output" class="out hidden"></pre>
+      <p id="view-error" class="error" role="alert"></p>
+
+      <h3>Panggil (call, transaksi berbayar)</h3>
+      <label for="call-address">Alamat contract</label>
+      <input id="call-address" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
+      <label for="call-method">Method</label>
+      <input id="call-method" type="text" autocomplete="off" placeholder="increment">
+      <label for="call-args">Argumen (JSON)</label>
+      <textarea id="call-args" spellcheck="false">{}</textarea>
+      <div class="row">
+        <div>
+          <label for="call-attached">ZEL dilampirkan</label>
+          <input id="call-attached" type="text" inputmode="decimal" value="0">
+        </div>
+        <div>
+          <label for="call-gas">Gas limit</label>
+          <input id="call-gas" type="number" min="1" step="1" value="1000000">
+        </div>
+      </div>
+      <button id="btn-call-review" type="button">Periksa sebelum call</button>
+      <div id="call-confirm" class="hidden">
+        <div class="warn" id="call-confirm-text"></div>
+        <button id="btn-call-confirm" type="button">Tanda tangani &amp; call</button>
+        <button id="btn-call-cancel" type="button" class="secondary">Batal</button>
+      </div>
+      <p id="call-result" class="ok-msg" role="status"></p>
+      <p id="call-error" class="error" role="alert"></p>
+
+      <h3>Deploy contract baru</h3>
+      <label for="deploy-file">File .wasm</label>
+      <input id="deploy-file" type="file" accept=".wasm,application/wasm">
+      <label for="deploy-args">Argumen init (JSON)</label>
+      <textarea id="deploy-args" spellcheck="false">{}</textarea>
+      <div class="row">
+        <div>
+          <label for="deploy-attached">ZEL dilampirkan</label>
+          <input id="deploy-attached" type="text" inputmode="decimal" value="0">
+        </div>
+        <div>
+          <label for="deploy-gas">Gas limit</label>
+          <input id="deploy-gas" type="number" min="1" step="1" value="5000000">
+        </div>
+      </div>
+      <button id="btn-deploy-review" type="button">Periksa sebelum deploy</button>
+      <div id="deploy-confirm" class="hidden">
+        <div class="warn" id="deploy-confirm-text"></div>
+        <button id="btn-deploy-confirm" type="button">Tanda tangani &amp; deploy</button>
+        <button id="btn-deploy-cancel" type="button" class="secondary">Batal</button>
+      </div>
+      <p id="deploy-result" class="ok-msg" role="status"></p>
+      <p id="deploy-error" class="error" role="alert"></p>
+    </div>
+
+    <!-- Riwayat -->
+    <div id="tab-riwayat" class="card hidden" role="tabpanel">
+      <h2>Riwayat transaksi</h2>
+      <button id="btn-history-refresh" type="button" class="secondary small">Refresh riwayat</button>
+      <div class="table-scroll"><table>
+        <thead><tr><th>Height</th><th>Jenis</th><th>Arah</th><th>Jumlah</th><th>Fee</th><th>Tx</th></tr></thead>
+        <tbody id="history-body"><tr><td colspan="6">Memuat…</td></tr></tbody>
+      </table></div>
+      <p id="history-error" class="error" role="alert"></p>
+    </div>
+
+    <!-- Pengaturan -->
+    <div id="tab-pengaturan" class="card hidden" role="tabpanel">
+      <h2>Pengaturan</h2>
+      <label for="set-rpc">URL RPC node</label>
+      <input id="set-rpc" type="url" autocomplete="off">
+      <label for="set-explorer">URL explorer</label>
+      <input id="set-explorer" type="text" autocomplete="off">
+      <label for="set-faucet">URL faucet</label>
+      <input id="set-faucet" type="url" autocomplete="off">
+      <button id="btn-save-settings" type="button">Simpan pengaturan</button>
+      <p id="settings-feedback" class="ok-msg" role="status"></p>
+
+      <h3>Ganti akun</h3>
+      <p class="hint">Satu seed bisa punya banyak akun. Ganti indeks untuk
+        menurunkan alamat lain dari seed yang sama.</p>
+      <label for="set-account">Indeks akun</label>
+      <input id="set-account" type="number" min="0" step="1">
+      <button id="btn-switch-account" type="button" class="secondary">Ganti akun</button>
+      <p id="account-error" class="error" role="alert"></p>
+
+      <h3>Ekspor seed phrase</h3>
+      <div class="warn">Seed phrase adalah kunci penuh wallet. Jangan tampilkan
+        di layar yang dilihat orang lain, jangan foto, jangan kirim lewat chat.</div>
+      <label for="export-password">Masukkan ulang password</label>
+      <input id="export-password" type="password" autocomplete="current-password">
+      <button id="btn-export" type="button" class="secondary">Tampilkan seed phrase</button>
+      <div id="export-output" class="hidden">
+        <div id="export-grid" class="seed-grid"></div>
+        <p class="hint" id="export-passphrase-note"></p>
+        <button id="btn-export-hide" type="button" class="secondary">Sembunyikan</button>
+      </div>
+      <p id="export-error" class="error" role="alert"></p>
+
+      <h3>Hapus wallet dari perangkat ini</h3>
+      <p class="hint">Hanya menghapus salinan terenkripsi di browser ini.
+        Wallet tetap bisa dipulihkan dari seed phrase.</p>
+      <label for="delete-confirm-2">Ketik HAPUS untuk konfirmasi</label>
+      <input id="delete-confirm-2" type="text" autocomplete="off">
+      <button id="btn-delete-wallet-2" type="button" class="danger">Hapus wallet</button>
+      <p id="delete-error-2" class="error" role="alert"></p>
+    </div>
+  </section>
+
+  <p id="screen-loading" class="card">Menyiapkan wallet (memuat modul kripto WASM)…</p>
+</main>
+<footer>
+  ZELES CHAIN — Post-Quantum. Proof-of-Stake. Built to Last.<br>
+  Devnet lokal: ZEL tidak bernilai dan jaringan bisa di-reset kapan saja.
+  Seed phrase tidak pernah meninggalkan perangkat ini.
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

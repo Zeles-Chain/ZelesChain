@@ -167,6 +167,7 @@ wait "${PIDS[3]}" 2>/dev/null || true
 sleep 1
 ./target/debug/zeles transfer --key "${WORK}/user.sk" --to "${ADDR_OTHER}" \
   --amount 5 --fee 0.01 --rpc "$(rpc 1)"
+wait_height_at_least 3 "$(height_of 1)"
 ./target/debug/zeles balance "${ADDR_OTHER}" --rpc "$(rpc 3)" \
   | grep -q "Saldo: 30 ZEL"
 echo "transfer final dengan 3 dari 4 validator (quorum 75% stake)"
@@ -201,6 +202,7 @@ ADDR_V2="$(./target/debug/zeles key address "${WORK}/v2.sk")"
   --amount 1000 --fee 0.01 --rpc "$(rpc 1)"
 ./target/debug/zeles transfer --key "${WORK}/user.sk" --to "${ADDR_OTHER}" \
   --amount 1 --fee 1 --rpc "$(rpc 3)" >/dev/null
+wait_height_at_least 1 "$(height_of 3)"
 curl -fsS "$(rpc 1)/staking/${ADDR_USER}" | python3 -c '
 import json, sys
 info = json.load(sys.stdin)

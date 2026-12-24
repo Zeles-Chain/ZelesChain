@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZELES Explorer — Devnet</title>
+<meta name="description" content="Explorer ZELES CHAIN untuk devnet lokal: block, transaksi, alamat, validator.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="devnet-banner" role="alert">DEVNET LOKAL — ZEL tidak bernilai, jaringan bisa di-reset.</div>
+<header class="top">
+  <img class="logo" src="../assets/zeles-logo.png" alt="ZELES CHAIN"
+       onerror="this.classList.add('hidden');document.getElementById('logo-fallback').classList.remove('hidden')">
+  <span id="logo-fallback" class="logo-fallback hidden">ZELES</span>
+  <div>
+    <div><strong>ZELES Explorer</strong></div>
+    <div class="tagline">Post-Quantum. Proof-of-Stake. Built to Last.</div>
+  </div>
+  <nav aria-label="Navigasi explorer" style="margin-left:auto">
+    <a href="#/">Beranda</a> ·
+    <a href="#/validators">Validator</a> ·
+    <a href="../wallet/">Wallet</a>
+  </nav>
+</header>
+<main>
+  <section class="card">
+    <form id="search-form" class="search-row">
+      <label for="search-input" class="sr-only">Cari height, tx id, atau alamat</label>
+      <input id="search-input" type="text" autocomplete="off" spellcheck="false"
+        placeholder="Cari: height block, tx id (64 hex), atau alamat zel…">
+      <button type="submit">Cari</button>
+    </form>
+    <p id="search-error" class="error" role="alert"></p>
+    <p class="hint">RPC: <span class="mono" id="rpc-url-label"></span>
+      (ubah lewat <span class="mono">?rpc=URL</span>)</p>
+  </section>
+  <div id="app" aria-live="polite">
+    <section class="card"><p>Memuat data jaringan…</p></section>
+  </div>
+</main>
+<footer>
+  ZELES CHAIN — Post-Quantum. Proof-of-Stake. Built to Last.<br>
+  Devnet lokal: ZEL tidak bernilai dan jaringan bisa di-reset kapan saja.
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>
