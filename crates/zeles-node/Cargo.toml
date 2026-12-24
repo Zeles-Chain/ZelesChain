@@ -1,0 +1,15 @@
+[package]
+name = "zeles-node"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Node ZELES CHAIN: validator dan full node."
+
+[lints]
+workspace = true
+
+[dependencies]
+zeles-types.workspace = true
+zeles-state.workspace = true
+zeles-rpc.workspace = true
+serde_json.workspace = true

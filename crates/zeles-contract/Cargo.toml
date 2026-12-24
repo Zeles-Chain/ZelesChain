@@ -1,0 +1,12 @@
+[package]
+name = "zeles-contract"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Pustaka untuk menulis smart contract WASM ZELES dalam Rust: storage, event, dan cross-contract call."
+
+[lints]
+workspace = true
+
+[dependencies]
+zeles-types.workspace = true

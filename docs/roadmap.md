@@ -1,0 +1,74 @@
+# Roadmap ZELES CHAIN
+
+Target terdekat: **public testnet** yang stabil. Mainnet tidak dijanjikan
+tanggalnya sebelum audit dan validator nyata siap.
+
+## Fase 0 — Spesifikasi dan fondasi repo
+
+Dokumen desain, threat model, format alamat/transaksi, test vector
+kriptografi, dan struktur monorepo.
+
+Selesai bila: keputusan terkunci tertulis, parameter draft terdaftar, dan
+repo dapat di-build serta di-test.
+
+## Fase 1 — Single node hidup ✅ selesai (devnet)
+
+Kunci ML-DSA-44, alamat `zel...` ber-checksum, genesis 1.000.000.000 ZEL,
+transfer, saldo, nonce, state persisten di `redb`, RPC HTTP JSON dasar
+(`/health`, `/balance`, `/tx`, `/block`), SDK Rust, dan CLI dasar
+(`key new`, `key address`, `health`, `balance`, `transfer`).
+
+Bukti selesai: `scripts/demo-phase1.sh` membuat dua kunci uji, genesis dev
+mendanai kunci pertama, transfer antar alamat berhasil, transaksi dengan
+signature rusak / nonce diubah / saldo kurang ditolak, lalu node di-restart
+dan saldo tetap ada. Unit test kripto, alamat, transaksi, dan state lulus di
+Rust; validasi checksum yang sama lulus di SDK TypeScript.
+
+Batasan Fase 1: ini devnet single-node. Belum ada consensus
+multi-validator, staking, gossip, runtime WASM, web wallet, faucet, atau
+explorer. Satu transaksi valid menjadi satu block dan fee dibakar.
+
+## Fase 2 — Consensus multi-validator
+
+Empat validator lokal, PoS BFT, staking, delegasi, reward, slashing,
+jail, gossip, dan sinkronisasi node baru.
+
+Selesai bila: satu validator dimatikan dan chain tetap berjalan, serta
+validator yang double-sign terkena slashing.
+
+## Fase 3 — Smart contract WASM
+
+Runtime WASM deterministik, gas metering, `zeles-contract`, standar
+ZRC-20, ZRC-721, dan ZRC-1155, serta contoh counter dan token.
+
+Selesai bila: contract dapat di-deploy dan dipanggil dari CLI.
+
+## Fase 4 — Produk untuk pengguna dan developer
+
+SDK Rust dan TypeScript, web wallet, faucet testnet hybrid, explorer, dan
+dokumentasi quickstart.
+
+Selesai bila: pengguna baru dapat membuat wallet, klaim faucet, dan deploy
+contract contoh dalam waktu sekitar 15 menit.
+
+## Fase 5 — Public testnet
+
+7–13 validator kurasi di server nyata, monitoring, load test, dan bug
+bounty. Jaringan testnet dapat di-reset untuk perbaikan protokol dan token
+testnet tidak bernilai.
+
+Selesai bila: jaringan berjalan stabil berminggu-minggu dengan pengguna
+luar.
+
+## Fase 6 — Incentivized testnet dan audit
+
+25–50 validator, penilaian uptime dan respons insiden, audit keamanan core
+dan wallet, governance, serta persiapan genesis mainnet dengan alokasi yang
+terkunci on-chain.
+
+## Fase 7 — Mainnet bertahap
+
+Sekitar 50 validator kurasi pada awal mainnet, delegasi terbuka untuk
+publik, lalu whitelist dicabut bertahap menuju permissionless setelah audit
+dan kestabilan terbukti. Extension browser, wallet mobile, dan grants
+ekosistem menyusul setelah mainnet stabil.

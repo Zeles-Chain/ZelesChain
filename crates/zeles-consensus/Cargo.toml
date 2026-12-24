@@ -1,0 +1,12 @@
+[package]
+name = "zeles-consensus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Consensus Proof-of-Stake BFT ZELES: proposer bergiliran, finality >=2/3 stake, slashing, dan jail."
+
+[lints]
+workspace = true
+
+[dependencies]
+zeles-types.workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "zeles-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Runtime eksekusi transaksi dan smart contract WASM ZELES dengan gas metering."
+
+[lints]
+workspace = true
+
+[dependencies]
+zeles-types.workspace = true

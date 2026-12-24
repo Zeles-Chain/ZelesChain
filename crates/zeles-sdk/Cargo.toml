@@ -1,0 +1,15 @@
+[package]
+name = "zeles-sdk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "SDK Rust ZELES: kunci, alamat, transaksi, staking, contract, dan klien RPC."
+
+[lints]
+workspace = true
+
+[dependencies]
+zeles-types.workspace = true
+zeles-crypto.workspace = true
+serde.workspace = true
+serde_json.workspace = true

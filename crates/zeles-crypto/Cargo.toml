@@ -1,0 +1,15 @@
+[package]
+name = "zeles-crypto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Kriptografi ZELES: kunci dan tanda tangan ML-DSA-44 post-quantum serta derivasi alamat zel..."
+
+[lints]
+workspace = true
+
+[dependencies]
+zeles-types.workspace = true
+ml-dsa.workspace = true
+getrandom.workspace = true
+sha3.workspace = true

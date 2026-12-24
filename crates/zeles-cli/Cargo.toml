@@ -1,0 +1,18 @@
+[package]
+name = "zeles-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "CLI zeles untuk akun, transaksi, staking, contract, dan faucet testnet."
+
+[[bin]]
+name = "zeles"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+zeles-types.workspace = true
+zeles-crypto.workspace = true
+zeles-sdk.workspace = true

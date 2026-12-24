@@ -1,0 +1,17 @@
+[package]
+name = "zeles-state"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "State ZELES: akun, saldo, nonce, staking, dan state root per block."
+
+[lints]
+workspace = true
+
+[dependencies]
+zeles-types.workspace = true
+zeles-crypto.workspace = true
+redb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha3.workspace = true

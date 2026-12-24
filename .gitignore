@@ -1,0 +1,23 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Node / TypeScript
+node_modules/
+dist/
+
+# Kunci dan rahasia — jangan pernah commit
+*.sk
+*.key
+.env
+.env.*
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Data node lokal dan file kunci uji
+/data/
+*.redb
+genesis.local.json

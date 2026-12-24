@@ -1,0 +1,17 @@
+{
+  "name": "@zeles/sdk",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "SDK TypeScript ZELES CHAIN untuk web wallet dan dApp.",
+  "type": "module",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
