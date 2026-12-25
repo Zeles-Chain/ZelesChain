@@ -59,6 +59,10 @@ html[data-theme="dark"] .eyebrow{color:var(--accent)}
 .error:not(:empty),.ok-msg:not(:empty){padding:13px 16px;border-radius:var(--radius-md);
   border:1px solid var(--border);background:var(--surface-2)}
 .error:not(:empty){background:var(--danger-soft);border-color:transparent}
+#wasm-error{max-width:560px;margin:60px auto}
+.wasm-error-detail{display:block;margin-top:8px;font-size:12px;line-height:1.5;
+  color:var(--muted);overflow-wrap:anywhere}
+.wasm-error-reload{margin-top:16px}
 .ok-msg:not(:empty){background:var(--ok-soft);border-color:transparent}
 .ok-msg.is-pending{background:var(--warn-bg);color:var(--warn-text)}
 .ok-msg.is-pending::before,.error.is-pending::before{content:"";display:inline-block;

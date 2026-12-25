@@ -1341,15 +1341,55 @@ $("btn-export-hide").addEventListener("click", () => {
   $("export-grid").innerHTML = "";
 });
 
-// --- Boot: load SDK + WASM ---
+// --- Boot: load SDK + WASM (with retries and a bytes fallback) ---
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function loadWalletCore() {
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      // Cache-bust on retries so a stale module response cannot repeat.
+      const suffix = attempt === 0 ? "" : `?retry=${attempt}`;
+      sdk = await import(`../sdk/index.js${suffix}`);
+      await sdk.initWasm();
+      return;
+    } catch (err) {
+      lastError = err;
+      await sleep(400 * (attempt + 1));
+    }
+  }
+  // Fallback: fetch the WASM bytes ourselves and hand them to the SDK,
+  // bypassing streaming instantiation entirely.
+  try {
+    if (!sdk) sdk = await import("../sdk/index.js?retry=bytes");
+    const response = await fetch("../wasm/zeles_wasm_bg.wasm?v=2");
+    if (!response.ok) throw new Error(`WASM download failed (${response.status})`);
+    await sdk.initWasm(await response.arrayBuffer());
+    return;
+  } catch (err) {
+    lastError = err;
+  }
+  throw lastError ?? new Error("Wallet core failed to load");
+}
+
 (async function boot() {
   try {
-    sdk = await import("../sdk/index.js");
-    await sdk.initWasm();
+    await loadWalletCore();
   } catch (err) {
     $("screen-loading").classList.add("hidden");
     const box = $("wasm-error");
-    box.textContent = "The wallet could not be loaded. Please reload this page.";
+    box.innerHTML = "";
+    const message = document.createElement("span");
+    message.textContent = "The wallet could not be loaded. Please reload this page.";
+    const detail = document.createElement("small");
+    detail.className = "wasm-error-detail";
+    detail.textContent = String(err?.message ?? err ?? "Unknown error");
+    const reload = document.createElement("button");
+    reload.type = "button";
+    reload.className = "btn btn-primary wasm-error-reload";
+    reload.textContent = "Reload";
+    reload.addEventListener("click", () => location.reload());
+    box.append(message, detail, reload);
     box.classList.remove("hidden");
     return;
   }

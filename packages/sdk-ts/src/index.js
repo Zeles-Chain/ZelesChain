@@ -427,6 +427,12 @@ export async function initWasm(input) {
   wasmInitPromise = (async () => {
     const glueUrl = new URL("../wasm/zeles_wasm.js", import.meta.url);
     const wasmUrl = new URL("../wasm/zeles_wasm_bg.wasm", import.meta.url);
+    // Cache-bust over HTTP(S): a stale cached glue/binary pair (or one
+    // served with a wrong Content-Type) must never wedge wallet startup.
+    if (glueUrl.protocol === "http:" || glueUrl.protocol === "https:") {
+      glueUrl.searchParams.set("v", "2");
+      wasmUrl.searchParams.set("v", "2");
+    }
     let glue;
     try {
       glue = await import(glueUrl.href);
