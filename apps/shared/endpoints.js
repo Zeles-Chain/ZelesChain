@@ -4,8 +4,9 @@
 // restart, so any baked-in config goes stale. This script keeps the page
 // pointed at a live endpoint without a reload:
 //
-//   1. On load it immediately applies the last known-healthy endpoints
-//      from localStorage (instant, no waiting), then runs discovery.
+//   1. Stored Settings/cache endpoints are candidates only. They are
+//      never applied blindly: an old tunnel in an old browser profile
+//      must pass the same health check as every other candidate.
 //   2. Discovery fetches the operator-published endpoints file and the
 //      copy shipped with the site. Each may carry rpcUrls/faucetUrls
 //      arrays (preferred) or the legacy rpcUrl/faucetUrl strings.
@@ -33,13 +34,16 @@
   var REMOTE = "https://raw.githubusercontent.com/Zeles-Chain/ZelesChain/main/endpoints.json";
   var CACHE_RPC = "zeles.endpoints.rpcUrl";
   var CACHE_FAUCET = "zeles.endpoints.faucetUrl";
-  var FETCH_TIMEOUT_MS = 4000;
+  // Legacy/manual Settings keys written by older wallet versions.
+  var SETTINGS_RPC = "zeles.rpcUrl";
+  var SETTINGS_FAUCET = "zeles.faucetUrl";
+  var FETCH_TIMEOUT_MS = 3000;
   // The faucet /api/status proxies an RPC round-trip through a tunnel,
   // so a healthy candidate can legitimately take several seconds.
   // Probing with too short a timeout marks every candidate dead and
   // leaves pages stuck on a stale endpoint.
-  var PROBE_TIMEOUT_MS = 10000;
-  var READY_CAP_MS = 3500;
+  var PROBE_TIMEOUT_MS = 8000;
+  var READY_CAP_MS = 12000;
   var REDISCOVER_MS = 60000;
   var MIN_ROUND_GAP_MS = 4000;
 
@@ -59,6 +63,9 @@
   }
   function cacheSet(key, value) {
     try { localStorage.setItem(key, value); } catch (e) { /* private mode */ }
+  }
+  function cacheRemove(key) {
+    try { localStorage.removeItem(key); } catch (e) { /* private mode */ }
   }
   // Ordered, de-duplicated candidate list from one endpoints payload:
   // the array form first, then the legacy singular field.
@@ -117,36 +124,56 @@
       });
     }).catch(function () { return 0; });
   }
-  function pickHealthy(candidates, path, chainId, sticky) {
-    if (!candidates.length) return Promise.resolve("");
-    // Sticky healthy endpoint: if the currently active endpoint still
-    // answers, keep it and do not probe (and load) every other tunnel.
-    // Parallel probing of slow tunnels every round caused flapping:
-    // probes timed out under their own load and pages bounced between
-    // endpoints. Only a failed sticky probe triggers a full round.
-    var stickyProbe = sticky && candidates.indexOf(sticky) !== -1
-      ? probe(sticky, path, chainId)
+  // Detailed selection returns probe scores too, so callers can
+  // discard/replace stored endpoints that proved dead. A manual
+  // Settings endpoint wins only when healthy; otherwise a healthy
+  // sticky/discovery candidate wins. Sticky avoids tunnel flapping.
+  function pickHealthy(candidates, path, chainId, sticky, preferred) {
+    if (!candidates.length) {
+      return Promise.resolve({ url: "", score: 0, scores: {} });
+    }
+    var scores = {};
+    function record(url, score) { scores[url] = score; return score; }
+    function full() {
+      var rest = candidates.filter(function (c) { return !(c in scores); });
+      return Promise.all(rest.map(function (c) {
+        return probe(c, path, chainId).then(function (score) {
+          return record(c, score);
+        });
+      })).then(function () {
+        var best = 0;
+        candidates.forEach(function (c) {
+          if ((scores[c] || 0) > best) best = scores[c];
+        });
+        var winner = "";
+        if (best) {
+          for (var i = 0; i < candidates.length; i++) {
+            if (scores[candidates[i]] === best) { winner = candidates[i]; break; }
+          }
+        }
+        return { url: winner, score: best, scores: scores };
+      });
+    }
+    var preferredProbe = preferred && candidates.indexOf(preferred) !== -1
+      ? probe(preferred, path, chainId).then(function (score) {
+          return record(preferred, score);
+        })
       : Promise.resolve(0);
-    return stickyProbe.then(function (stickyScore) {
-      if (stickyScore === 2) return sticky;
-      return pickHealthyFull(candidates, path, chainId);
-    });
-  }
-  function pickHealthyFull(candidates, path, chainId) {
-    return Promise.all(candidates.map(function (c) {
-      return probe(c, path, chainId);
-    })).then(function (scores) {
-      var best = 0;
-      for (var i = 0; i < candidates.length; i++) {
-        if (scores[i] > best) best = scores[i];
+    return preferredProbe.then(function (preferredScore) {
+      if (preferredScore === 2) {
+        return { url: preferred, score: 2, scores: scores };
       }
-      if (!best) return "";
-      // Earliest candidate with the best score wins, so published
-      // order still decides between equally healthy endpoints.
-      for (var j = 0; j < candidates.length; j++) {
-        if (scores[j] === best) return candidates[j];
+      if (sticky && sticky !== preferred &&
+          candidates.indexOf(sticky) !== -1) {
+        return probe(sticky, path, chainId).then(function (stickyScore) {
+          record(sticky, stickyScore);
+          if (stickyScore === 2) {
+            return { url: sticky, score: 2, scores: scores };
+          }
+          return full();
+        });
       }
-      return "";
+      return full();
     });
   }
 
@@ -233,41 +260,84 @@
         (remote && typeof remote.chainId === "string" && remote.chainId) ||
         (shipped && typeof shipped.chainId === "string" && shipped.chainId) ||
         config.chainId || baked.chainId || "";
-      // Published order wins; the last healthy endpoint outranks the
-      // shipped copy (which may be older than the cache); baked-in
-      // config is the final fallback.
-      var rpcCandidates = mergeLists(
+      // Manual Settings endpoints are preferred only after proving
+      // healthy. Published endpoints come next, then discovery cache,
+      // shipped copy, and baked config. This migrates old profiles:
+      // dead trycloudflare/tunnel values in zeles.rpcUrl,
+      // zeles.faucetUrl, or zeles.endpoints.* cannot wedge a page.
+      var settingsRpc = cacheGet(SETTINGS_RPC);
+      var settingsFaucet = cacheGet(SETTINGS_FAUCET);
+      var cachedRpc = cacheGet(CACHE_RPC);
+      var cachedFaucet = cacheGet(CACHE_FAUCET);
+      var publishedRpc = mergeLists(
         listFrom(remote, "rpcUrls", "rpcUrl"),
-        [cacheGet(CACHE_RPC)],
-        listFrom(shipped, "rpcUrls", "rpcUrl"),
-        baked.rpc
+        listFrom(shipped, "rpcUrls", "rpcUrl")
+      );
+      var publishedFaucet = mergeLists(
+        listFrom(remote, "faucetUrls", "faucetUrl"),
+        listFrom(shipped, "faucetUrls", "faucetUrl")
+      );
+      var rpcCandidates = mergeLists(
+        [settingsRpc], publishedRpc, [cachedRpc], baked.rpc
       );
       var faucetCandidates = mergeLists(
-        listFrom(remote, "faucetUrls", "faucetUrl"),
-        [cacheGet(CACHE_FAUCET)],
-        listFrom(shipped, "faucetUrls", "faucetUrl"),
-        baked.faucet
+        [settingsFaucet], publishedFaucet, [cachedFaucet], baked.faucet
       );
       return Promise.all([
-        pickHealthy(rpcCandidates, "/network", chainId, config.rpcUrl || cacheGet(CACHE_RPC)),
-        pickHealthy(faucetCandidates, "/api/status", chainId, config.faucetUrl || cacheGet(CACHE_FAUCET)),
+        pickHealthy(rpcCandidates, "/network", chainId,
+          config.rpcUrl || cachedRpc, settingsRpc),
+        pickHealthy(faucetCandidates, "/api/status", chainId,
+          config.faucetUrl || cachedFaucet, settingsFaucet),
       ]).then(function (picked) {
-        var rpcUrl = picked[0];
-        var faucetUrl = picked[1];
-        if (rpcUrl) cacheSet(CACHE_RPC, rpcUrl);
-        if (faucetUrl) cacheSet(CACHE_FAUCET, faucetUrl);
-        // Nothing probed healthy: keep the published candidate order
-        // as-is. Promoting the previously active (stale, possibly
-        // dead) endpoint to the front would make every page burn a
-        // full timeout on it before failing over to a candidate that
-        // might answer on the page's longer timeout. The singular
-        // field falls back to the first published candidate, and
-        // only to the old value when there are no candidates at all.
-        var rpcList = rpcUrl ? activeFirst(rpcUrl, rpcCandidates) : rpcCandidates;
-        var faucetList = faucetUrl ? activeFirst(faucetUrl, faucetCandidates) : faucetCandidates;
-        if (!rpcUrl) rpcUrl = rpcCandidates[0] || (valid(config.rpcUrl) ? norm(config.rpcUrl) : "");
-        if (!faucetUrl) faucetUrl = faucetCandidates[0] || (valid(config.faucetUrl) ? norm(config.faucetUrl) : "");
-        apply(rpcUrl, faucetUrl, rpcList, faucetList, chainId);
+        function settle(result, candidates, published, settings, cached,
+                        settingsKey, cacheKey) {
+          var winner = result.score === 2 ? result.url : "";
+          var fallback = published[0] || candidates.find(function (c) {
+            return c !== settings && c !== cached;
+          }) || "";
+          if (winner) {
+            cacheSet(cacheKey, winner);
+            // A dead/different manual value is replaced with the
+            // healthy endpoint actually in use. A healthy manual
+            // endpoint is left untouched and remains preferred.
+            if (settings && settings !== winner) {
+              cacheSet(settingsKey, winner);
+            }
+            return {
+              url: winner,
+              list: activeFirst(winner, candidates.filter(function (c) {
+                return result.scores[c] !== 0;
+              })),
+            };
+          }
+          // No healthy winner: do not keep dead stored values at the
+          // front. Replace them with the freshest published candidate
+          // (or remove them when there is no replacement), and expose
+          // published candidates first for page-level failover.
+          if (settings && result.scores[settings] === 0) {
+            if (fallback) cacheSet(settingsKey, fallback);
+            else cacheRemove(settingsKey);
+          }
+          if (cached && result.scores[cached] === 0) {
+            if (fallback) cacheSet(cacheKey, fallback);
+            else cacheRemove(cacheKey);
+          }
+          var list = mergeLists(published, candidates.filter(function (c) {
+            return result.scores[c] !== 0;
+          }), baked.rpc.concat(baked.faucet));
+          // The merge above is narrowed by the caller-specific list
+          // below; keep only candidates for this service.
+          list = list.filter(function (c) {
+            return candidates.indexOf(c) !== -1;
+          });
+          if (!list.length) list = published.slice();
+          return { url: list[0] || fallback || "", list: list };
+        }
+        var rpc = settle(picked[0], rpcCandidates, publishedRpc,
+          settingsRpc, cachedRpc, SETTINGS_RPC, CACHE_RPC);
+        var faucet = settle(picked[1], faucetCandidates, publishedFaucet,
+          settingsFaucet, cachedFaucet, SETTINGS_FAUCET, CACHE_FAUCET);
+        apply(rpc.url, faucet.url, rpc.list, faucet.list, chainId);
         return config;
       });
     }).catch(function () {
@@ -290,18 +360,14 @@
     return;
   }
 
-  // Instant start from the last healthy endpoints, before any network.
-  var cachedRpc = cacheGet(CACHE_RPC);
-  var cachedFaucet = cacheGet(CACHE_FAUCET);
-  if (cachedRpc || cachedFaucet) {
-    apply(
-      cachedRpc || (valid(config.rpcUrl) ? norm(config.rpcUrl) : ""),
-      cachedFaucet || (valid(config.faucetUrl) ? norm(config.faucetUrl) : ""),
-      activeFirst(cachedRpc, mergeLists([cachedRpc], baked.rpc)),
-      activeFirst(cachedFaucet, mergeLists([cachedFaucet], baked.faucet)),
-      ""
-    );
-  }
+  // Do not apply stored endpoints before health validation. Pages
+  // awaiting ZELES_ENDPOINTS_READY therefore cannot start on a dead
+  // tunnel from an old profile; discovery publishes the winner and
+  // the zeles:endpoints event for anything already running.
+  config.rpcUrl = baked.rpc[0] || "";
+  config.faucetUrl = baked.faucet[0] || "";
+  config.rpcUrls = baked.rpc.slice();
+  config.faucetUrls = baked.faucet.slice();
 
   var firstRound = discover();
   window.ZELES_ENDPOINTS_READY = Promise.race([
