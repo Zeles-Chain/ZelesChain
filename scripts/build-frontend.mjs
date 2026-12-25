@@ -42,18 +42,22 @@ function copy(from, to) {
 // Safety guard: this script rmSync()s the output directory, so refuse
 // anything that could wipe the repo, the home directory, or a system
 // path. Allowed: a non-source subdirectory of the repo (dist/,
-// .devnet/www, ...) or a subdirectory of the OS temp dir (tests).
+// .devnet/www, ...), a subdirectory of the OS temp dir (tests), or the
+// devnet data directory's www/ folder (scripts/devnet.sh with an
+// external ZELES_DEVNET_DATA; identified by the genesis.json beside it).
 {
   const rel = path.relative(root, outDir);
   const inRepo = rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
   const tmpRel = path.relative(path.resolve(tmpdir()), outDir);
   const inTmp = tmpRel !== "" && !tmpRel.startsWith("..") && !path.isAbsolute(tmpRel);
+  const isDevnetWww = path.basename(outDir) === "www" &&
+    existsSync(path.join(path.dirname(outDir), "genesis.json"));
   const protectedTop = new Set([".git", ".github", "apps", "assets", "crates",
     "docs", "examples", "node_modules", "packages", "scripts", "target"]);
   const top = inRepo ? rel.split(path.sep)[0] : null;
   if (outDir === path.parse(outDir).root || outDir === root ||
       outDir === homedir() || root.startsWith(outDir + path.sep) ||
-      (!inRepo && !inTmp) || (inRepo && protectedTop.has(top))) {
+      (!inRepo && !inTmp && !isDevnetWww) || (inRepo && protectedTop.has(top))) {
     console.error(`refusing to build into unsafe output directory: ${outDir}`);
     process.exit(1);
   }
