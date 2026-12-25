@@ -80,6 +80,10 @@ struct Core {
     votes: Vec<Vote>,
     voted_prevote: bool,
     voted_precommit: bool,
+    /// Hash block yang sudah di-precommit di height ini (locking
+    /// Tendermint): tidak boleh prevote block lain di round berikutnya,
+    /// mencegah dua quorum final berbeda di height yang sama (fork).
+    locked_hash: Option<String>,
     last_sync_at: Instant,
 }
 
@@ -183,6 +187,7 @@ impl Core {
         self.votes.clear();
         self.voted_prevote = false;
         self.voted_precommit = false;
+        self.locked_hash = None;
     }
 
     fn adopt_round(&mut self, round: u64) {
@@ -293,7 +298,10 @@ impl Core {
         }
         match kind {
             VoteKind::Prevote => self.voted_prevote = true,
-            VoteKind::Precommit => self.voted_precommit = true,
+            VoteKind::Precommit => {
+                self.voted_precommit = true;
+                self.locked_hash = Some(block_hash.to_string());
+            }
         }
         self.broadcast(&Message::Vote { vote: vote.clone() });
         self.handle_vote(vote);
@@ -335,7 +343,11 @@ impl Core {
             }
         }
         if vote.round != self.round {
-            self.votes.push(vote);
+            // Vote round lama tidak dipakai tally; jangan ditumpuk
+            // (vektor membengkak dan deteksi double-sign jadi O(n^2)).
+            if vote.round > self.round && self.votes.len() < 256 {
+                self.votes.push(vote);
+            }
             return;
         }
         if self.votes.iter().any(|existing| existing == &vote) {
@@ -460,6 +472,13 @@ impl Core {
                 // tanda tangan, preview block): aman menarik round maju.
                 self.adopt_round(proposal.round);
                 let hash = proposal.block.hash.clone();
+                if let Some(locked) = &self.locked_hash {
+                    if locked != &hash {
+                        // Terkunci pada block lain di height ini; jangan
+                        // prevote block berbeda (anti fork).
+                        return;
+                    }
+                }
                 self.proposal = Some(proposal);
                 if self.validator_key.is_some() && !self.voted_prevote {
                     self.sign_and_broadcast_vote(VoteKind::Prevote, &hash);
@@ -527,7 +546,7 @@ impl Core {
                     let latest = state.latest_height().unwrap_or(0);
                     let mut blocks = Vec::new();
                     let mut height = from_height.max(1);
-                    while height <= latest && blocks.len() < 100 {
+                    while height <= latest && blocks.len() < 20 {
                         match state.block(height) {
                             Ok(block) => blocks.push(block),
                             Err(_) => break,
@@ -565,10 +584,15 @@ impl Core {
             self.votes.retain(|vote| vote.height == self.height);
             self.voted_prevote = false;
             self.voted_precommit = false;
+            self.locked_hash = None;
         }
 
-        // Sinkronisasi berkala untuk node yang tertinggal.
-        if self.last_sync_at.elapsed() > Duration::from_secs(3) {
+        // Sinkronisasi hanya bila height macet >10 detik. Request tiap
+        // 3 detik ke semua peer (respons 100 block di-broadcast balik)
+        // membanjiri CPU/jaringan dan membuat RPC ikut lambat.
+        if self.last_final_at.elapsed() > Duration::from_secs(10)
+            && self.last_sync_at.elapsed() > Duration::from_secs(10)
+        {
             self.request_sync();
         }
 
@@ -716,6 +740,7 @@ fn run_consensus(
         votes: Vec::new(),
         voted_prevote: false,
         voted_precommit: false,
+        locked_hash: None,
         last_sync_at: Instant::now(),
     }));
 

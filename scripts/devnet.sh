@@ -73,7 +73,7 @@ mkdir -p "${DATA_DIR}/keys" "${DATA_DIR}/logs"
 
 if [[ "${BUILD}" == "1" ]]; then
   echo "== Build node + CLI =="
-  cargo build -p zeles-node -p zeles-cli
+  cargo build --release -p zeles-node -p zeles-cli
   echo "== Build core kripto WASM untuk SDK/wallet =="
   (cd packages/sdk-ts && npm run build:wasm)
   echo "== Build contoh contract (counter, token, AMM, NFT) =="
@@ -81,7 +81,7 @@ if [[ "${BUILD}" == "1" ]]; then
     (cd "examples/${example}" && cargo build --target wasm32-unknown-unknown --release)
   done
 fi
-[[ -x ./target/debug/zeles-node && -x ./target/debug/zeles ]] || {
+[[ -x ./target/release/zeles-node && -x ./target/release/zeles ]] || {
   echo "binary belum ada; jalankan tanpa --no-build" >&2; exit 1; }
 [[ -f packages/sdk-ts/wasm/zeles_wasm_bg.wasm ]] || {
   echo "artefak WASM SDK belum ada; jalankan: cd packages/sdk-ts && npm run build:wasm" >&2; exit 1; }
@@ -90,11 +90,11 @@ echo "== Kunci jaringan testnet lokal =="
 for name in v1 v2 v3 v4 faucet demo; do
   if [[ ! -f "${DATA_DIR}/keys/${name}.sk" ]]; then
     # Seed phrase akun devnet sengaja tidak dicetak; file kunci cukup lokal.
-    ./target/debug/zeles key new "${DATA_DIR}/keys/${name}.sk" >/dev/null
+    ./target/release/zeles key new "${DATA_DIR}/keys/${name}.sk" >/dev/null
   fi
 done
-ADDR_FAUCET="$(./target/debug/zeles key address "${DATA_DIR}/keys/faucet.sk")"
-ADDR_DEMO="$(./target/debug/zeles key address "${DATA_DIR}/keys/demo.sk")"
+ADDR_FAUCET="$(./target/release/zeles key address "${DATA_DIR}/keys/faucet.sk")"
+ADDR_DEMO="$(./target/release/zeles key address "${DATA_DIR}/keys/demo.sk")"
 echo "faucet: ${ADDR_FAUCET}"
 echo "genesis: ${ADDR_DEMO}"
 
@@ -106,7 +106,7 @@ const fs = require("node:fs");
 const dataDir = process.env.DATA_DIR;
 const ZEL = 10n ** 9n;
 function keyInfo(name) {
-  const out = execFileSync("./target/debug/zeles", ["key", "show", `${dataDir}/keys/${name}.sk`], { encoding: "utf8" });
+  const out = execFileSync("./target/release/zeles", ["key", "show", `${dataDir}/keys/${name}.sk`], { encoding: "utf8" });
   const fields = Object.fromEntries(out.trim().split("\n").map((line) => line.split(": ", 2)));
   return { address: fields["Alamat"], publicKey: fields["Public key"] };
 }
@@ -141,7 +141,7 @@ fi
 
 for i in 1 2 3 4; do
   if [[ ! -d "${DATA_DIR}/data${i}" ]]; then
-    ./target/debug/zeles-node init --data-dir "${DATA_DIR}/data${i}" \
+    ./target/release/zeles-node init --data-dir "${DATA_DIR}/data${i}" \
       --genesis "${DATA_DIR}/genesis.json" >/dev/null
   fi
 done
@@ -168,7 +168,7 @@ for i in 1 2 3 4; do
   for other in 1 2 3 4; do
     if [[ "${other}" -ne "${i}" ]]; then peers="${peers:+${peers},}$(p2p "${other}")"; fi
   done
-  ./target/debug/zeles-node run --data-dir "${DATA_DIR}/data${i}" \
+  ./target/release/zeles-node run --data-dir "${DATA_DIR}/data${i}" \
     --listen "127.0.0.1:$((RPC_BASE + i))" \
     --p2p-listen "$(p2p "${i}")" --peers "${peers}" \
     --validator-key "${DATA_DIR}/keys/v${i}.sk" \

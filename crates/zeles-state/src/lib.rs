@@ -43,6 +43,20 @@ const META: TableDefinition<&str, &str> = TableDefinition::new("meta");
 const ACCOUNTS: TableDefinition<&str, &str> = TableDefinition::new("accounts");
 const BLOCKS: TableDefinition<u64, &str> = TableDefinition::new("blocks");
 const TXS: TableDefinition<&str, &str> = TableDefinition::new("txs");
+/// Indeks urutan transaksi: kunci `{height:020}:{idx:06}` -> tx_id.
+/// Tanpa indeks ini `/txs` dan riwayat alamat memindai seluruh block
+/// (10 ribu+ block = detik-detik scan sambil memegang mutex state).
+const TX_ORDER: TableDefinition<&str, &str> = TableDefinition::new("tx_order");
+/// Indeks per alamat: kunci `{address}:{height:020}:{idx:06}` -> tx_id.
+const ADDR_TX: TableDefinition<&str, &str> = TableDefinition::new("addr_tx");
+
+fn tx_order_key(height: u64, idx: usize) -> String {
+    format!("{height:020}:{idx:06}")
+}
+
+fn addr_tx_key(address: &str, height: u64, idx: usize) -> String {
+    format!("{address}:{height:020}:{idx:06}")
+}
 
 /// Error state ZELES.
 #[derive(Debug)]
@@ -392,6 +406,7 @@ impl State {
                     snapshot,
                 };
                 state.persist_snapshot()?;
+                state.ensure_tx_index()?;
                 Ok(state)
             }
             (None, None) => {
@@ -458,6 +473,63 @@ impl State {
         }
     }
 
+    /// Membangun indeks tx sekali untuk database lama yang belum punya.
+    /// Atomik dalam satu transaksi tulis; ditandai meta `tx_index_v1`.
+    fn ensure_tx_index(&mut self) -> Result<()> {
+        {
+            let read = self.db.begin_read()?;
+            if let Ok(table) = read.open_table(META) {
+                if table.get("tx_index_v1")?.is_some() {
+                    return Ok(());
+                }
+            }
+        }
+        let latest = self.latest_height().unwrap_or(0);
+        // Kumpulkan dulu dari block (baca), baru tulis dalam satu txn.
+        let mut order_entries: Vec<(String, String)> = Vec::new();
+        let mut addr_entries: Vec<(String, String)> = Vec::new();
+        for height in 0..=latest {
+            let block = match self.block(height) {
+                Ok(block) => block,
+                Err(_) => continue,
+            };
+            for (idx, (tx_id, tx)) in block
+                .tx_ids
+                .iter()
+                .zip(block.transactions.iter())
+                .enumerate()
+            {
+                order_entries.push((tx_order_key(height, idx), tx_id.clone()));
+                let outcome = self.tx(tx_id).ok().and_then(|record| record.outcome);
+                let mut addresses = vec![tx.from.as_str(), tx.to.as_str()];
+                if let Some(contract) = outcome.as_ref().and_then(|o| o.contract_address.as_deref())
+                {
+                    addresses.push(contract);
+                }
+                addresses.sort_unstable();
+                addresses.dedup();
+                for address in addresses {
+                    addr_entries.push((addr_tx_key(address, height, idx), tx_id.clone()));
+                }
+            }
+        }
+        let write = self.db.begin_write()?;
+        {
+            let mut order = write.open_table(TX_ORDER)?;
+            for (key, tx_id) in &order_entries {
+                order.insert(key.as_str(), tx_id.as_str())?;
+            }
+            let mut addr = write.open_table(ADDR_TX)?;
+            for (key, tx_id) in &addr_entries {
+                addr.insert(key.as_str(), tx_id.as_str())?;
+            }
+            let mut meta = write.open_table(META)?;
+            meta.insert("tx_index_v1", "done")?;
+        }
+        write.commit()?;
+        Ok(())
+    }
+
     fn persist_genesis(&mut self, block: &Block) -> Result<()> {
         let write = self.db.begin_write()?;
         {
@@ -478,6 +550,9 @@ impl State {
                 .map_err(|error| StateError::Storage(error.to_string()))?;
             blocks.insert(0u64, json.as_str())?;
             let _txs = write.open_table(TXS)?;
+            let _order = write.open_table(TX_ORDER)?;
+            let _addr = write.open_table(ADDR_TX)?;
+            meta.insert("tx_index_v1", "done")?;
         }
         write.commit()?;
         Ok(())
@@ -490,12 +565,9 @@ impl State {
             let snapshot_json = serde_json::to_string(&self.snapshot)
                 .map_err(|error| StateError::Storage(error.to_string()))?;
             meta.insert("snapshot_v2", snapshot_json.as_str())?;
-            let mut accounts = write.open_table(ACCOUNTS)?;
-            for (address, account) in &self.snapshot.accounts {
-                let json = serde_json::to_string(account)
-                    .map_err(|error| StateError::Storage(error.to_string()))?;
-                accounts.insert(address.as_str(), json.as_str())?;
-            }
+            // Tabel accounts hanya untuk migrasi Fase 1; snapshot adalah
+            // sumber kebenaran. Menulis ulang semua akun tiap block adalah
+            // write amplification murni.
         }
         write.commit()?;
         Ok(())
@@ -611,8 +683,7 @@ impl State {
     /// deploy). Mengembalikan `(total, halaman)`; `total` adalah jumlah
     /// seluruh transaksi yang cocok sebelum `offset`/`limit` diterapkan.
     ///
-    /// Implementasi memindai block dari yang terbaru — cukup untuk devnet
-    /// kecil. Public testnet membutuhkan indeks per alamat yang persisten.
+    /// Memakai indeks persisten per alamat (`addr_tx`).
     pub fn address_txs(
         &self,
         address: &str,
@@ -622,93 +693,66 @@ impl State {
         if !zeles_types::is_valid_address(address) {
             return invalid(format!("alamat tidak valid: {address}"));
         }
-        let read = self.db.begin_read()?;
-        let txs_table = read.open_table(TXS)?;
-        let mut matches: Vec<(String, TxRecord)> = Vec::new();
-        let mut height = self.latest_height()?;
-        loop {
-            let block = self.block(height)?;
-            for (tx_id, tx) in block.tx_ids.iter().zip(block.transactions.iter()).rev() {
-                let outcome = match txs_table.get(tx_id.as_str())? {
-                    Some(value) => {
-                        let record: TxRecord = serde_json::from_str(value.value())
-                            .map_err(|error| StateError::Storage(error.to_string()))?;
-                        record.outcome
-                    }
-                    None => None,
-                };
-                let contract_match = outcome
-                    .as_ref()
-                    .and_then(|outcome| outcome.contract_address.as_deref())
-                    == Some(address);
-                if tx.from == address || tx.to == address || contract_match {
-                    matches.push((
-                        tx_id.clone(),
-                        TxRecord {
-                            tx: tx.clone(),
-                            height: block.height,
-                            block_hash: block.hash.clone(),
-                            outcome,
-                        },
-                    ));
-                }
+        // Indeks per alamat: hanya entri alamat ini yang disentuh.
+        let prefix = format!("{address}:");
+        let upper = format!("{address};");
+        let tx_ids: Vec<String> = {
+            let read = self.db.begin_read()?;
+            let table = read.open_table(ADDR_TX)?;
+            let mut ids = Vec::new();
+            for entry in table.range(prefix.as_str()..upper.as_str())? {
+                let (_, tx_id) = entry?;
+                ids.push(tx_id.value().to_string());
             }
-            if height == 0 {
-                break;
-            }
-            height -= 1;
-        }
-        let total = matches.len();
-        let page = matches.into_iter().skip(offset).take(limit).collect();
+            ids
+        };
+        let total = tx_ids.len();
+        let page = tx_ids
+            .into_iter()
+            .rev()
+            .skip(offset)
+            .take(limit)
+            .map(|tx_id| {
+                let record = self.tx(&tx_id)?;
+                Ok((tx_id, record))
+            })
+            .collect::<Result<Vec<_>>>()?;
         Ok((total, page))
     }
 
     /// Transaksi terbaru di seluruh chain, terbaru dulu.
     ///
-    /// Mengembalikan `(has_more, halaman)`. Memindai block dari yang
-    /// terbaru dan berhenti begitu halaman + satu transaksi ekstra
-    /// terkumpul, jadi biayanya sebanding dengan ukuran halaman.
+    /// Mengembalikan `(has_more, halaman)` dari indeks urutan tx:
+    /// biayanya sebanding ukuran halaman, bukan jarak ke tx terakhir.
     pub fn latest_txs(
         &self,
         limit: usize,
         offset: usize,
     ) -> Result<(bool, Vec<(String, TxRecord)>)> {
-        let read = self.db.begin_read()?;
-        let txs_table = read.open_table(TXS)?;
         let want = offset.saturating_add(limit).saturating_add(1);
-        let mut found: Vec<(String, TxRecord)> = Vec::new();
-        let mut height = self.latest_height()?;
-        loop {
-            let block = self.block(height)?;
-            for (tx_id, tx) in block.tx_ids.iter().zip(block.transactions.iter()).rev() {
-                let outcome = match txs_table.get(tx_id.as_str())? {
-                    Some(value) => {
-                        let record: TxRecord = serde_json::from_str(value.value())
-                            .map_err(|error| StateError::Storage(error.to_string()))?;
-                        record.outcome
-                    }
-                    None => None,
-                };
-                found.push((
-                    tx_id.clone(),
-                    TxRecord {
-                        tx: tx.clone(),
-                        height: block.height,
-                        block_hash: block.hash.clone(),
-                        outcome,
-                    },
-                ));
-                if found.len() >= want {
+        let tx_ids: Vec<String> = {
+            let read = self.db.begin_read()?;
+            let table = read.open_table(TX_ORDER)?;
+            let mut ids = Vec::new();
+            for entry in table.iter()?.rev() {
+                if ids.len() >= want {
                     break;
                 }
+                let (_, tx_id) = entry?;
+                ids.push(tx_id.value().to_string());
             }
-            if found.len() >= want || height == 0 {
-                break;
-            }
-            height -= 1;
-        }
-        let has_more = found.len() > offset.saturating_add(limit);
-        let page = found.into_iter().skip(offset).take(limit).collect();
+            ids
+        };
+        let has_more = tx_ids.len() > offset.saturating_add(limit);
+        let page = tx_ids
+            .into_iter()
+            .skip(offset)
+            .take(limit)
+            .map(|tx_id| {
+                let record = self.tx(&tx_id)?;
+                Ok((tx_id, record))
+            })
+            .collect::<Result<Vec<_>>>()?;
         Ok((has_more, page))
     }
 
@@ -1089,18 +1133,14 @@ impl State {
             let snapshot_json = serde_json::to_string(&snapshot)
                 .map_err(|error| StateError::Storage(error.to_string()))?;
             meta.insert("snapshot_v2", snapshot_json.as_str())?;
-            let mut accounts = write.open_table(ACCOUNTS)?;
-            for (address, account) in &snapshot.accounts {
-                let json = serde_json::to_string(account)
-                    .map_err(|error| StateError::Storage(error.to_string()))?;
-                accounts.insert(address.as_str(), json.as_str())?;
-            }
             let mut blocks = write.open_table(BLOCKS)?;
             let json = serde_json::to_string(block)
                 .map_err(|error| StateError::Storage(error.to_string()))?;
             blocks.insert(block.height, json.as_str())?;
             let mut txs = write.open_table(TXS)?;
-            for (tx, outcome) in block.transactions.iter().zip(outcomes.iter()) {
+            let mut order = write.open_table(TX_ORDER)?;
+            let mut addr_index = write.open_table(ADDR_TX)?;
+            for (idx, (tx, outcome)) in block.transactions.iter().zip(outcomes.iter()).enumerate() {
                 let tx_id = tx.tx_id().map_err(StateError::Invalid)?;
                 let record = TxRecord {
                     tx: tx.clone(),
@@ -1111,6 +1151,20 @@ impl State {
                 let json = serde_json::to_string(&record)
                     .map_err(|error| StateError::Storage(error.to_string()))?;
                 txs.insert(tx_id.as_str(), json.as_str())?;
+                order.insert(tx_order_key(block.height, idx).as_str(), tx_id.as_str())?;
+                let mut addresses = vec![tx.from.as_str(), tx.to.as_str()];
+                if let Some(contract) = outcome.as_ref().and_then(|o| o.contract_address.as_deref())
+                {
+                    addresses.push(contract);
+                }
+                addresses.sort_unstable();
+                addresses.dedup();
+                for address in addresses {
+                    addr_index.insert(
+                        addr_tx_key(address, block.height, idx).as_str(),
+                        tx_id.as_str(),
+                    )?;
+                }
             }
         }
         write.commit()?;
