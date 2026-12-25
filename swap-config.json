@@ -1,0 +1,51 @@
+{
+  "amm": "zel310dc9f91b8cf17f07c6a42a952576da2cf305603a66c7c9259381023b09ae558cac",
+  "token": "zela04e1a2acae60360b70bc1a3f0445896f833f8df92d833bd7159c2d5e3ea4f557456",
+  "symbol": "ZUSD",
+  "tokens": {
+    "ZEL": {
+      "symbol": "ZEL",
+      "decimals": 9,
+      "native": true,
+      "logo": "wallet/icons/zel.svg"
+    },
+    "ZUSD": {
+      "symbol": "ZUSD",
+      "decimals": 9,
+      "address": "zela04e1a2acae60360b70bc1a3f0445896f833f8df92d833bd7159c2d5e3ea4f557456",
+      "logo": "wallet/icons/zusd.svg"
+    },
+    "WZEL": {
+      "symbol": "WZEL",
+      "decimals": 9,
+      "address": "zel9ffac729a016795654bf72d28aa5b849bf9e4dc573830fa8e9c957b491e915aa4fbc",
+      "logo": "wallet/icons/wzel.svg"
+    },
+    "WBTC": {
+      "symbol": "WBTC",
+      "decimals": 8,
+      "address": "zel38cb6c334a7a450c85a19de6427cf1dfb6e6ecdb4ebd0fc07bf119ab6f9309b66024",
+      "logo": "wallet/icons/wbtc.svg"
+    }
+  },
+  "pools": [
+    {
+      "id": "ZEL/ZUSD",
+      "amm": "zel310dc9f91b8cf17f07c6a42a952576da2cf305603a66c7c9259381023b09ae558cac",
+      "base": "ZEL",
+      "quote": "ZUSD"
+    },
+    {
+      "id": "WZEL/ZUSD",
+      "amm": "zel3580478050008e82056a699a562e9a2bb457c511eaf98bc88e740a79f6832229c511",
+      "base": "WZEL",
+      "quote": "ZUSD"
+    },
+    {
+      "id": "WBTC/ZUSD",
+      "amm": "zel4c04b5a67f4c8b07ee8670b5ea4421afc5a18c6c92ec70f11c3679af4ed70195ecb8",
+      "base": "WBTC",
+      "quote": "ZUSD"
+    }
+  ]
+}
