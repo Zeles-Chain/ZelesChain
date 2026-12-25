@@ -8,8 +8,8 @@
 <meta name="theme-color" content="#0B1220">
 <link rel="icon" type="image/png" href="assets/zeles-logo.png">
 <script>try{var t=localStorage.getItem("zeles.theme");document.documentElement.dataset.theme=(t==="light"||t==="dark")?t:"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
-<script src="config.js?v=20261226-endpoint-recovery"></script>
-<script src="endpoints.js?v=20261226-endpoint-recovery"></script>
+<script src="config.js"></script>
+<script src="endpoints.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
@@ -1995,77 +1995,38 @@ function usableRpcUrl(value){
   if (!LOCAL_HOST && /^(localhost|127\.|192\.168\.|10\.)/.test(url.hostname)) return null;
   return value.replace(/\/+$/, "");
 }
-let activeHomeRpc = "";
-function rpcCandidates(){
+function rpcBase(){
   const params = new URLSearchParams(location.search);
-  const cfg = window.ZELES_CONFIG || {};
-  const raw = [
-    params.get("rpc"),
-    activeHomeRpc,
-    ...(Array.isArray(cfg.rpcUrls) ? cfg.rpcUrls : []),
-    cfg.rpcUrl,
-    storageGet("zeles.rpcUrl"),
-    LOCAL_HOST ? "http://127.0.0.1:26657" : "",
-  ];
-  const out = [];
-  for (const value of raw) {
-    const usable = usableRpcUrl(value);
-    if (usable && !out.includes(usable)) out.push(usable);
-  }
-  return out;
+  return usableRpcUrl(params.get("rpc"))
+    || usableRpcUrl((window.ZELES_CONFIG || {}).rpcUrl)
+    || usableRpcUrl(storageGet("zeles.rpcUrl"))
+    || (LOCAL_HOST ? "http://127.0.0.1:26657" : "");
 }
 const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function fetchJson(path){
-  let candidates = rpcCandidates();
-  if (!candidates.length && window.ZELES_REDISCOVER_ENDPOINTS) {
-    await window.ZELES_REDISCOVER_ENDPOINTS(true).catch(() => {});
-    candidates = rpcCandidates();
-  }
-  if (!candidates.length) throw new Error("no-rpc-endpoint");
+  const base = rpcBase();
+  if (!base) throw new Error("no-rpc-endpoint");
+  // The tunnel RPC is flaky: retry transient failures with backoff.
   let lastError = null;
-  const tried = new Set();
-  for (let round = 0; round < 2; round++) {
-    for (const base of candidates) {
-      if (tried.has(base)) continue;
-      tried.add(base);
-      const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), 8000);
-      try {
-        const r = await fetch(base + path, {signal: ctl.signal, cache: "no-store"});
-        const data = await r.json().catch(() => null);
-        if (r.ok && data && typeof data === "object") {
-          activeHomeRpc = base;
-          const stored = usableRpcUrl(storageGet("zeles.rpcUrl"));
-          if (stored && stored !== base &&
-              !new URLSearchParams(location.search).get("rpc")) {
-            try { localStorage.setItem("zeles.rpcUrl", base); } catch {}
-          }
-          return data;
-        }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await sleepMs(attempt === 1 ? 600 : 1400);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 5000);
+    try {
+      const r = await fetch(base + path, {signal: ctl.signal});
+      if (!r.ok) {
         lastError = new Error(String(r.status));
-        if (data && typeof data === "object" && r.status < 500 && r.status !== 429) {
-          throw lastError;
-        }
-      } catch (err) {
-        lastError = err;
-        if (err && /^4\d\d$/.test(err.message) && err.message !== "429") throw err;
-      } finally { clearTimeout(timer); }
-    }
-    if (round === 0 && window.ZELES_REDISCOVER_ENDPOINTS) {
-      await window.ZELES_REDISCOVER_ENDPOINTS(true).catch(() => {});
-      candidates = rpcCandidates().filter(c => !tried.has(c));
-      if (!candidates.length) break;
-    }
+        if (r.status !== 429 && r.status < 500) throw lastError;
+        continue;
+      }
+      return await r.json();
+    } catch (err) {
+      lastError = err;
+      if (err && /^4\d\d$/.test(err.message) && err.message !== "429") throw err;
+    } finally { clearTimeout(timer); }
   }
   throw lastError || new Error("rpc-unreachable");
 }
-window.addEventListener("zeles:endpoints", event => {
-  const next = usableRpcUrl(event.detail?.rpcUrl);
-  if (next && next !== activeHomeRpc) {
-    activeHomeRpc = next;
-    pollNetwork();
-  }
-});
 function flash(el){ if (!el) return; el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
 function compactZel(n){
   if (n >= 1e9) return (n/1e9).toFixed(2).replace(/\.?0+$/,"") + "B";

@@ -8,8 +8,8 @@
 <meta name="theme-color" content="#0B1220">
 <link rel="icon" id="favicon" type="image/png" href="assets/zeles-logo.png">
 <script>try{var t=localStorage.getItem("zeles.theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
-<script src="../config.js?v=20261226-endpoint-recovery"></script>
-<script src="../endpoints.js?v=20261226-endpoint-recovery"></script>
+<script src="../config.js"></script>
+<script src="../endpoints.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
@@ -516,9 +516,7 @@ html,body{overflow-x:clip}
   function apiCandidates() {
     if (!onStaticSite) return [""];
     var cfg = window.ZELES_CONFIG || {};
-    var raw = [];
-    try { raw.push(localStorage.getItem("zeles.faucetUrl")); } catch (e) {}
-    if (Array.isArray(cfg.faucetUrls)) raw = raw.concat(cfg.faucetUrls);
+    var raw = Array.isArray(cfg.faucetUrls) ? cfg.faucetUrls.slice() : [];
     if (cfg.faucetUrl) raw.push(cfg.faucetUrl);
     var out = [];
     raw.forEach(function (u) {
@@ -863,12 +861,6 @@ html,body{overflow-x:clip}
       }).then(function (r) {
         if (r.ok) {
           apiBase = base;
-          try {
-            var storedFaucet = localStorage.getItem("zeles.faucetUrl");
-            if (storedFaucet && usableApiUrl(storedFaucet) !== base) {
-              localStorage.setItem("zeles.faucetUrl", base);
-            }
-          } catch (e) {}
           serviceState = "available";
           statusData = r.data;
           captchaEnabled = Boolean(r.data.captcha_enabled);
@@ -998,13 +990,6 @@ html,body{overflow-x:clip}
               return claimAttempt(index + 1);
             }
             apiBase = candidates[index];
-            try {
-              var storedClaimFaucet = localStorage.getItem("zeles.faucetUrl");
-              if (storedClaimFaucet &&
-                  usableApiUrl(storedClaimFaucet) !== apiBase) {
-                localStorage.setItem("zeles.faucetUrl", apiBase);
-              }
-            } catch (e) {}
             return { ok: res.ok && Boolean(data), data: data || {} };
           });
       }).catch(function (err) {

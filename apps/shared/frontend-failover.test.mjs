@@ -30,8 +30,8 @@ const htmlRes = (status) => ({
 });
 
 // ---------- endpoint discovery (apps/shared/endpoints.js) ----------
-function loadEndpoints(fetchImpl, config = {}, seed = {}) {
-  const store = new Map(Object.entries(seed));
+function loadEndpoints(fetchImpl, config = {}) {
+  const store = new Map();
   const window = {
     ZELES_CONFIG: { chainId: "zeles-testnet-1", ...config },
     dispatchEvent: () => true,
@@ -48,7 +48,6 @@ function loadEndpoints(fetchImpl, config = {}, seed = {}) {
     localStorage: {
       getItem: (k) => store.get(k) ?? null,
       setItem: (k, v) => store.set(k, v),
-      removeItem: (k) => store.delete(k),
     },
     fetch: fetchImpl,
     AbortController,
@@ -60,7 +59,6 @@ function loadEndpoints(fetchImpl, config = {}, seed = {}) {
   };
   vm.createContext(sandbox);
   vm.runInContext(read("apps/shared/endpoints.js"), sandbox);
-  window.__store = store;
   return window;
 }
 
@@ -139,84 +137,6 @@ test("discovery: stale baked endpoint is not promoted when nothing probes health
     "https://faucet-stale.example",
   ]);
   assert.equal(cfg.faucetUrl, "https://faucet-x.example");
-});
-
-
-test("discovery: old profile dead stored endpoints are replaced", async () => {
-  const deadRpc = "https://old-rpc.trycloudflare.com";
-  const deadFaucet = "https://old-faucet.trycloudflare.com";
-  const payload = {
-    chainId: "zeles-testnet-1",
-    rpcUrls: ["https://rpc-good.example"],
-    faucetUrls: ["https://faucet-good.example"],
-  };
-  const window = loadEndpoints(async (url) => {
-    if (url.includes("endpoints.json")) return jsonRes(200, payload);
-    if (url.includes("trycloudflare")) return htmlRes(502);
-    if (url.startsWith("https://rpc-good")) {
-      return jsonRes(200, { chain_id: "zeles-testnet-1", latest_height: 9182 });
-    }
-    if (url.startsWith("https://faucet-good")) {
-      return jsonRes(200, { chain_id: "zeles-testnet-1", amount_zel: "10" });
-    }
-    throw new Error(`unexpected ${url}`);
-  }, {}, {
-    "zeles.rpcUrl": deadRpc,
-    "zeles.faucetUrl": deadFaucet,
-    "zeles.endpoints.rpcUrl": deadRpc,
-    "zeles.endpoints.faucetUrl": deadFaucet,
-  });
-  // Stored values are not applied blindly before health validation.
-  assert.notEqual(window.ZELES_CONFIG.rpcUrl, deadRpc);
-  assert.notEqual(window.ZELES_CONFIG.faucetUrl, deadFaucet);
-  const cfg = await window.ZELES_ENDPOINTS_READY;
-  assert.equal(cfg.rpcUrl, "https://rpc-good.example");
-  assert.equal(cfg.faucetUrl, "https://faucet-good.example");
-  assert.ok(!cfg.rpcUrls.includes(deadRpc));
-  assert.ok(!cfg.faucetUrls.includes(deadFaucet));
-  assert.equal(window.__store.get("zeles.rpcUrl"), "https://rpc-good.example");
-  assert.equal(window.__store.get("zeles.faucetUrl"), "https://faucet-good.example");
-  assert.equal(window.__store.get("zeles.endpoints.rpcUrl"), "https://rpc-good.example");
-  assert.equal(window.__store.get("zeles.endpoints.faucetUrl"), "https://faucet-good.example");
-});
-
-test("discovery: healthy manual Settings endpoint is respected", async () => {
-  const payload = {
-    chainId: "zeles-testnet-1",
-    rpcUrls: ["https://rpc-published.example"],
-    faucetUrls: ["https://faucet-published.example"],
-  };
-  const window = loadEndpoints(async (url) => {
-    if (url.includes("endpoints.json")) return jsonRes(200, payload);
-    return jsonRes(200, { chain_id: "zeles-testnet-1", amount_zel: "10" });
-  }, {}, {
-    "zeles.rpcUrl": "https://rpc-manual.example",
-    "zeles.faucetUrl": "https://faucet-manual.example",
-  });
-  const cfg = await window.ZELES_ENDPOINTS_READY;
-  assert.equal(cfg.rpcUrl, "https://rpc-manual.example");
-  assert.equal(cfg.faucetUrl, "https://faucet-manual.example");
-  assert.equal(window.__store.get("zeles.rpcUrl"), "https://rpc-manual.example");
-});
-
-test("pages: cache-busted endpoint scripts and no-store deployment headers", () => {
-  for (const file of [
-    "apps/web-wallet/index.html",
-    "apps/explorer/index.html",
-    "apps/faucet/public/index.html",
-    "scripts/devnet-home.html",
-  ]) {
-    assert.match(read(file), /endpoints\.js\?v=/, file);
-    assert.match(read(file), /config\.js\?v=/, file);
-  }
-  const vercel = JSON.parse(read("vercel.json"));
-  const sources = vercel.headers.map((h) => h.source);
-  for (const source of ["/", "/wallet/(.*)", "/explorer/(.*)", "/faucet/(.*)"]) {
-    assert.ok(sources.includes(source), source);
-  }
-  const home = read("scripts/devnet-home.html");
-  assert.ok(home.includes("function rpcCandidates()"));
-  assert.ok(home.includes('window.addEventListener("zeles:endpoints"'));
 });
 
 // ---------- explorer RPC failover + search ----------

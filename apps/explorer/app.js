@@ -241,10 +241,6 @@ async function rpcGet(path, { attempts = 3, timeoutMs = 10_000 } = {}) {
         if (res.ok && data && typeof data === "object") {
           activeRpc = base;
           lastRpcFailed = false;
-          const stored = usableRpcUrl(storageGet("zeles.rpcUrl"));
-          if (stored && stored !== base && !RPC_OVERRIDE) {
-            try { localStorage.setItem("zeles.rpcUrl", base); } catch {}
-          }
           return data;
         }
         if (data && typeof data === "object" && res.status < 500 && res.status !== 429) {
