@@ -3,6 +3,8 @@
 # - P2P terautentikasi ML-DSA + terenkripsi sesi (peer tak dikenal ditolak)
 # - AMM swap ZEL ⇄ ZUSD (cross-contract call, approve + transfer_from)
 # - add/remove liquidity, slippage ditolak, quote
+# - WZEL wrap/unwrap 1:1 (invariant cadangan == supply), WBTC, pool
+#   token-token WZEL/ZUSD dan WBTC/ZUSD dalam (price impact kecil)
 # - NFT ZRC-721 mint + transfer
 # - restart validator dan full node baru sync dengan state pool utuh
 # Kunci dan data demo hanya di direktori temp.
@@ -98,14 +100,15 @@ view_json() {
 
 echo "== Build node, CLI, dan contoh contract Rust ke WASM =="
 cargo build -p zeles-node -p zeles-cli
-for example in zrc20-token amm-swap zrc721-nft; do
+for example in zrc20-token amm-swap zrc721-nft wzel; do
   cargo build --release --target wasm32-unknown-unknown \
     --manifest-path "examples/${example}/Cargo.toml"
 done
 TOKEN_WASM="examples/zrc20-token/target/wasm32-unknown-unknown/release/zrc20_token.wasm"
 AMM_WASM="examples/amm-swap/target/wasm32-unknown-unknown/release/amm_swap.wasm"
 NFT_WASM="examples/zrc721-nft/target/wasm32-unknown-unknown/release/zrc721_nft.wasm"
-ls -l "${TOKEN_WASM}" "${AMM_WASM}" "${NFT_WASM}"
+WZEL_WASM="examples/wzel/target/wasm32-unknown-unknown/release/wzel.wasm"
+ls -l "${TOKEN_WASM}" "${AMM_WASM}" "${NFT_WASM}" "${WZEL_WASM}"
 
 echo "== Buat kunci validator dan pengguna =="
 for i in 1 2 3 4; do
@@ -274,6 +277,87 @@ echo "LP user: ${LP_BALANCE}"
   --method remove_liquidity --gas 5000000 \
   --args '{"lp_amount":"100000000000","min_zel":"0","min_token":"0"}' \
   --rpc "$(rpc 2)" | grep -E "status|return|event"
+
+echo "== WZEL: deploy, wrap 600.000 ZEL, invariant cadangan == supply =="
+DEPLOY_OUT="$(./target/debug/zeles deploy --key "${WORK}/user.sk" \
+  --wasm "${WZEL_WASM}" --gas 5000000 \
+  --init-args '{"name":"Wrapped ZEL","symbol":"WZEL"}' \
+  --rpc "$(rpc 1)")"
+WZEL="$(contract_address_of "${DEPLOY_OUT}")"
+echo "WZEL: ${WZEL}"
+./target/debug/zeles call --key "${WORK}/user.sk" --contract "${WZEL}" \
+  --method deposit --gas 2000000 --attached 600000 \
+  --args '{}' --rpc "$(rpc 1)" | grep -E "status|return"
+view_json 2 "${WZEL}" reserve '{}' | python3 -c '
+import json, sys
+info = json.load(sys.stdin)["return_json"]
+print("cadangan WZEL:", info)
+assert info["reserve_zel"] == info["total_supply"] == "600000000000000", info
+'
+
+echo "== WBTC + pool token-token dalam WZEL/ZUSD dan WBTC/ZUSD =="
+DEPLOY_OUT="$(./target/debug/zeles deploy --key "${WORK}/user.sk" \
+  --wasm "${TOKEN_WASM}" --gas 5000000 \
+  --init-args '{"name":"Wrapped BTC","symbol":"WBTC","decimals":8,"total_supply":"2100000000000"}' \
+  --rpc "$(rpc 1)")"
+WBTC="$(contract_address_of "${DEPLOY_OUT}")"
+echo "WBTC: ${WBTC}"
+# ZUSD demo hanya 1.000.000 supply; pool dalam memakai 400rb + 400rb.
+DEPLOY_OUT="$(./target/debug/zeles deploy --key "${WORK}/user.sk" \
+  --wasm "${AMM_WASM}" --gas 5000000 \
+  --init-args "{\"token_a\":\"${WZEL}\",\"token_b\":\"${TOKEN}\"}" \
+  --rpc "$(rpc 2)")"
+AMM_WZEL="$(contract_address_of "${DEPLOY_OUT}")"
+DEPLOY_OUT="$(./target/debug/zeles deploy --key "${WORK}/user.sk" \
+  --wasm "${AMM_WASM}" --gas 5000000 \
+  --init-args "{\"token_a\":\"${WBTC}\",\"token_b\":\"${TOKEN}\"}" \
+  --rpc "$(rpc 3)")"
+AMM_WBTC="$(contract_address_of "${DEPLOY_OUT}")"
+echo "AMM WZEL/ZUSD: ${AMM_WZEL}  AMM WBTC/ZUSD: ${AMM_WBTC}"
+for spec in "${WZEL} ${AMM_WZEL} 500000000000000" "${TOKEN} ${AMM_WZEL} 400000000000000" \
+            "${WBTC} ${AMM_WBTC} 1000000000" "${TOKEN} ${AMM_WBTC} 400000000000000"; do
+  set -- $spec
+  ./target/debug/zeles call --key "${WORK}/user.sk" --contract "$1" \
+    --method approve --gas 2000000 \
+    --args "{\"spender\":\"$2\",\"amount\":\"$3\"}" \
+    --rpc "$(rpc 1)" >/dev/null
+done
+./target/debug/zeles call --key "${WORK}/user.sk" --contract "${AMM_WZEL}" \
+  --method add_liquidity_tokens --gas 5000000 \
+  --args '{"amount_a":"500000000000000","amount_b":"400000000000000","min_lp":"0"}' \
+  --rpc "$(rpc 1)" | grep -E "status|return"
+./target/debug/zeles call --key "${WORK}/user.sk" --contract "${AMM_WBTC}" \
+  --method add_liquidity_tokens --gas 5000000 \
+  --args '{"amount_a":"1000000000","amount_b":"400000000000000","min_lp":"0"}' \
+  --rpc "$(rpc 2)" | grep -E "status|return"
+view_json 1 "${AMM_WBTC}" quote_b_in '{"amount":"1000000000000"}' | python3 -c '
+import json, sys
+out = int(json.load(sys.stdin)["return_json"]["amount_out"])
+print("quote 1.000 ZUSD ->", out, "base WBTC")
+# Spot 1.000 ZUSD = 0,025 WBTC pada pool 10/400.000; fee 0,3% +
+# price impact kecil: hasil di atas 99,2% dari spot.
+assert 2_480_000 < out <= 2_500_000, out
+'
+
+echo "== Swap token-token: 100 WZEL -> ZUSD, lalu unwrap sisa WZEL =="
+./target/debug/zeles call --key "${WORK}/user.sk" --contract "${WZEL}" \
+  --method approve --gas 2000000 \
+  --args "{\"spender\":\"${AMM_WZEL}\",\"amount\":\"100000000000\"}" \
+  --rpc "$(rpc 1)" >/dev/null
+./target/debug/zeles call --key "${WORK}/user.sk" --contract "${AMM_WZEL}" \
+  --method swap_a_for_b --gas 5000000 \
+  --args '{"amount":"100000000000","min_out":"0"}' \
+  --rpc "$(rpc 3)" | grep -E "status|return|event"
+./target/debug/zeles call --key "${WORK}/user.sk" --contract "${WZEL}" \
+  --method withdraw --gas 2000000 \
+  --args '{"amount":"50000000000000"}' \
+  --rpc "$(rpc 4)" | grep -E "status|return"
+view_json 1 "${WZEL}" reserve '{}' | python3 -c '
+import json, sys
+info = json.load(sys.stdin)["return_json"]
+print("cadangan WZEL setelah swap+unwrap:", info)
+assert info["reserve_zel"] == info["total_supply"], info
+'
 
 echo "== NFT ZRC-721 mint + transfer =="
 DEPLOY_OUT="$(./target/debug/zeles deploy --key "${WORK}/user.sk" \

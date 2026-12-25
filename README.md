@@ -37,7 +37,7 @@ crates/            Core Rust: types, crypto, consensus, state, runtime,
                    network, rpc, sdk, contract, wasm, node, dan CLI zeles
 packages/sdk-ts/   SDK TypeScript @zeles/sdk (kripto Rust via WASM)
 apps/              Web wallet, faucet, dan explorer
-examples/          Contoh smart contract Rust: counter, token ZRC-20, escrow, AMM swap, NFT ZRC-721
+examples/          Contoh smart contract Rust: counter, token ZRC-20, escrow, AMM swap, WZEL, WBTC, NFT ZRC-721
 docs/              Arsitektur, roadmap, keputusan, dan branding
 assets/branding/   Logo dan aset branding
 ```
@@ -54,7 +54,8 @@ rustup target add wasm32-unknown-unknown
 
 Perintah itu membangun node, CLI, core kripto WASM, dan contoh contract,
 membuat genesis (4 validator + faucet + akun genesis, supply tepat
-1 miliar ZEL), men-seed pool Swap ZEL/ZUSD, lalu menjalankan semuanya. Buka:
+1 miliar ZEL), men-seed token ZUSD/WZEL/WBTC dan pool Swap dalam
+ZEL/ZUSD, WZEL/ZUSD, WBTC/ZUSD, lalu menjalankan semuanya. Buka:
 
 - Halaman awal: <http://127.0.0.1:18080/>
 - Web wallet: <http://127.0.0.1:18080/wallet/>
@@ -69,8 +70,9 @@ Langkah test manual:
 2. **Klaim faucet** 10 ZEL dari wallet (cooldown lokal 60 detik).
 3. **Kirim** sebagian ZEL ke alamat lain, cek layar konfirmasi fee, lalu
    buka link transaksinya di explorer.
-   Di tab **Swap**, tukar ZEL ⇄ ZUSD di pool AMM atau sediakan
-   likuiditas.
+   Di tab **Swap**, pilih pasangan ZEL/ZUSD, WZEL/ZUSD, atau
+   WBTC/ZUSD, tukar di pool AMM, wrap/unwrap ZEL ⇄ WZEL, atau
+   sediakan likuiditas.
 4. Di menu **Staking**, delegate sebagian ZEL ke validator, lihat posisi
    dan pending reward, lalu undelegate (unbonding devnet dipercepat 60
    detik; draft testnet 14 hari).

@@ -633,6 +633,122 @@ impl Client {
         )
     }
 
+    /// Wrap ZEL menjadi WZEL 1:1 (deposit).
+    pub fn wrap_zel(
+        &self,
+        keypair: &KeypairZeles,
+        wzel: &str,
+        zel_in_base_units: u128,
+        gas_limit: u64,
+        max_fee_base_units: u128,
+    ) -> Result<SubmitResult> {
+        self.call_contract(
+            keypair,
+            wzel,
+            "deposit",
+            b"{}",
+            zel_in_base_units,
+            gas_limit,
+            max_fee_base_units,
+        )
+    }
+
+    /// Unwrap WZEL menjadi ZEL 1:1 (withdraw).
+    pub fn unwrap_zel(
+        &self,
+        keypair: &KeypairZeles,
+        wzel: &str,
+        amount_base_units: u128,
+        gas_limit: u64,
+        max_fee_base_units: u128,
+    ) -> Result<SubmitResult> {
+        let args = serde_json::json!({ "amount": amount_base_units.to_string() }).to_string();
+        self.call_contract(
+            keypair,
+            wzel,
+            "withdraw",
+            args.as_bytes(),
+            0,
+            gas_limit,
+            max_fee_base_units,
+        )
+    }
+
+    /// Quote pool generik; `a_in` true = sisi A masuk.
+    pub fn quote_pool(
+        &self,
+        amm: &str,
+        a_in: bool,
+        amount_base_units: u128,
+    ) -> Result<serde_json::Value> {
+        let method = if a_in { "quote_a_in" } else { "quote_b_in" };
+        let args = serde_json::json!({ "amount": amount_base_units.to_string() }).to_string();
+        self.view_contract(amm, method, args.as_bytes())
+    }
+
+    /// Swap pool generik. Sisi token wajib approve dulu; sisi native
+    /// dilampirkan lewat `attached_base_units`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn swap_pool(
+        &self,
+        keypair: &KeypairZeles,
+        amm: &str,
+        a_in: bool,
+        amount_base_units: u128,
+        attached_base_units: u128,
+        min_out_base_units: u128,
+        deadline_height: u64,
+        gas_limit: u64,
+        max_fee_base_units: u128,
+    ) -> Result<SubmitResult> {
+        let args = serde_json::json!({
+            "amount": amount_base_units.to_string(),
+            "min_out": min_out_base_units.to_string(),
+            "deadline_height": deadline_height,
+        })
+        .to_string();
+        self.call_contract(
+            keypair,
+            amm,
+            if a_in { "swap_a_for_b" } else { "swap_b_for_a" },
+            args.as_bytes(),
+            attached_base_units,
+            gas_limit,
+            max_fee_base_units,
+        )
+    }
+
+    /// Tambah likuiditas pool token-token (approve kedua token dulu).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_liquidity_tokens(
+        &self,
+        keypair: &KeypairZeles,
+        amm: &str,
+        amount_a_base_units: u128,
+        amount_b_base_units: u128,
+        min_lp_base_units: u128,
+        deadline_height: u64,
+        gas_limit: u64,
+        max_fee_base_units: u128,
+    ) -> Result<SubmitResult> {
+        let args = serde_json::json!({
+            "amount_a": amount_a_base_units.to_string(),
+            "amount_b": amount_b_base_units.to_string(),
+            "min_lp": min_lp_base_units.to_string(),
+            "deadline_height": deadline_height,
+        })
+        .to_string();
+        self.call_contract(
+            keypair,
+            amm,
+            "add_liquidity_tokens",
+            args.as_bytes(),
+            0,
+            gas_limit,
+            max_fee_base_units,
+        )
+    }
+
     /// `POST /evidence` bukti double-sign.
     pub fn submit_evidence(&self, evidence: &DoubleSignEvidence) -> Result<serde_json::Value> {
         let body = serde_json::to_string(evidence).map_err(|error| SdkError(error.to_string()))?;

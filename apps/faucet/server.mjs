@@ -414,6 +414,20 @@ const server = createServer(async (req, res) => {
       res.end(indexHtml);
       return;
     }
+    if (req.method === "GET" && /^\/icons\/(zel|faucet)\.svg$/.test(url.pathname)) {
+      try {
+        const svg = readFileSync(join(here, "public", url.pathname), "utf8");
+        res.writeHead(200, {
+          "Content-Type": "image/svg+xml",
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "public, max-age=86400",
+        });
+        res.end(svg);
+      } catch {
+        sendJson(res, 404, { error: "Not found." });
+      }
+      return;
+    }
     if (req.method === "GET" && url.pathname === "/api/status") {
       if (rateLimited(ip, 120)) {
         sendJson(res, 429, { error: "Too many requests. Please slow down." });

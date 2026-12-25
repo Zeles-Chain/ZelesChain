@@ -1161,6 +1161,70 @@ export class ZelesClient {
     );
   }
 
+  /** Wrap ZEL menjadi WZEL 1:1 (deposit ke contract WZEL). */
+  wrapZel(wallet, wzel, zelInStr, options = {}) {
+    return this.callContract(wallet, wzel, "deposit", {}, {
+      attachedZelStr: zelInStr,
+      gasLimit: 2_000_000,
+      ...options,
+    });
+  }
+
+  /** Unwrap WZEL menjadi ZEL 1:1 (withdraw dari contract WZEL). */
+  unwrapZel(wallet, wzel, amountBaseUnits, options = {}) {
+    return this.callContract(
+      wallet,
+      wzel,
+      "withdraw",
+      { amount: String(amountBaseUnits) },
+      { gasLimit: 2_000_000, ...options },
+    );
+  }
+
+  /** Quote pool generik; aIn true = sisi A masuk, false = sisi B. */
+  quotePool(amm, aIn, amountBaseUnits) {
+    return this.viewContract(amm, aIn ? "quote_a_in" : "quote_b_in", {
+      amount: String(amountBaseUnits),
+    });
+  }
+
+  /**
+   * Swap pool generik (native atau token-token). Sisi token wajib
+   * approveToken ke pool lebih dulu; sisi native lampirkan lewat
+   * options.attachedZelStr.
+   */
+  swapPool(wallet, amm, aIn, amountBaseUnits, minOutBaseUnits, options = {}) {
+    const { deadlineHeight = 0, ...rest } = options ?? {};
+    return this.callContract(
+      wallet,
+      amm,
+      aIn ? "swap_a_for_b" : "swap_b_for_a",
+      {
+        amount: String(amountBaseUnits),
+        min_out: String(minOutBaseUnits),
+        deadline_height: deadlineHeight,
+      },
+      { gasLimit: 5_000_000, ...rest },
+    );
+  }
+
+  /** Tambah likuiditas pool token-token (approve kedua token dulu). */
+  addLiquidityTokens(wallet, amm, amountABaseUnits, amountBBaseUnits, minLpBaseUnits, options = {}) {
+    const { deadlineHeight = 0, ...rest } = options ?? {};
+    return this.callContract(
+      wallet,
+      amm,
+      "add_liquidity_tokens",
+      {
+        amount_a: String(amountABaseUnits),
+        amount_b: String(amountBBaseUnits),
+        min_lp: String(minLpBaseUnits),
+        deadline_height: deadlineHeight,
+      },
+      { gasLimit: 5_000_000, ...rest },
+    );
+  }
+
   /** Tarik likuiditas sebesar LP yang dimiliki. */
   removeLiquidity(wallet, amm, lpBaseUnits, minZelBaseUnits, minTokenBaseUnits, options = {}) {
     const { deadlineHeight = 0, ...rest } = options ?? {};

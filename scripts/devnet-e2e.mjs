@@ -41,6 +41,8 @@ for (const [name, url, marker] of [
   ["explorer", `${STATIC}/explorer/`, "ZELES"],
   ["faucet", `${FAUCET}/`, "ZELES"],
   ["sdk js", `${STATIC}/sdk/index.js`, "ZelesClient"],
+  ["ikon WBTC", `${STATIC}/wallet/icons/wbtc.svg`, "<svg"],
+  ["ikon validator", `${STATIC}/explorer/icons/validator.svg`, "<svg"],
 ]) {
   const response = await fetch(url);
   assert.equal(response.status, 200, `${name} HTTP ${response.status}`);
@@ -133,5 +135,56 @@ assert.equal(approve.outcome?.status, "success", JSON.stringify(approve));
 const swapBack = await client.swapTokenForZel(wallet, swapConfig.amm, halfZusd, "0");
 assert.equal(swapBack.outcome?.status, "success", JSON.stringify(swapBack));
 console.log(`swap balik ${halfZusd} base ZUSD -> ZEL final: tx=${swapBack.tx_id}`);
+
+// Token WZEL/WBTC + pool dalam (ZEL/ZUSD, WZEL/ZUSD, WBTC/ZUSD).
+assert.ok(swapConfig.tokens?.WZEL?.address && swapConfig.tokens?.WBTC?.address,
+  JSON.stringify(swapConfig.tokens));
+assert.equal(swapConfig.pools?.length, 3, JSON.stringify(swapConfig.pools));
+const poolById = Object.fromEntries(swapConfig.pools.map((pool) => [pool.id, pool]));
+for (const [id, minA, minB] of [
+  ["ZEL/ZUSD", 999_000n * 10n ** 9n, 999_000n * 10n ** 9n],
+  ["WZEL/ZUSD", 499_000n * 10n ** 9n, 499_000n * 10n ** 9n],
+  ["WBTC/ZUSD", 9n * 10n ** 8n, 999_000n * 10n ** 9n],
+]) {
+  const info = await client.poolInfo(poolById[id].amm);
+  assert.ok(BigInt(info.return_json.reserve_a) >= minA, `${id} reserve_a ${info.return_json.reserve_a}`);
+  assert.ok(BigInt(info.return_json.reserve_b) >= minB, `${id} reserve_b ${info.return_json.reserve_b}`);
+  console.log(`pool dalam ${id}: reserve ${info.return_json.reserve_a} / ${info.return_json.reserve_b} base`);
+}
+// Price impact swap 1,000 ZUSD di pool WBTC/ZUSD < 0.5% di luar fee 0.3%.
+const wbtcQuote = await client.quotePool(poolById["WBTC/ZUSD"].amm, false, 1_000n * 10n ** 9n);
+const wbtcOut = BigInt(wbtcQuote.return_json.amount_out);
+assert.ok(wbtcOut > 992_000n && wbtcOut <= 997_000n, `quote WBTC ${wbtcOut}`);
+console.log(`quote 1,000 ZUSD -> ${wbtcOut} base WBTC (price impact kecil)`);
+// Wrap 2 ZEL -> WZEL, invariant cadangan == supply, unwrap 1 WZEL.
+const wzelAddress = swapConfig.tokens.WZEL.address;
+const wrap = await client.wrapZel(wallet, wzelAddress, "2");
+assert.equal(wrap.outcome?.status, "success", JSON.stringify(wrap));
+const wzelBalance = await client.tokenBalance(wzelAddress, wallet.address);
+assert.equal(BigInt(wzelBalance.return_json.balance), 2n * 10n ** 9n);
+const reserve = await client.viewContract(wzelAddress, "reserve", {});
+assert.equal(reserve.return_json.reserve_zel, reserve.return_json.total_supply,
+  JSON.stringify(reserve.return_json));
+console.log(`wrap 2 ZEL -> WZEL final; cadangan WZEL ${reserve.return_json.reserve_zel} == supply`);
+const unwrap = await client.unwrapZel(wallet, wzelAddress, 10n ** 9n);
+assert.equal(unwrap.outcome?.status, "success", JSON.stringify(unwrap));
+const wzelAfter = await client.tokenBalance(wzelAddress, wallet.address);
+assert.equal(BigInt(wzelAfter.return_json.balance), 10n ** 9n);
+console.log("unwrap 1 WZEL -> ZEL final");
+// Swap WZEL -> ZUSD dan ZUSD -> WBTC lewat pool token-token.
+const wzelApprove = await client.approveToken(wallet, wzelAddress, poolById["WZEL/ZUSD"].amm, 10n ** 9n);
+assert.equal(wzelApprove.outcome?.status, "success", JSON.stringify(wzelApprove));
+const wzelSwap = await client.swapPool(wallet, poolById["WZEL/ZUSD"].amm, true, 10n ** 9n, "0");
+assert.equal(wzelSwap.outcome?.status, "success", JSON.stringify(wzelSwap));
+console.log(`swap 1 WZEL -> ZUSD final: tx=${wzelSwap.tx_id}`);
+const zusdNow = await client.tokenBalance(swapConfig.token, wallet.address);
+const zusdForWbtc = BigInt(zusdNow.return_json.balance) / 2n;
+const zusdApprove = await client.approveToken(wallet, swapConfig.token, poolById["WBTC/ZUSD"].amm, zusdForWbtc);
+assert.equal(zusdApprove.outcome?.status, "success", JSON.stringify(zusdApprove));
+const wbtcSwap = await client.swapPool(wallet, poolById["WBTC/ZUSD"].amm, false, zusdForWbtc, "0");
+assert.equal(wbtcSwap.outcome?.status, "success", JSON.stringify(wbtcSwap));
+const wbtcBalance = await client.tokenBalance(swapConfig.tokens.WBTC.address, wallet.address);
+assert.ok(BigInt(wbtcBalance.return_json.balance) > 0n, JSON.stringify(wbtcBalance));
+console.log(`swap ZUSD -> WBTC final: saldo WBTC ${wbtcBalance.return_json.balance} base`);
 
 console.log("E2E FASE 4+5 LULUS");

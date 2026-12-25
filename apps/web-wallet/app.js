@@ -508,7 +508,7 @@ async function loadValidators() {
     const list = data.validators || [];
     $("validators-body").innerHTML = list.length ? list.map((v) => `
       <tr>
-        <td class="mono" title="${escapeHtml(v.address)}">${escapeHtml(shortAddr(v.address))}</td>
+        <td class="mono" title="${escapeHtml(v.address)}"><img class="token-icon" src="icons/validator.svg" alt="">${escapeHtml(shortAddr(v.address))}</td>
         <td>${escapeHtml(fmtZelField(v, "total_stake_zel", "total_stake_base_units"))} ZEL</td>
         <td>${v.jailed
           ? '<span class="badge jailed">jailed</span>'
@@ -721,9 +721,15 @@ $("btn-deploy-confirm").addEventListener("click", async () => {
   }
 });
 
-// --- Swap (AMM ZEL ⇄ ZUSD) ---
-let swapConfig = null; // { amm, token, symbol } from ../swap-config.json
-let poolState = null; // { reserveZel, reserveToken, totalLp, symbol } BigInt
+// --- Swap (AMM pools ZEL/ZUSD, WZEL/ZUSD, WBTC/ZUSD) ---
+const TOKEN_META = {
+  ZEL: { symbol: "ZEL", decimals: 9, icon: "icons/zel.svg", native: true },
+  WZEL: { symbol: "WZEL", decimals: 9, icon: "icons/wzel.svg" },
+  WBTC: { symbol: "WBTC", decimals: 8, icon: "icons/wbtc.svg" },
+  ZUSD: { symbol: "ZUSD", decimals: 9, icon: "icons/zusd.svg" },
+};
+let swapConfig = null; // { tokens, pools } from ../swap-config.json
+let poolState = null; // { pool, reserveA, reserveB, totalLp } BigInt
 
 async function loadSwapConfig() {
   if (swapConfig) return swapConfig;
@@ -732,18 +738,53 @@ async function loadSwapConfig() {
     const res = await fetch("../swap-config.json", { cache: "no-store" });
     if (res.ok) fileConfig = await res.json();
   } catch { /* file config is optional; manual settings still work */ }
-  swapConfig = {
-    amm: configValue("amm", "zeles.ammAddress", fileConfig.amm || ""),
-    token: configValue("token", "zeles.tokenAddress", fileConfig.token || ""),
-    symbol: fileConfig.symbol || "ZUSD",
-  };
+  const tokens = { ...TOKEN_META };
+  for (const [symbol, meta] of Object.entries(fileConfig.tokens || {})) {
+    tokens[symbol] = { ...tokens[symbol], ...meta, symbol };
+  }
+  let pools = Array.isArray(fileConfig.pools) ? fileConfig.pools : [];
+  // Manual settings override the ZEL/ZUSD pool and ZUSD token.
+  const manualAmm = configValue("amm", "zeles.ammAddress", "");
+  const manualToken = configValue("token", "zeles.tokenAddress", "");
+  if (sdk.isValidAddress(manualToken)) tokens.ZUSD.address = manualToken;
+  else if (fileConfig.token) tokens.ZUSD.address = fileConfig.token;
+  if (sdk.isValidAddress(manualAmm)) {
+    pools = pools.filter((pool) => pool.id !== "ZEL/ZUSD");
+    pools.unshift({ id: "ZEL/ZUSD", amm: manualAmm, base: "ZEL", quote: "ZUSD" });
+  } else if (!pools.length && fileConfig.amm) {
+    pools = [{ id: "ZEL/ZUSD", amm: fileConfig.amm, base: "ZEL", quote: "ZUSD" }];
+  }
+  swapConfig = { tokens, pools };
   return swapConfig;
 }
 
-function parseBaseUnits(text, label) {
+function currentPool() {
+  const id = $("swap-pair").value;
+  return swapConfig?.pools.find((pool) => pool.id === id) || swapConfig?.pools[0] || null;
+}
+
+function parseUnits(text, decimals, label) {
   const trimmed = String(text).trim();
   if (!trimmed) throw new Error(`${label} is required.`);
-  return BigInt(sdk.parseZelAmount(trimmed)); // 9 decimals for ZEL and ZUSD
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(trimmed);
+  if (!match) throw new Error(`${label} must be a positive number.`);
+  const frac = (match[2] || "").padEnd(decimals, "0");
+  if ((match[2] || "").length > decimals) {
+    throw new Error(`${label} supports at most ${decimals} decimals.`);
+  }
+  return BigInt(match[1]) * 10n ** BigInt(decimals) + BigInt(frac || "0");
+}
+
+function fmtUnits(value, decimals) {
+  const v = BigInt(value ?? "0");
+  const base = 10n ** BigInt(decimals);
+  const whole = (v / base).toLocaleString("en-US");
+  const frac = (v % base).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : whole;
+}
+
+function parseBaseUnits(text, label) {
+  return parseUnits(text, 9, label);
 }
 
 function slippageBps() {
@@ -760,15 +801,42 @@ function quoteOut(amountIn, reserveIn, reserveOut) {
   return (inWithFee * reserveOut) / (reserveIn * 10000n + inWithFee);
 }
 
+function tokenIcon(symbol) {
+  const meta = TOKEN_META[symbol];
+  return meta ? `<img class="token-icon" src="${meta.icon}" alt="${symbol}">` : "";
+}
+
+function updatePairLabels() {
+  const pool = currentPool();
+  if (!pool) return;
+  const direction = $("swap-direction");
+  const previous = direction.value;
+  direction.innerHTML =
+    `<option value="a-to-b">${pool.base} → ${pool.quote}</option>` +
+    `<option value="b-to-a">${pool.quote} → ${pool.base}</option>`;
+  direction.value = previous === "b-to-a" ? "b-to-a" : "a-to-b";
+  $("liq-a-label").innerHTML = `${tokenIcon(pool.base)}${pool.base} to add`;
+  $("liq-b-label").innerHTML = `${tokenIcon(pool.quote)}${pool.quote} to add`;
+  $("liq-hint").textContent =
+    `Add ${pool.base} and ${pool.quote} to the ${pool.id} pool to receive LP tokens, ` +
+    "or withdraw your share. The 0.3% swap fee stays in the pool.";
+}
+
 function updateSwapEstimate() {
   const el = $("swap-estimate");
   if (!poolState) {
     el.textContent = "Pool not loaded yet.";
     return;
   }
+  const { pool } = poolState;
+  const aIn = $("swap-direction").value === "a-to-b";
+  const inSymbol = aIn ? pool.base : pool.quote;
+  const outSymbol = aIn ? pool.quote : pool.base;
+  const inMeta = swapConfig.tokens[inSymbol];
+  const outMeta = swapConfig.tokens[outSymbol];
   let amountIn;
   try {
-    amountIn = parseBaseUnits($("swap-amount").value || "0", "Amount");
+    amountIn = parseUnits($("swap-amount").value || "0", inMeta.decimals, "Amount");
   } catch {
     el.textContent = "Enter a valid amount to see the estimate.";
     return;
@@ -777,17 +845,18 @@ function updateSwapEstimate() {
     el.textContent = "The estimated amount received will appear here.";
     return;
   }
-  const zelIn = $("swap-direction").value === "zel-to-token";
-  const reserveIn = zelIn ? poolState.reserveZel : poolState.reserveToken;
-  const reserveOut = zelIn ? poolState.reserveToken : poolState.reserveZel;
+  const reserveIn = aIn ? poolState.reserveA : poolState.reserveB;
+  const reserveOut = aIn ? poolState.reserveB : poolState.reserveA;
   const out = quoteOut(amountIn, reserveIn, reserveOut);
-  const spot = Number(reserveOut) / Number(reserveIn);
-  const effective = Number(out) / Number(amountIn);
+  const spot =
+    (Number(reserveOut) / 10 ** outMeta.decimals) /
+    (Number(reserveIn) / 10 ** inMeta.decimals);
+  const effective =
+    (Number(out) / 10 ** outMeta.decimals) /
+    (Number(amountIn) / 10 ** inMeta.decimals);
   const impact = spot > 0 ? Math.max(0, (1 - effective / spot) * 100) : 0;
-  const inSymbol = zelIn ? "ZEL" : poolState.symbol;
-  const outSymbol = zelIn ? poolState.symbol : "ZEL";
-  el.textContent =
-    `Estimated received: ${fmtBase(out)} ${outSymbol} · ` +
+  el.innerHTML =
+    `Estimated received: ${tokenIcon(outSymbol)}${fmtUnits(out, outMeta.decimals)} ${outSymbol} · ` +
     `price 1 ${inSymbol} ≈ ${spot.toPrecision(6)} ${outSymbol} · ` +
     `price impact ${impact.toFixed(2)}% · pool fee 0.3%`;
 }
@@ -796,33 +865,56 @@ async function loadSwap() {
   if (!session || !client) return;
   try {
     const config = await loadSwapConfig();
-    $("set-amm").value = config.amm;
-    $("set-token").value = config.token;
-    if (!sdk.isValidAddress(config.amm) || !sdk.isValidAddress(config.token)) {
+    const zelPool = config.pools.find((pool) => pool.id === "ZEL/ZUSD");
+    $("set-amm").value = zelPool?.amm || "";
+    $("set-token").value = config.tokens.ZUSD.address || "";
+    // Keep the pair selector in sync with configured pools.
+    const pairSelect = $("swap-pair");
+    const selected = pairSelect.value;
+    pairSelect.innerHTML = config.pools
+      .map((pool) => `<option value="${pool.id}">${pool.base} / ${pool.quote}</option>`)
+      .join("");
+    if (config.pools.some((pool) => pool.id === selected)) pairSelect.value = selected;
+    const pool = currentPool();
+    if (!pool || !sdk.isValidAddress(pool.amm)) {
       setText("swap-pool-info",
-        "The Swap pool is not configured on this network. Enter the pool and token contract addresses in Settings.");
+        "Swap pools are not configured on this network. Enter the pool and token contract addresses in Settings.");
       return;
     }
-    const [pool, zelBalance, tokenBalance, lp] = await Promise.all([
-      client.poolInfo(config.amm),
-      client.balance(session.wallet.address),
-      client.tokenBalance(config.token, session.wallet.address),
-      client.viewContract(config.amm, "lp_balance", { address: session.wallet.address }),
+    updatePairLabels();
+    const me = session.wallet.address;
+    const tokenBalanceOf = (symbol) => {
+      const address = config.tokens[symbol]?.address;
+      return sdk.isValidAddress(address || "")
+        ? client.tokenBalance(address, me)
+        : Promise.resolve({ return_json: { balance: "0" } });
+    };
+    const [poolInfo, zelBalance, wzel, wbtc, zusd, lp] = await Promise.all([
+      client.poolInfo(pool.amm),
+      client.balance(me),
+      tokenBalanceOf("WZEL"),
+      tokenBalanceOf("WBTC"),
+      tokenBalanceOf("ZUSD"),
+      client.viewContract(pool.amm, "lp_balance", { address: me }),
     ]);
-    const info = pool.return_json;
+    const info = poolInfo.return_json;
     if (!info) throw new Error("pool did not respond");
     poolState = {
-      reserveZel: BigInt(info.reserve_zel),
-      reserveToken: BigInt(info.reserve_token),
+      pool,
+      reserveA: BigInt(info.reserve_a ?? info.reserve_zel),
+      reserveB: BigInt(info.reserve_b ?? info.reserve_token),
       totalLp: BigInt(info.total_lp),
-      symbol: info.token_symbol || config.symbol,
     };
-    setText("swap-token-symbol", poolState.symbol);
-    setText("swap-pool-info",
-      `Pool ${shortAddr(config.amm)} · reserves ${fmtBase(poolState.reserveZel)} ZEL / ` +
-      `${fmtBase(poolState.reserveToken)} ${poolState.symbol} · swap fee 0.3%`);
+    const baseMeta = config.tokens[pool.base];
+    const quoteMeta = config.tokens[pool.quote];
+    $("swap-pool-info").innerHTML =
+      `${tokenIcon(pool.base)}${tokenIcon(pool.quote)}Pool ${pool.id} ${shortAddr(pool.amm)} · reserves ` +
+      `${fmtUnits(poolState.reserveA, baseMeta.decimals)} ${pool.base} / ` +
+      `${fmtUnits(poolState.reserveB, quoteMeta.decimals)} ${pool.quote} · swap fee 0.3%`;
     setText("swap-bal-zel", zelBalance.balance_zel ?? fmtBase(zelBalance.balance_base_units));
-    setText("swap-bal-token", fmtBase(tokenBalance.return_json?.balance ?? "0"));
+    setText("swap-bal-wzel", fmtUnits(wzel.return_json?.balance ?? "0", 9));
+    setText("swap-bal-wbtc", fmtUnits(wbtc.return_json?.balance ?? "0", 8));
+    setText("swap-bal-zusd", fmtUnits(zusd.return_json?.balance ?? "0", 9));
     setText("swap-bal-lp", fmtBase(lp.return_json?.lp_balance ?? "0"));
     setText("swap-error", "");
     updateSwapEstimate();
@@ -843,7 +935,13 @@ async function swapDeadline() {
   return (health.latest_height ?? 0) + 100;
 }
 
+function txSuccessHtml(label, result) {
+  return `${label} successful. Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
+    `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
+}
+
 $("btn-swap-refresh").addEventListener("click", loadSwap);
+$("swap-pair").addEventListener("change", () => { poolState = null; loadSwap(); });
 $("swap-direction").addEventListener("change", updateSwapEstimate);
 $("swap-amount").addEventListener("input", updateSwapEstimate);
 $("swap-slippage").addEventListener("input", updateSwapEstimate);
@@ -855,36 +953,37 @@ $("btn-swap").addEventListener("click", async () => {
   try {
     if (!poolState) await loadSwap();
     if (!poolState) throw new Error("Pool not loaded yet.");
-    const config = await loadSwapConfig();
-    const zelIn = $("swap-direction").value === "zel-to-token";
-    const amountIn = parseBaseUnits($("swap-amount").value, "Amount");
+    const { pool } = poolState;
+    const aIn = $("swap-direction").value === "a-to-b";
+    const inSymbol = aIn ? pool.base : pool.quote;
+    const inMeta = swapConfig.tokens[inSymbol];
+    const amountText = $("swap-amount").value.trim();
+    const amountIn = parseUnits(amountText, inMeta.decimals, "Amount");
     if (amountIn <= 0n) throw new Error("Amount must be greater than 0.");
-    const reserveIn = zelIn ? poolState.reserveZel : poolState.reserveToken;
-    const reserveOut = zelIn ? poolState.reserveToken : poolState.reserveZel;
+    const reserveIn = aIn ? poolState.reserveA : poolState.reserveB;
+    const reserveOut = aIn ? poolState.reserveB : poolState.reserveA;
     const estimated = quoteOut(amountIn, reserveIn, reserveOut);
     if (estimated <= 0n) throw new Error("Amount is too small for this pool.");
     const minOut = (estimated * (10000n - slippageBps())) / 10000n;
     const deadlineHeight = await swapDeadline();
     let result;
-    if (zelIn) {
-      result = await client.swapZelForToken(
-        session.wallet, config.amm, $("swap-amount").value.trim(), minOut,
-        { deadlineHeight },
+    if (inMeta.native) {
+      result = await client.swapPool(
+        session.wallet, pool.amm, aIn, amountIn, minOut,
+        { deadlineHeight, attachedZelStr: amountText },
       );
     } else {
-      setText("swap-result", "Approving the pool to pull tokens…");
+      setText("swap-result", `Approving the pool to pull ${inSymbol}…`);
       ensureOutcomeSuccess(
-        await client.approveToken(session.wallet, config.token, config.amm, amountIn),
+        await client.approveToken(session.wallet, inMeta.address, pool.amm, amountIn),
         "Approve",
       );
-      result = await client.swapTokenForZel(
-        session.wallet, config.amm, amountIn, minOut, { deadlineHeight },
+      result = await client.swapPool(
+        session.wallet, pool.amm, aIn, amountIn, minOut, { deadlineHeight },
       );
     }
     ensureOutcomeSuccess(result, "Swap");
-    $("swap-result").innerHTML =
-      `Swap successful. Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
-      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
+    $("swap-result").innerHTML = txSuccessHtml("Swap", result);
     refreshDashboard();
     loadHistory();
     await loadSwap();
@@ -894,6 +993,40 @@ $("btn-swap").addEventListener("click", async () => {
     btn.disabled = false;
   }
 });
+
+async function wrapAction(wrap) {
+  const btn = $(wrap ? "btn-wrap" : "btn-unwrap");
+  btn.disabled = true;
+  setText("wrap-result", "");
+  setText("wrap-error", "");
+  try {
+    await loadSwapConfig();
+    const wzelAddress = swapConfig.tokens.WZEL.address;
+    if (!sdk.isValidAddress(wzelAddress || "")) {
+      throw new Error("WZEL is not configured on this network.");
+    }
+    const amountText = $("wrap-amount").value.trim();
+    const amount = parseUnits(amountText, 9, "Amount");
+    if (amount <= 0n) throw new Error("Amount must be greater than 0.");
+    const result = ensureOutcomeSuccess(
+      wrap
+        ? await client.wrapZel(session.wallet, wzelAddress, amountText)
+        : await client.unwrapZel(session.wallet, wzelAddress, amount),
+      wrap ? "Wrap" : "Unwrap",
+    );
+    $("wrap-result").innerHTML = txSuccessHtml(wrap ? "Wrap" : "Unwrap", result);
+    refreshDashboard();
+    loadHistory();
+    await loadSwap();
+  } catch (err) {
+    setText("wrap-error", `${wrap ? "Wrap" : "Unwrap"} failed: ${errorMessage(err)}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+$("btn-wrap").addEventListener("click", () => wrapAction(true));
+$("btn-unwrap").addEventListener("click", () => wrapAction(false));
+
 $("btn-add-liquidity").addEventListener("click", async () => {
   const btn = $("btn-add-liquidity");
   btn.disabled = true;
@@ -902,31 +1035,43 @@ $("btn-add-liquidity").addEventListener("click", async () => {
   try {
     if (!poolState) await loadSwap();
     if (!poolState) throw new Error("Pool not loaded yet.");
-    const config = await loadSwapConfig();
-    const zelIn = parseBaseUnits($("liq-zel").value, "ZEL to add");
-    const tokenIn = parseBaseUnits($("liq-token").value, "Token to add");
+    const { pool } = poolState;
+    const baseMeta = swapConfig.tokens[pool.base];
+    const quoteMeta = swapConfig.tokens[pool.quote];
+    const aText = $("liq-a").value.trim();
+    const aIn = parseUnits(aText, baseMeta.decimals, `${pool.base} to add`);
+    const bIn = parseUnits($("liq-b").value, quoteMeta.decimals, `${pool.quote} to add`);
     let estimatedLp = 0n;
-    if (poolState.totalLp > 0n && poolState.reserveZel > 0n && poolState.reserveToken > 0n) {
-      const byZel = (zelIn * poolState.totalLp) / poolState.reserveZel;
-      const byToken = (tokenIn * poolState.totalLp) / poolState.reserveToken;
-      estimatedLp = byZel < byToken ? byZel : byToken;
+    if (poolState.totalLp > 0n && poolState.reserveA > 0n && poolState.reserveB > 0n) {
+      const byA = (aIn * poolState.totalLp) / poolState.reserveA;
+      const byB = (bIn * poolState.totalLp) / poolState.reserveB;
+      estimatedLp = byA < byB ? byA : byB;
     }
     const minLp = (estimatedLp * (10000n - slippageBps())) / 10000n;
     setText("liq-result", "Approving the pool to pull tokens…");
+    if (!baseMeta.native) {
+      ensureOutcomeSuccess(
+        await client.approveToken(session.wallet, baseMeta.address, pool.amm, aIn),
+        `Approve ${pool.base}`,
+      );
+    }
     ensureOutcomeSuccess(
-      await client.approveToken(session.wallet, config.token, config.amm, tokenIn),
-      "Approve",
+      await client.approveToken(session.wallet, quoteMeta.address, pool.amm, bIn),
+      `Approve ${pool.quote}`,
     );
     const result = ensureOutcomeSuccess(
-      await client.addLiquidity(
-        session.wallet, config.amm, $("liq-zel").value.trim(), tokenIn, minLp,
-        { deadlineHeight: await swapDeadline() },
-      ),
+      baseMeta.native
+        ? await client.addLiquidity(
+            session.wallet, pool.amm, aText, bIn, minLp,
+            { deadlineHeight: await swapDeadline() },
+          )
+        : await client.addLiquidityTokens(
+            session.wallet, pool.amm, aIn, bIn, minLp,
+            { deadlineHeight: await swapDeadline() },
+          ),
       "Add liquidity",
     );
-    $("liq-result").innerHTML =
-      `Liquidity added. Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
-      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
+    $("liq-result").innerHTML = txSuccessHtml("Liquidity added", result);
     refreshDashboard();
     loadHistory();
     await loadSwap();
@@ -944,22 +1089,20 @@ $("btn-remove-liquidity").addEventListener("click", async () => {
   try {
     if (!poolState) await loadSwap();
     if (!poolState || poolState.totalLp <= 0n) throw new Error("Pool not loaded yet.");
-    const config = await loadSwapConfig();
+    const { pool } = poolState;
     const lpAmount = parseBaseUnits($("liq-remove").value, "LP to withdraw");
-    const estZel = (lpAmount * poolState.reserveZel) / poolState.totalLp;
-    const estToken = (lpAmount * poolState.reserveToken) / poolState.totalLp;
+    const estA = (lpAmount * poolState.reserveA) / poolState.totalLp;
+    const estB = (lpAmount * poolState.reserveB) / poolState.totalLp;
     const keep = 10000n - slippageBps();
     const result = ensureOutcomeSuccess(
       await client.removeLiquidity(
-        session.wallet, config.amm, lpAmount,
-        (estZel * keep) / 10000n, (estToken * keep) / 10000n,
+        session.wallet, pool.amm, lpAmount,
+        (estA * keep) / 10000n, (estB * keep) / 10000n,
         { deadlineHeight: await swapDeadline() },
       ),
       "Remove liquidity",
     );
-    $("liq-result").innerHTML =
-      `Liquidity withdrawn. Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
-      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
+    $("liq-result").innerHTML = txSuccessHtml("Liquidity withdrawn", result);
     refreshDashboard();
     loadHistory();
     await loadSwap();

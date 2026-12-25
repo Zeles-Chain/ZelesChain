@@ -159,3 +159,6 @@ footer { max-width: 880px; margin: 0 auto; padding: 0 1rem 2rem; color: var(--mu
   button.small { width: auto; }
   nav.tabs button { width: auto; flex: 1 1 30%; }
 }
+
+.token-icon { width: 1.15em; height: 1.15em; vertical-align: -0.22em; margin-right: 0.3em; }
+.token-balances { display: flex; flex-wrap: wrap; gap: 0.4rem 1.1rem; }

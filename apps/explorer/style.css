@@ -174,3 +174,5 @@ summary { cursor: pointer; color: var(--orange); font-weight: 600; }
 @media (max-width: 560px) { .kv th { width: 130px; } .search-row button { width: 100%; } }
 
 .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+
+.token-icon { width: 1.15em; height: 1.15em; vertical-align: -0.22em; margin-right: 0.3em; }

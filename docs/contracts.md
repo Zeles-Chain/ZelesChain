@@ -130,19 +130,37 @@ JSON. Contoh implementasi: `examples/zrc20-token`.
 
 ## AMM Swap (contoh resmi)
 
-`examples/amm-swap` adalah pool constant-product ZEL ⇄ token ZRC-20
-(contoh ZUSD) dengan fee swap 0,3% untuk penyedia likuiditas, token LP
-internal, proteksi slippage `min_out`/`min_lp`, dan deadline berbasis
-block height. Method: `pool_info`, `quote_zel_in`, `quote_token_in`,
-`lp_balance` (view), serta `add_liquidity`, `remove_liquidity`,
-`swap_zel_for_token`, `swap_token_for_zel`. Pengguna wajib `approve`
-pool di token sebelum swap token→ZEL atau tambah likuiditas.
+`examples/amm-swap` adalah pool constant-product dua aset dengan fee
+swap 0,3% untuk penyedia likuiditas, token LP internal, proteksi
+slippage `min_out`/`min_lp`, dan deadline berbasis block height. Dua
+mode: native (init `{"token":...}` → ZEL ⇄ token, contoh ZEL/ZUSD) dan
+token-token (init `{"token_a":...,"token_b":...}`, contoh WZEL/ZUSD dan
+WBTC/ZUSD; kedua sisi ditarik lewat `approve` + `transfer_from`).
+Method generik: `pool_info`, `quote_a_in`, `quote_b_in`, `lp_balance`
+(view), `swap_a_for_b`, `swap_b_for_a`, `add_liquidity_tokens`,
+`remove_liquidity`; method lama mode native (`quote_zel_in`,
+`add_liquidity`, `swap_zel_for_token`, `swap_token_for_zel`) tetap ada.
 Likuiditas awal mengunci 1.000 unit LP selamanya. Token
-fee-on-transfer/rebasing tidak didukung. SDK Rust dan TypeScript
-menyediakan helper `pool_info`/`quote_swap`/`swap_*`/`add_liquidity`/
-`remove_liquidity` (TypeScript: `poolInfo`, `quoteSwap`, `swapZelForToken`,
-`swapTokenForZel`, `addLiquidity`, `removeLiquidity`), dan web wallet
-punya tab Swap.
+fee-on-transfer/rebasing tidak didukung. SDK menyediakan helper pool
+generik dan wrap/unwrap (TypeScript: `poolInfo`, `quotePool`,
+`swapPool`, `addLiquidityTokens`, `wrapZel`, `unwrapZel`), dan web
+wallet punya tab Swap dengan pemilih pasangan dan logo token.
+
+Token contoh yang di-seed devnet lokal (`scripts/seed-swap.mjs`):
+
+- **ZUSD** — ZRC-20 9 desimal (`examples/zrc20-token`).
+- **WZEL** — wrapped ZEL (`examples/wzel`): `deposit` melampirkan ZEL
+  dan mencetak WZEL 1:1, `withdraw` membakar WZEL dan mengembalikan
+  ZEL 1:1; invariant saldo ZEL contract == total supply WZEL, view
+  `reserve` membuktikannya. Supply awal 0.
+- **WBTC** — ZRC-20 8 desimal bernama Wrapped BTC (token testnet untuk
+  uji swap, bukan klaim bridge BTC asli; lihat `examples/wbtc`).
+
+Pool awal devnet lokal dalam agar swap stabil: ZEL/ZUSD
+1.000.000/1.000.000, WZEL/ZUSD 500.000/500.000, WBTC/ZUSD
+10/1.000.000 (harga awal 1 WBTC = 100.000 ZUSD). Swap 1.000 ZUSD di
+pool WBTC/ZUSD berdampak harga < 0,5% di luar fee. Semua likuiditas
+dari akun genesis; total ZEL tetap tepat 1 miliar.
 
 ## Standar ZRC-721 (NFT)
 

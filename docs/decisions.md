@@ -139,6 +139,18 @@ dari usulan draft yang masih dapat berubah.
   0,3% tinggal di pool, LP internal, slippage `min_out`, deadline
   block height, matematika 256-bit agar amount besar tidak overflow,
   pembulatan menguntungkan pool. Token fee-on-transfer tidak didukung.
+- **AMM diperluas generik dua aset + WZEL/WBTC.** Satu contract AMM
+  mendukung mode native (ZEL ⇄ token) dan token-token
+  (`token_a`/`token_b`, kedua sisi approve + transfer_from, aturan
+  reentrancy/depth yang sama), method lama tetap kompatibel. WZEL
+  adalah contract wrapped terpisah dengan invariant cadangan ZEL ==
+  supply WZEL (mint hanya dari deposit 1:1), sehingga pool WZEL/ZUSD
+  tidak butuh jalur native khusus. WBTC adalah ZRC-20 8 desimal
+  berparameter dari contoh token. Pool devnet di-seed dalam
+  (ZEL/ZUSD 1 jt/1 jt, WZEL/ZUSD 500 rb/500 rb, WBTC/ZUSD
+  10/1 jt) agar price impact swap ukuran wajar kecil. Logo token
+  adalah SVG lokal di frontend (tanpa hotlink), field `logo` ada di
+  config seed.
 - **P2P terautentikasi + terenkripsi tanpa libp2p dulu.** Handshake
   tanda tangan ML-DSA-44 atas transkrip (alamat harus cocok derivasi
   public key dan ada di allowlist operator), kunci sesi X25519

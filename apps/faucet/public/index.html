@@ -46,12 +46,13 @@
   table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
   th, td { text-align: left; padding: 0.4rem 0.3rem; border-bottom: 1px solid var(--border); }
   th { color: var(--muted); width: 45%; }
+  .token-icon { width: 1.15em; height: 1.15em; vertical-align: -0.22em; margin-right: 0.3em; }
 </style>
 </head>
 <body>
 <header class="top">
   <div>
-    <div><span class="logo">ZELES</span> <strong>Faucet</strong> <span class="net-badge">ZELES Testnet</span></div>
+    <div><img class="token-icon" src="icons/zel.svg" alt="ZELES"> <span class="logo">ZELES</span> <strong><img class="token-icon" src="icons/faucet.svg" alt="">Faucet</strong> <span class="net-badge">ZELES Testnet</span></div>
     <div class="tagline">Post-Quantum. Proof-of-Stake. Built to Last.</div>
   </div>
   <nav class="app-nav" aria-label="ZELES navigation">
@@ -63,7 +64,7 @@
 <main>
 
   <section class="card">
-    <h1 style="margin-top:0">Testnet Faucet</h1>
+    <h1 style="margin-top:0"><img class="token-icon" src="icons/faucet.svg" alt="">Testnet Faucet</h1>
     <p>Get Testnet ZEL for your wallet, staking, and smart contracts.</p>
     <div id="status"><p class="hint">Loading faucet status…</p></div>
   </section>

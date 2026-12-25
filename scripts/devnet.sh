@@ -77,7 +77,7 @@ if [[ "${BUILD}" == "1" ]]; then
   echo "== Build core kripto WASM untuk SDK/wallet =="
   (cd packages/sdk-ts && npm run build:wasm)
   echo "== Build contoh contract (counter, token, AMM, NFT) =="
-  for example in hello-counter zrc20-token amm-swap zrc721-nft; do
+  for example in hello-counter zrc20-token amm-swap zrc721-nft wzel; do
     (cd "examples/${example}" && cargo build --target wasm32-unknown-unknown --release)
   done
 fi
@@ -152,6 +152,9 @@ rm -rf "${WWW}"
 mkdir -p "${WWW}/wallet" "${WWW}/explorer" "${WWW}/sdk" "${WWW}/wasm" "${WWW}/assets" "${WWW}/examples"
 cp scripts/devnet-home.html "${WWW}/index.html"
 cp apps/web-wallet/index.html apps/web-wallet/app.js apps/web-wallet/style.css "${WWW}/wallet/"
+mkdir -p "${WWW}/wallet/icons" "${WWW}/explorer/icons"
+cp apps/web-wallet/icons/*.svg "${WWW}/wallet/icons/"
+cp apps/explorer/icons/*.svg "${WWW}/explorer/icons/"
 [[ -f apps/web-wallet/qr.js ]] && cp apps/web-wallet/qr.js "${WWW}/wallet/"
 cp apps/explorer/index.html apps/explorer/app.js apps/explorer/style.css "${WWW}/explorer/"
 cp packages/sdk-ts/src/index.js "${WWW}/sdk/index.js"
@@ -160,7 +163,7 @@ cp packages/sdk-ts/wasm/* "${WWW}/wasm/"
 cp assets/branding/zeles-logo.png "${WWW}/assets/zeles-logo.png"
 COUNTER_WASM="examples/hello-counter/target/wasm32-unknown-unknown/release/hello_counter.wasm"
 [[ -f "${COUNTER_WASM}" ]] && cp "${COUNTER_WASM}" "${WWW}/examples/hello-counter.wasm"
-for pair in "zrc20-token zrc20_token zrc20-token" "amm-swap amm_swap amm-swap" "zrc721-nft zrc721_nft zrc721-nft"; do
+for pair in "zrc20-token zrc20_token zrc20-token" "amm-swap amm_swap amm-swap" "zrc721-nft zrc721_nft zrc721-nft" "wzel wzel wzel"; do
   set -- $pair
   wasm="examples/$1/target/wasm32-unknown-unknown/release/$2.wasm"
   [[ -f "${wasm}" ]] && cp "${wasm}" "${WWW}/examples/$3.wasm"
@@ -209,7 +212,7 @@ done
 curl -fsS "http://127.0.0.1:${FAUCET_PORT}/api/status" >/dev/null || {
   echo "faucet gagal start; log:" >&2; cat "${DATA_DIR}/logs/faucet.log" >&2; exit 1; }
 
-echo "== Seed pool Swap ZEL/ZUSD =="
+echo "== Seed token ZUSD/WZEL/WBTC + pool Swap dalam =="
 ZELES_RPC="$(rpc 1)" \
 SEED_KEY_FILE="${DATA_DIR}/keys/demo.sk" \
 SWAP_CONFIG_OUT="${DATA_DIR}/swap-config.json" \
@@ -241,7 +244,7 @@ Akun genesis : ${ADDR_DEMO} (760.000.000 ZEL)
 Faucet       : ${ADDR_FAUCET} (200.000.000 ZEL, klaim 10 ZEL)
 
 Coba: buka wallet -> buat wallet 24 kata -> klaim faucet -> kirim ZEL ->
-tab Swap untuk ZEL/ZUSD -> lihat di explorer -> delegate ke validator ->
+tab Swap untuk ZEL/WZEL/WBTC/ZUSD -> lihat di explorer -> delegate ke validator ->
 deploy hello-counter.wasm dari
 http://127.0.0.1:${STATIC_PORT}/examples/hello-counter.wasm
 

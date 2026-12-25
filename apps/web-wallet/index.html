@@ -141,7 +141,7 @@
 
     <!-- Send -->
     <div id="tab-kirim" class="card" role="tabpanel">
-      <h2>Send ZEL</h2>
+      <h2><img class="token-icon" src="icons/zel.svg" alt=""> Send ZEL</h2>
       <div id="send-form">
         <label for="send-to">Recipient address (zel…)</label>
         <input id="send-to" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
@@ -177,13 +177,13 @@
 
     <!-- Receive -->
     <div id="tab-terima" class="card hidden" role="tabpanel">
-      <h2>Receive ZEL</h2>
+      <h2><img class="token-icon" src="icons/zel.svg" alt=""> Receive ZEL</h2>
       <p>Share this address or its QR code to receive ZEL.</p>
       <div class="qr-wrap"><canvas id="receive-qr" width="232" height="232"
         role="img" aria-label="Wallet address QR code"></canvas></div>
       <p class="mono" id="receive-address"></p>
       <button id="btn-copy-address-2" type="button" class="secondary">Copy address</button>
-      <h3>Claim from the Faucet</h3>
+      <h3><img class="token-icon" src="icons/faucet.svg" alt=""> Claim from the Faucet</h3>
       <p class="hint">Get Testnet ZEL for this address from the faucet.</p>
       <button id="btn-claim-faucet" type="button">Claim from faucet</button>
       <p id="faucet-result" class="ok-msg" role="status"></p>
@@ -193,17 +193,29 @@
 
     <!-- Swap -->
     <div id="tab-swap" class="card hidden" role="tabpanel">
-      <h2>Swap ZEL ⇄ ZUSD</h2>
+      <h2><img class="token-icon" src="icons/pool.svg" alt=""> Swap</h2>
       <p class="hint" id="swap-pool-info">Loading pool…</p>
-      <p class="hint">Your balance: <span id="swap-bal-zel">—</span> ZEL ·
-        <span id="swap-bal-token">—</span> <span id="swap-token-symbol">ZUSD</span> ·
-        LP <span id="swap-bal-lp">—</span></p>
+      <p class="hint token-balances">
+        <span><img class="token-icon" src="icons/zel.svg" alt="ZEL"> <span id="swap-bal-zel">—</span> ZEL</span>
+        <span><img class="token-icon" src="icons/wzel.svg" alt="WZEL"> <span id="swap-bal-wzel">—</span> WZEL</span>
+        <span><img class="token-icon" src="icons/wbtc.svg" alt="WBTC"> <span id="swap-bal-wbtc">—</span> WBTC</span>
+        <span><img class="token-icon" src="icons/zusd.svg" alt="ZUSD"> <span id="swap-bal-zusd">—</span> ZUSD</span>
+        <span><img class="token-icon" src="icons/pool.svg" alt="LP"> LP <span id="swap-bal-lp">—</span></span>
+      </p>
       <div class="row">
+        <div>
+          <label for="swap-pair">Pair</label>
+          <select id="swap-pair">
+            <option value="ZEL/ZUSD">ZEL / ZUSD</option>
+            <option value="WZEL/ZUSD">WZEL / ZUSD</option>
+            <option value="WBTC/ZUSD">WBTC / ZUSD</option>
+          </select>
+        </div>
         <div>
           <label for="swap-direction">Direction</label>
           <select id="swap-direction">
-            <option value="zel-to-token">ZEL → ZUSD</option>
-            <option value="token-to-zel">ZUSD → ZEL</option>
+            <option value="a-to-b">ZEL → ZUSD</option>
+            <option value="b-to-a">ZUSD → ZEL</option>
           </select>
         </div>
         <div>
@@ -221,17 +233,30 @@
       <p id="swap-result" class="ok-msg" role="status"></p>
       <p id="swap-error" class="error" role="alert"></p>
 
-      <h3>Liquidity</h3>
-      <p class="hint">Add ZEL and ZUSD to the pool to receive LP tokens,
+      <h3><img class="token-icon" src="icons/wzel.svg" alt=""> Wrap / unwrap ZEL</h3>
+      <p class="hint">Wrap ZEL into WZEL 1:1 for token pools, or unwrap back to ZEL at any time.</p>
+      <div class="row">
+        <div>
+          <label for="wrap-amount">Amount</label>
+          <input id="wrap-amount" type="text" inputmode="decimal" placeholder="10">
+        </div>
+      </div>
+      <button id="btn-wrap" type="button">Wrap ZEL → WZEL</button>
+      <button id="btn-unwrap" type="button" class="secondary">Unwrap WZEL → ZEL</button>
+      <p id="wrap-result" class="ok-msg" role="status"></p>
+      <p id="wrap-error" class="error" role="alert"></p>
+
+      <h3><img class="token-icon" src="icons/pool.svg" alt=""> Liquidity</h3>
+      <p class="hint" id="liq-hint">Add both tokens of the selected pair to receive LP tokens,
         or withdraw your share. The 0.3% swap fee stays in the pool.</p>
       <div class="row">
         <div>
-          <label for="liq-zel">ZEL to add</label>
-          <input id="liq-zel" type="text" inputmode="decimal" placeholder="10">
+          <label for="liq-a" id="liq-a-label">ZEL to add</label>
+          <input id="liq-a" type="text" inputmode="decimal" placeholder="10">
         </div>
         <div>
-          <label for="liq-token">ZUSD to add</label>
-          <input id="liq-token" type="text" inputmode="decimal" placeholder="10">
+          <label for="liq-b" id="liq-b-label">ZUSD to add</label>
+          <input id="liq-b" type="text" inputmode="decimal" placeholder="10">
         </div>
         <div>
           <label for="liq-remove">LP to withdraw</label>
@@ -246,7 +271,7 @@
 
     <!-- Staking -->
     <div id="tab-staking" class="card hidden" role="tabpanel">
-      <h2>Staking</h2>
+      <h2><img class="token-icon" src="icons/validator.svg" alt=""> Staking</h2>
       <p class="hint">Delegate ZEL to a validator to help secure the network
         and receive a share of fees. Undelegated ZEL becomes available again
         after the unbonding period ends.</p>
@@ -277,7 +302,7 @@
 
     <!-- Contract -->
     <div id="tab-contract" class="card hidden" role="tabpanel">
-      <h2>Smart contract (WASM)</h2>
+      <h2><img class="token-icon" src="icons/contract.svg" alt=""> Smart contract (WASM)</h2>
       <h3>View (free, read-only)</h3>
       <label for="view-address">Contract address</label>
       <input id="view-address" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
@@ -360,9 +385,9 @@
       <input id="set-explorer" type="text" autocomplete="off">
       <label for="set-faucet">Faucet URL</label>
       <input id="set-faucet" type="url" autocomplete="off">
-      <label for="set-amm">Contract address pool Swap (AMM)</label>
+      <label for="set-amm">Swap pool contract address (AMM, ZEL/ZUSD)</label>
       <input id="set-amm" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
-      <label for="set-token">Contract address token ZUSD</label>
+      <label for="set-token">ZUSD token contract address</label>
       <input id="set-token" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
       <button id="btn-save-settings" type="button">Save settings</button>
       <p id="settings-feedback" class="ok-msg" role="status"></p>

@@ -1,0 +1,21 @@
+[package]
+name = "wzel"
+version = "0.1.0"
+edition = "2021"
+description = "ZELES contract example: WZEL wrapped ZEL (ZRC-20, 1:1 deposit/withdraw)."
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+zeles-contract = { path = "../../crates/zeles-contract" }
+serde_json = "1.0"
+
+[profile.release]
+panic = "abort"
+lto = true
+opt-level = "s"
+strip = true
+
+[workspace]

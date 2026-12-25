@@ -196,7 +196,7 @@ async function renderHome() {
       : '<p class="hint">Block data is not available yet.</p>'}
     </section>
     <section class="card">
-      <h2>Validators</h2>
+      <h2><img class="token-icon" src="icons/validator.svg" alt="">Validators</h2>
       ${validatorsTable(validators)}
       <p><a href="#/validators">View all validators</a> · <a href="../wallet/">Open wallet</a></p>
     </section>`;
@@ -341,7 +341,7 @@ async function renderAddress(address, offset) {
       <p><a href="../wallet/">Unlock wallet</a></p>
     </section>
     ${contractInfo ? `<section class="card">
-      <h2>Contract info</h2>
+      <h2><img class="token-icon" src="icons/contract.svg" alt="">Contract info</h2>
       <div class="table-scroll"><table class="kv">
         <tr><th>Code hash</th><td class="mono">${esc(contractInfo.code_hash ?? "—")}</td></tr>
         <tr><th>Code size</th><td>${esc(contractInfo.code_size_bytes ?? "—")} bytes</td></tr>
@@ -354,7 +354,7 @@ async function renderAddress(address, offset) {
       </table></div>
     </section>` : ""}
     ${stakingInfo ? `<section class="card">
-      <h2>Staking</h2>
+      <h2><img class="token-icon" src="icons/validator.svg" alt="">Staking</h2>
       <p>Pending reward: <strong>${esc(fmtZel(stakingInfo, "pending_reward_zel", "pending_reward_base_units"))} ZEL</strong></p>
       ${stakingInfo.delegations?.length ? `<h3>Outgoing delegations</h3>
         <div class="table-scroll"><table><thead><tr><th>Validator</th><th>Amount</th><th>Pending reward</th></tr></thead>

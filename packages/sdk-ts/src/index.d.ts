@@ -299,4 +299,33 @@ export declare class ZelesClient {
     minTokenBaseUnits: string | bigint,
     options?: ContractSendOptions & { deadlineHeight?: number },
   ): Promise<SubmitResult>;
+  wrapZel(
+    wallet: Wallet,
+    wzel: string,
+    zelInStr: string,
+    options?: ContractSendOptions,
+  ): Promise<SubmitResult>;
+  unwrapZel(
+    wallet: Wallet,
+    wzel: string,
+    amountBaseUnits: string | bigint,
+    options?: ContractSendOptions,
+  ): Promise<SubmitResult>;
+  quotePool(amm: string, aIn: boolean, amountBaseUnits: string | bigint): Promise<any>;
+  swapPool(
+    wallet: Wallet,
+    amm: string,
+    aIn: boolean,
+    amountBaseUnits: string | bigint,
+    minOutBaseUnits: string | bigint,
+    options?: ContractSendOptions & { deadlineHeight?: number },
+  ): Promise<SubmitResult>;
+  addLiquidityTokens(
+    wallet: Wallet,
+    amm: string,
+    amountABaseUnits: string | bigint,
+    amountBBaseUnits: string | bigint,
+    minLpBaseUnits: string | bigint,
+    options?: ContractSendOptions & { deadlineHeight?: number },
+  ): Promise<SubmitResult>;
 }
