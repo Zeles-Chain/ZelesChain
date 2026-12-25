@@ -2,9 +2,9 @@
 // escaped before entering HTML.
 
 const query = new URLSearchParams(location.search);
+await window.ZELES_ENDPOINTS_READY?.catch(() => {});
 const DEPLOY_CONFIG = window.ZELES_CONFIG || {};
-const RPC_URL = (query.get("rpc") || localStorage.getItem("zeles.rpcUrl")
-  || DEPLOY_CONFIG.rpcUrl || "http://127.0.0.1:26657").replace(/\/$/, "");
+const RPC_URL = (query.get("rpc") || DEPLOY_CONFIG.rpcUrl || localStorage.getItem("zeles.rpcUrl") || "http://127.0.0.1:26657").replace(/\/$/, "");
 const REFRESH_MS = 5_000;
 const PAGE_SIZE = 20;
 

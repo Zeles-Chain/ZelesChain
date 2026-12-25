@@ -6,6 +6,7 @@
 <title>ZELES CHAIN — Post-Quantum. Proof-of-Stake. Built to Last.</title>
 <meta name="description" content="ZELES CHAIN is a post-quantum Proof-of-Stake Layer 1 with ML-DSA-44 signatures, BFT finality, and WASM smart contracts written in Rust.">
 <script src="config.js"></script>
+<script src="endpoints.js"></script>
 <style>
 :root{
   --bg:#F7F3EE; --surface:#FFFDF9; --surface-2:#F0E8DC; --surface-3:#EAE0D0;
@@ -1745,8 +1746,7 @@ testnets and an independent audit. See the <a href="#/docs/roadmap">roadmap</a>.
 const liveState = {height:null, hash:null, validators:[], totalStakeZel:null, ok:false};
 function rpcBase(){
   const params = new URLSearchParams(location.search);
-  return (params.get("rpc") || localStorage.getItem("zeles.rpcUrl") ||
-    (window.ZELES_CONFIG || {}).rpcUrl || "http://127.0.0.1:26657").replace(/\/$/, "");
+  return (params.get("rpc") || (window.ZELES_CONFIG || {}).rpcUrl || localStorage.getItem("zeles.rpcUrl") || "http://127.0.0.1:26657").replace(/\/$/, "");
 }
 function applyFaucetLinks(){
   const faucetCfg = (window.ZELES_CONFIG || {}).faucetUrl;
@@ -1869,6 +1869,7 @@ async function pollNetwork(){
 }
 applyFaucetLinks();
 pollNetwork();
+if (window.ZELES_ENDPOINTS_READY) window.ZELES_ENDPOINTS_READY.then(() => { applyFaucetLinks(); pollNetwork(); }).catch(() => {});
 setInterval(() => { if (!document.hidden) pollNetwork(); }, 4000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) pollNetwork(); });
 

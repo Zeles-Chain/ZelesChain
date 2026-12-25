@@ -24,16 +24,17 @@ let confirmPositions = [];
 function configValue(param, storageKey, fallback) {
   return query.get(param) || localStorage.getItem(storageKey) || fallback;
 }
+await window.ZELES_ENDPOINTS_READY?.catch(() => {});
 const DEPLOY_CONFIG = window.ZELES_CONFIG || {};
 function rpcUrl() {
-  return configValue("rpc", "zeles.rpcUrl",
+  return query.get("rpc") || DEPLOY_CONFIG.rpcUrl || configValue("rpc", "zeles.rpcUrl",
     DEPLOY_CONFIG.rpcUrl || sdk?.DRAFT_DEFAULT_RPC || "http://127.0.0.1:26657");
 }
 function explorerUrl() {
   return configValue("explorer", "zeles.explorerUrl", DEPLOY_CONFIG.explorerUrl || "../explorer/");
 }
 function faucetUrl() {
-  return configValue("faucet", "zeles.faucetUrl", DEPLOY_CONFIG.faucetUrl || "http://127.0.0.1:18081");
+  return query.get("faucet") || DEPLOY_CONFIG.faucetUrl || configValue("faucet", "zeles.faucetUrl", DEPLOY_CONFIG.faucetUrl || "http://127.0.0.1:18081");
 }
 document.getElementById("nav-faucet")?.setAttribute("href", faucetUrl() + "/");
 function explorerTxLink(txId) {

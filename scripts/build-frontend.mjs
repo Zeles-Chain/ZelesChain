@@ -41,6 +41,8 @@ mkdirSync(outDir, { recursive: true });
 
 // Home + Docs (single page, hash-routed docs).
 copy("scripts/devnet-home.html", "index.html");
+copy("apps/shared/endpoints.js", "endpoints.js");
+copy("endpoints.json", "endpoints.json");
 
 // Wallet / Explorer.
 for (const [src, dest] of [

@@ -7,6 +7,7 @@
 <meta name="description" content="ZELES Faucet: get Testnet ZEL for your wallet, staking, and smart contracts.">
 <script>try{var t=localStorage.getItem("zeles.theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <script src="../config.js"></script>
+<script src="../endpoints.js"></script>
 <style>
 /* ZELES Faucet — premium design system (shared with Wallet).
    Warm off-white / ink / orange / navy. Grotesk system type, hairlines,
@@ -405,8 +406,9 @@ input.is-valid{border-color:var(--ok)}
   <nav><a href="../">Home</a><a href="../#/docs/overview">Docs</a><a href="../explorer/">Explorer</a></nav>
 </div></footer>
 <script>
-(function () {
+(async function () {
   "use strict";
+  try { await window.ZELES_ENDPOINTS_READY; } catch (e) {}
   var query = new URLSearchParams(location.search);
   var deployConfig = window.ZELES_CONFIG || {};
   // On the static site (/faucet/) the API lives on the faucet service;
