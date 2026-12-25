@@ -94,6 +94,10 @@
         <p class="lede">Write down these 24 seed phrase words and store them offline.
           Never share them with anyone.</p>
         <div id="seed-grid" class="seed-grid" aria-label="24-word seed phrase"></div>
+        <div class="btn-row">
+          <button id="btn-copy-seed" type="button" class="secondary">Copy 24 words</button>
+          <span id="copy-seed-feedback" class="ok-msg" role="status"></span>
+        </div>
         <label><input type="checkbox" id="create-noted"> I have written it down and stored it safely</label>
         <h3>Confirm 3 words</h3>
         <p class="hint">Re-enter the words at the positions below to confirm your backup is correct.</p>
@@ -261,6 +265,22 @@
           <div class="token-row"><img class="token-icon" src="icons/zusd.svg" alt="">
             <span><span class="sym">ZUSD</span><span class="name">ZELES USD</span></span>
             <span class="amt" id="dash-bal-zusd">—</span></div>
+        </div>
+        <div id="custom-token-list" class="token-list" aria-label="Custom token balances"></div>
+        <div class="btn-row">
+          <button id="btn-add-token-toggle" type="button" class="secondary small">+ Add token</button>
+        </div>
+        <div id="add-token-form" class="hidden">
+          <label for="custom-token-address">Token contract address (zel…)</label>
+          <input id="custom-token-address" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
+          <label for="custom-token-symbol">Symbol</label>
+          <input id="custom-token-symbol" type="text" autocomplete="off" maxlength="12" placeholder="TOKEN">
+          <label for="custom-token-decimals">Decimals</label>
+          <input id="custom-token-decimals" type="number" min="0" max="18" step="1" value="9">
+          <div class="btn-row">
+            <button id="btn-add-token" type="button" class="secondary small">Add token</button>
+          </div>
+          <p id="add-token-error" class="error" role="alert"></p>
         </div>
         <p id="dash-error" class="error" role="alert"></p>
       </div>
@@ -691,6 +711,7 @@
         <h3>Switch account</h3>
         <p class="hint">One seed can have many accounts. Change the index to
           derive another address from the same seed.</p>
+        <div id="account-picker" class="account-picker" aria-label="Accounts"></div>
         <label for="set-account">Account index</label>
         <input id="set-account" type="number" min="0" max="4294967295" step="1">
         <div class="btn-row">
@@ -713,7 +734,9 @@
           <p class="hint" id="export-passphrase-note"></p>
           <p class="hint">For your safety, the seed phrase hides automatically after 60 seconds.</p>
           <div class="btn-row">
+            <button id="btn-copy-export-seed" type="button" class="secondary">Copy 24 words</button>
             <button id="btn-export-hide" type="button" class="secondary">Hide</button>
+            <span id="copy-export-feedback" class="ok-msg" role="status"></span>
           </div>
         </div>
         <p id="export-error" class="error" role="alert"></p>

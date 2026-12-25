@@ -5,6 +5,11 @@
 import { drawQrToCanvas } from "./qr.js";
 
 const STORAGE_KEY = "zeles.wallet.v1";
+// Tab-scoped unlock session: the seed payload is AES-GCM encrypted with
+// a random session key, both kept only in sessionStorage. It survives
+// navigation/reload in the same tab, dies when the tab closes, and is
+// wiped on manual lock, auto-lock, and wallet deletion.
+const SESSION_STORAGE_KEY = "zeles.session.v1";
 // New wallets (and re-encryption after a successful unlock) use
 // PBKDF2-HMAC-SHA256 at 310k iterations. Stored blobs carry their own
 // iteration count, so wallets created at the older 210k still unlock.
@@ -27,6 +32,7 @@ let refreshTimer = null;
 let lockTimer = null;
 let exportHideTimer = null;
 let pendingCreatePhrase = null;
+let exportedPhrase = null;
 let confirmPositions = [];
 // Where the user was headed before a wallet existed (e.g. the Swap tab).
 let pendingIntent = location.hash === "#swap" ? "swap" : null;
@@ -287,11 +293,29 @@ function errorMessage(err) {
   return message;
 }
 async function copyText(text, feedbackId) {
+  let copied = false;
   try {
     await navigator.clipboard.writeText(text);
-    if (feedbackId) setText(feedbackId, "Copied.");
+    copied = true;
   } catch {
-    if (feedbackId) setText(feedbackId, "Automatic copy failed. Please copy it manually.");
+    // Fallback for browsers/contexts without the async clipboard API.
+    try {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      area.setSelectionRange(0, text.length);
+      copied = document.execCommand("copy");
+      area.remove();
+    } catch { copied = false; }
+  }
+  if (feedbackId) {
+    setText(feedbackId, copied
+      ? "Copied."
+      : "Automatic copy failed. Please copy it manually.");
   }
   if (feedbackId) {
     setTimeout(() => {
@@ -430,6 +454,8 @@ let swapBalancesBase = {}; // symbol -> BigInt base units
 
 // --- Sensitive-state hygiene ---
 function hideExport() {
+  exportedPhrase = null;
+  setText("copy-export-feedback", "");
   clearTimeout(exportHideTimer);
   exportHideTimer = null;
   $("export-output")?.classList.add("hidden");
@@ -531,6 +557,7 @@ function clearSensitiveState() {
   for (const id of [
     "create-error", "create-password-error", "import-error", "unlock-error",
     "delete-error", "delete-error-2", "dash-error", "copy-feedback",
+    "copy-seed-feedback", "copy-export-feedback",
     "copy-feedback-2", "send-error", "send-result", "send-confirm-error",
     "faucet-result", "faucet-error", "swap-result", "swap-error",
     "wrap-result", "wrap-error", "liq-result", "liq-error",
@@ -620,7 +647,155 @@ function renderSessionIdentity() {
     setText("faucet-error", `Failed to create QR code: ${errorMessage(err)}`);
   }
 }
-function startSession({ phrase, passphrase, accountIndex, key, saltB64, wallet, keyIterations }) {
+async function persistSession() {
+  if (!session) return;
+  try {
+    const rawKey = crypto.getRandomValues(new Uint8Array(32));
+    const sessionKey = await crypto.subtle.importKey(
+      "raw", rawKey, "AES-GCM", false, ["encrypt"],
+    );
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      sessionKey,
+      new TextEncoder().encode(JSON.stringify({
+        phrase: session.phrase,
+        passphrase: session.passphrase,
+        accountIndex: session.accountIndex,
+      })),
+    );
+    sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({
+      v: 1,
+      key: bytesToB64(rawKey),
+      iv: bytesToB64(iv),
+      ciphertext: bytesToB64(new Uint8Array(ciphertext)),
+      lastActivityAt: Date.now(),
+    }));
+  } catch { /* session persistence is best-effort */ }
+}
+function clearPersistedSession() {
+  try { sessionStorage.removeItem(SESSION_STORAGE_KEY); } catch { /* ignore */ }
+}
+let lastSessionTouchAt = 0;
+function touchPersistedSession() {
+  const now = Date.now();
+  if (now - lastSessionTouchAt < 5000) return;
+  lastSessionTouchAt = now;
+  try {
+    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return;
+    const blob = JSON.parse(raw);
+    blob.lastActivityAt = now;
+    sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(blob));
+  } catch { /* ignore */ }
+}
+async function restoreSession() {
+  let raw;
+  try { raw = sessionStorage.getItem(SESSION_STORAGE_KEY); } catch { return false; }
+  if (!raw || !hasStoredWallet()) { clearPersistedSession(); return false; }
+  try {
+    const blob = JSON.parse(raw);
+    const idleMs = Date.now() - Number(blob.lastActivityAt || 0);
+    if (!Number.isFinite(idleMs) || idleMs > autoLockMinutes() * 60 * 1000) {
+      clearPersistedSession();
+      return false;
+    }
+    const sessionKey = await crypto.subtle.importKey(
+      "raw", b64ToBytes(blob.key), "AES-GCM", false, ["decrypt"],
+    );
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: b64ToBytes(blob.iv) },
+      sessionKey,
+      b64ToBytes(blob.ciphertext),
+    );
+    const data = JSON.parse(new TextDecoder().decode(plain));
+    if (!sdk.validateMnemonic(data.phrase)) throw new Error("bad session");
+    startSession({
+      phrase: data.phrase,
+      passphrase: data.passphrase || "",
+      accountIndex: data.accountIndex || 0,
+      key: null, saltB64: "",
+      autoLockRemainingMs: autoLockMinutes() * 60 * 1000 - idleMs,
+    });
+    return true;
+  } catch {
+    clearPersistedSession();
+    return false;
+  }
+}
+function accountLabels() {
+  try { return JSON.parse(localStorage.getItem("zeles.accountLabels") || "{}"); }
+  catch { return {}; }
+}
+function renderAccountPicker() {
+  const el = $("account-picker");
+  if (!el || !session || !sdk) return;
+  const labels = accountLabels();
+  const indices = [...new Set([0, 1, 2, 3, 4, session.accountIndex])].sort((x, y) => x - y);
+  el.innerHTML = indices.map((index) => {
+    let address = "";
+    try {
+      address = sdk.walletFromMnemonic(session.phrase, {
+        passphrase: session.passphrase, accountIndex: index,
+      }).address;
+    } catch { address = ""; }
+    const label = labels[index] || `Account ${index}`;
+    const active = index === session.accountIndex;
+    return `<div class="account-row${active ? " active" : ""}">
+      <button type="button" class="secondary small" data-pick-account="${index}" ${active ? "disabled" : ""}>${escapeHtml(label)}${active ? " · active" : ""}</button>
+      <span class="mono">${escapeHtml(shortAddress(address))}</span>
+      <button type="button" class="secondary small" data-rename-account="${index}">Rename</button>
+    </div>`;
+  }).join("");
+  for (const btn of el.querySelectorAll("[data-pick-account]")) {
+    btn.addEventListener("click", () => {
+      $("set-account").value = btn.dataset.pickAccount;
+      $("btn-switch-account").click();
+    });
+  }
+  for (const btn of el.querySelectorAll("[data-rename-account]")) {
+    btn.addEventListener("click", () => {
+      const index = btn.dataset.renameAccount;
+      const name = prompt("Account name", accountLabels()[index] || `Account ${index}`);
+      if (name === null) return;
+      const labelsNow = accountLabels();
+      if (name.trim()) labelsNow[index] = name.trim().slice(0, 32);
+      else delete labelsNow[index];
+      try { localStorage.setItem("zeles.accountLabels", JSON.stringify(labelsNow)); } catch { /* ignore */ }
+      renderAccountPicker();
+    });
+  }
+}
+function customTokens() {
+  try { return JSON.parse(localStorage.getItem("zeles.customTokens") || "[]"); }
+  catch { return []; }
+}
+async function renderCustomTokens() {
+  const el = $("custom-token-list");
+  if (!el) return;
+  const tokens = customTokens();
+  el.innerHTML = tokens.map((t, i) => `<div class="token-row">
+    <span><span class="sym">${escapeHtml(t.symbol)}</span><span class="name mono">${escapeHtml(shortAddress(t.address))}</span></span>
+    <span class="amt" id="custom-bal-${i}">—</span>
+    <button type="button" class="secondary small" data-remove-token="${i}">Remove</button>
+  </div>`).join("");
+  for (const btn of el.querySelectorAll("[data-remove-token]")) {
+    btn.addEventListener("click", () => {
+      const list = customTokens();
+      list.splice(Number(btn.dataset.removeToken), 1);
+      try { localStorage.setItem("zeles.customTokens", JSON.stringify(list)); } catch { /* ignore */ }
+      renderCustomTokens();
+    });
+  }
+  if (!session || !client) return;
+  const address = session.wallet.address;
+  await Promise.allSettled(tokens.map(async (t, i) => {
+    const result = await client.tokenBalance(t.address, address);
+    const raw = result?.return_json?.balance ?? result?.balance ?? "0";
+    setText(`custom-bal-${i}`, fmtUnits(BigInt(raw), t.decimals));
+  }));
+}
+function startSession({ phrase, passphrase, accountIndex, key, saltB64, wallet, keyIterations, autoLockRemainingMs }) {
   // Derive first: a bad phrase/index must not leave a half-open session.
   const derived = wallet || sdk.walletFromMnemonic(phrase, { passphrase, accountIndex });
   clearSensitiveState();
@@ -631,6 +806,8 @@ function startSession({ phrase, passphrase, accountIndex, key, saltB64, wallet, 
   updateConnectState();
   client = new sdk.ZelesClient(rpcUrl());
   renderSessionIdentity();
+  renderAccountPicker();
+  void renderCustomTokens();
   $("set-account").value = accountIndex;
   $("set-rpc").value = rpcUrl();
   $("set-explorer").value = explorerUrl();
@@ -640,7 +817,13 @@ function startSession({ phrase, passphrase, accountIndex, key, saltB64, wallet, 
   pendingIntent = null;
   updateAuthContext();
   switchTab(target);
-  startAutoLock();
+  if (autoLockRemainingMs) {
+    lockRemainingMs = null;
+    scheduleAutoLock(autoLockRemainingMs);
+  } else {
+    startAutoLock();
+  }
+  void persistSession();
   refreshDashboard();
   loadTokenBalances();
   loadValidators();
@@ -652,6 +835,7 @@ function startSession({ phrase, passphrase, accountIndex, key, saltB64, wallet, 
   }, REFRESH_MS);
 }
 function lockWallet(message) {
+  clearPersistedSession();
   if (location.hash === "#swap") pendingIntent = "swap";
   wipeSessionSecrets();
   session = null;
@@ -696,8 +880,9 @@ function stopAutoLock() {
 function noteActivity() {
   if (!session || document.hidden) return;
   const now = Date.now();
-  if (now - lastActivityResetAt < 1000) return; // throttle timer churn
+  if (now - lastActivityResetAt < 15_000) return; // reference pattern throttle
   lastActivityResetAt = now;
+  touchPersistedSession();
   scheduleAutoLock(autoLockMinutes() * 60 * 1000);
 }
 for (const event of ["pointerdown", "keydown", "wheel", "touchstart"]) {
@@ -712,16 +897,12 @@ document.addEventListener("visibilitychange", () => {
       clearTimeout(lockTimer);
       lockTimer = null;
     }
-  } else if (lockRemainingMs !== null) {
-    const remaining = lockRemainingMs;
+  } else {
+    // Reference pattern: pause while hidden, restart with a full
+    // idle interval when the page becomes visible again.
     lockRemainingMs = null;
-    if (remaining <= 0) {
-      lockWallet(
-        `Wallet auto-locked after ${autoLockMinutes()} minute(s) of inactivity.`,
-      );
-    } else {
-      scheduleAutoLock(remaining);
-    }
+    touchPersistedSession();
+    scheduleAutoLock(autoLockMinutes() * 60 * 1000);
   }
 });
 
@@ -873,6 +1054,11 @@ function updateCreateNextState() {
 }
 $("create-noted")?.addEventListener("change", updateCreateNextState);
 $("create-confirm-words")?.addEventListener("input", updateCreateNextState);
+$("btn-copy-seed")?.addEventListener("click", () => {
+  if (pendingCreatePhrase) {
+    copyText(pendingCreatePhrase.trim().replace(/\s+/g, " "), "copy-seed-feedback");
+  }
+});
 $("btn-create-cancel").addEventListener("click", () => {
   clearSensitiveState();
   show("screen-welcome");
@@ -1079,6 +1265,7 @@ function deleteWallet(confirmId, errorId) {
     return;
   }
   localStorage.removeItem(STORAGE_KEY);
+  clearPersistedSession();
   if (location.hash === "#swap") pendingIntent = "swap";
   wipeSessionSecrets();
   session = null;
@@ -2422,15 +2609,18 @@ $("btn-switch-account").addEventListener("click", async () => {
       passphrase: session.passphrase,
       accountIndex,
     });
-    await saveWallet(session.key, session.saltB64, {
-      phrase: session.phrase,
-      passphrase: session.passphrase,
-      accountIndex,
-    }, session.keyIterations);
+    if (session.key) {
+      await saveWallet(session.key, session.saltB64, {
+        phrase: session.phrase,
+        passphrase: session.passphrase,
+        accountIndex,
+      }, session.keyIterations);
+    }
     if (session.wallet && typeof session.wallet.seedHex === "string") {
       session.wallet.seedHex = "0".repeat(session.wallet.seedHex.length);
     }
     session = { ...session, accountIndex, wallet: newWallet };
+    void persistSession();
     updateConnectState();
     clearSensitiveState();
     renderSessionIdentity();
@@ -2447,12 +2637,35 @@ $("btn-switch-account").addEventListener("click", async () => {
     btn.disabled = false;
   }
 });
+$("btn-add-token-toggle")?.addEventListener("click", () => {
+  $("add-token-form")?.classList.toggle("hidden");
+});
+$("btn-add-token")?.addEventListener("click", () => {
+  const address = $("custom-token-address").value.trim();
+  const symbol = $("custom-token-symbol").value.trim().toUpperCase();
+  const decimals = Number($("custom-token-decimals").value);
+  if (!sdk?.isValidAddress(address)) {
+    setText("add-token-error", "Enter a valid zel… token contract address.");
+    return;
+  }
+  if (!symbol || !Number.isInteger(decimals) || decimals < 0 || decimals > 18) {
+    setText("add-token-error", "Enter a symbol and decimals between 0 and 18.");
+    return;
+  }
+  const list = customTokens().filter((t) => t.address !== address);
+  list.push({ address, symbol, decimals });
+  try { localStorage.setItem("zeles.customTokens", JSON.stringify(list)); } catch { /* ignore */ }
+  setText("add-token-error", "");
+  $("add-token-form")?.classList.add("hidden");
+  void renderCustomTokens();
+});
 $("btn-export").addEventListener("click", async () => {
   const btn = $("btn-export");
   btn.disabled = true;
   try {
     const { data } = await decryptWithPassword($("export-password").value);
     $("export-password").value = "";
+    exportedPhrase = data.phrase;
     renderSeedGrid($("export-grid"), data.phrase);
     setText("export-passphrase-note", data.passphrase
       ? "This wallet also uses a BIP39 passphrase. The passphrase is not shown here; you must remember it yourself."
@@ -2469,6 +2682,11 @@ $("btn-export").addEventListener("click", async () => {
   }
 });
 $("btn-export-hide").addEventListener("click", hideExport);
+$("btn-copy-export-seed")?.addEventListener("click", () => {
+  if (exportedPhrase) {
+    copyText(exportedPhrase.trim().replace(/\s+/g, " "), "copy-export-feedback");
+  }
+});
 
 // --- Boot: load SDK + WASM (with retries and a bytes fallback) ---
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -2522,7 +2740,7 @@ async function loadWalletCore() {
     box.classList.remove("hidden");
     return;
   }
-  showAuthScreen();
+  if (!(await restoreSession())) showAuthScreen();
 })();
 
 // --- Status micro-interactions: pending pulse, final settle ---

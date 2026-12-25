@@ -598,3 +598,6 @@ button.connect-lock:hover{background:#FF6B00;border-color:#FF6B00;transform:none
 .step-track li[aria-current="step"] span{background:var(--accent-deep);color:#fff}
 .step-track li.done{color:var(--muted)}
 .step-track li.done span{background:var(--ok-soft);color:var(--ok)}
+.account-picker{display:grid;gap:8px;margin:10px 0}
+.account-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.account-row.active{font-weight:600}
