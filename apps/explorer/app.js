@@ -1,4 +1,4 @@
-// ZELES Explorer (devnet) — fetch langsung ke RPC node, tanpa SDK/WASM,
+// ZELES Explorer — fetch langsung ke RPC node, tanpa SDK/WASM,
 // supaya tetap jalan walau modul kripto belum dibangun. Semua data dari RPC
 // di-escape sebelum masuk HTML (anti-XSS).
 
@@ -10,6 +10,8 @@ const PAGE_SIZE = 20;
 
 const app = document.getElementById("app");
 document.getElementById("rpc-url-label").textContent = RPC_URL;
+const faucetNav = document.getElementById("nav-faucet");
+if (faucetNav && location.hostname) faucetNav.href = `${location.protocol}//${location.hostname}:18081/`;
 
 let refreshTimer = null;
 let sdkIsValidAddress = null;
@@ -74,11 +76,11 @@ async function rpcGet(path) {
   try {
     res = await fetch(`${RPC_URL}${path}`);
   } catch {
-    throw new Error(`RPC tidak terjangkau di ${RPC_URL}. Pastikan devnet jalan.`);
+    throw new Error("Tidak dapat terhubung ke jaringan. Coba lagi sebentar.");
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `RPC menjawab ${res.status} untuk ${path}`);
+    throw new Error(data.error || "Permintaan ke jaringan gagal. Coba lagi sebentar.");
   }
   return data;
 }
@@ -191,7 +193,7 @@ async function renderHome() {
           <td>${esc(b.tx_count ?? b.tx_ids?.length ?? b.transactions?.length ?? 0)}</td>
           <td><span class="mono" title="${esc(b.hash)}">${esc(short(b.hash))}</span>${b.hash ? copyBtn(b.hash) : ""}</td>
         </tr>`).join("")}</tbody></table></div>`
-      : '<p class="hint">Belum ada data block (endpoint /blocks belum menjawab).</p>'}
+      : '<p class="hint">Data block belum tersedia.</p>'}
     </section>
     <section class="card">
       <h2>Validator</h2>
@@ -317,7 +319,7 @@ async function renderAddress(address, offset) {
       rpcGetOptional(`/address/${encodeURIComponent(address)}/txs?limit=${PAGE_SIZE}&offset=${offset}`),
     ]);
     if (!info && !staking && !contract && !txsData) {
-      throw new Error("Alamat tidak ditemukan / RPC tidak menjawab endpoint alamat.");
+      throw new Error("Alamat tidak ditemukan.");
     }
     const balance = info ? fmtZel(info, "balance_zel", "balance_base_units") : "—";
     const isContract = Boolean(info?.is_contract || contract);
@@ -444,7 +446,7 @@ function route() {
     renderValidators();
   } else {
     app.innerHTML = errorCard("Halaman tidak dikenal",
-      new Error("Rute explorer: #/block/N, #/tx/ID, #/address/ADDR, #/validators."));
+      new Error("Periksa kembali tautan yang Anda buka."));
   }
   window.scrollTo(0, 0);
 }

@@ -3,24 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ZELES Explorer — Devnet</title>
-<meta name="description" content="Explorer ZELES CHAIN untuk devnet lokal: block, transaksi, alamat, validator.">
+<title>ZELES Explorer — Testnet</title>
+<meta name="description" content="ZELES Explorer untuk ZELES Testnet: block, transaksi, alamat, validator, dan contract.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="devnet-banner" role="alert">DEVNET LOKAL — ZEL tidak bernilai, jaringan bisa di-reset.</div>
 <header class="top">
   <img class="logo" src="../assets/zeles-logo.png" alt="ZELES CHAIN"
        onerror="this.classList.add('hidden');document.getElementById('logo-fallback').classList.remove('hidden')">
   <span id="logo-fallback" class="logo-fallback hidden">ZELES</span>
   <div>
-    <div><strong>ZELES Explorer</strong></div>
+    <div><strong>ZELES Explorer</strong> <span class="net-badge">ZELES Testnet</span></div>
     <div class="tagline">Post-Quantum. Proof-of-Stake. Built to Last.</div>
   </div>
-  <nav aria-label="Navigasi explorer" style="margin-left:auto">
-    <a href="#/">Beranda</a> ·
-    <a href="#/validators">Validator</a> ·
+  <nav class="app-nav" aria-label="Navigasi ZELES">
     <a href="../wallet/">Wallet</a>
+    <a id="nav-faucet" href="http://127.0.0.1:18081/">Faucet</a>
+    <a href="#/" aria-current="page">Explorer</a>
+    <a href="#/validators">Validator</a>
   </nav>
 </header>
 <main>
@@ -32,8 +32,8 @@
       <button type="submit">Cari</button>
     </form>
     <p id="search-error" class="error" role="alert"></p>
-    <p class="hint">RPC: <span class="mono" id="rpc-url-label"></span>
-      (ubah lewat <span class="mono">?rpc=URL</span>)</p>
+    <p class="hint">Jaringan: <span class="mono">zeles-testnet-1</span> ·
+      RPC <span class="mono" id="rpc-url-label"></span></p>
   </section>
   <div id="app" aria-live="polite">
     <section class="card"><p>Memuat data jaringan…</p></section>
@@ -41,7 +41,7 @@
 </main>
 <footer>
   ZELES CHAIN — Post-Quantum. Proof-of-Stake. Built to Last.<br>
-  Devnet lokal: ZEL tidak bernilai dan jaringan bisa di-reset kapan saja.
+  ZELES Testnet · Token testnet untuk pengembangan.
 </footer>
 <script type="module" src="app.js"></script>
 </body>

@@ -3,20 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ZELES Wallet — Devnet</title>
-<meta name="description" content="Web wallet ZELES CHAIN untuk devnet lokal. ZEL devnet tidak bernilai.">
+<title>ZELES Wallet — Testnet</title>
+<meta name="description" content="ZELES Wallet untuk ZELES Testnet: kelola ZEL, staking, dan smart contract WASM dengan tanda tangan ML-DSA-44.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="devnet-banner" role="alert">DEVNET LOKAL — ZEL tidak bernilai, jaringan bisa di-reset.</div>
 <header class="top">
   <img class="logo" src="../assets/zeles-logo.png" alt="ZELES CHAIN"
        onerror="this.classList.add('hidden');document.getElementById('logo-fallback').classList.remove('hidden')">
   <span id="logo-fallback" class="logo-fallback hidden">ZELES</span>
   <div>
-    <div><strong>ZELES Wallet</strong></div>
+    <div><strong>ZELES Wallet</strong> <span class="net-badge">ZELES Testnet</span></div>
     <div class="tagline">Post-Quantum. Proof-of-Stake. Built to Last.</div>
   </div>
+  <nav class="app-nav" aria-label="Navigasi ZELES">
+    <a href="./" aria-current="page">Wallet</a>
+    <a id="nav-faucet" href="http://127.0.0.1:18081/">Faucet</a>
+    <a href="../explorer/">Explorer</a>
+  </nav>
 </header>
 <main>
   <p id="wasm-error" class="card error hidden" role="alert"></p>
@@ -24,12 +28,10 @@
   <!-- Sambutan / pilihan awal -->
   <section id="screen-welcome" class="card hidden">
     <h1>Selamat datang di ZELES Wallet</h1>
-    <p>Wallet ini berjalan sepenuhnya di browser kamu. Seed phrase tidak pernah
-       dikirim ke server mana pun; tanda tangan transaksi dibuat lokal dengan
-       ML-DSA-44 (post-quantum).</p>
-    <div class="warn"><strong>Peringatan:</strong> ini wallet devnet. Jangan pernah
-      memakai seed phrase yang menyimpan aset asli di sini, dan jangan bagikan
-      seed phrase ke siapa pun.</div>
+    <p>Kelola ZEL di ZELES Testnet: kirim dan terima, staking ke validator,
+       dan berinteraksi dengan smart contract WASM. Transaksi ditandatangani
+       di perangkat ini dengan ML-DSA-44 (post-quantum); seed phrase tidak
+       pernah dikirim ke server.</p>
     <button id="btn-goto-create" type="button">Buat wallet baru</button>
     <button id="btn-goto-import" type="button" class="secondary">Impor seed phrase</button>
   </section>
@@ -38,13 +40,13 @@
   <section id="screen-create" class="card hidden">
     <h1>Buat wallet baru</h1>
     <div id="create-step-seed">
-      <p>Ini 24 kata seed phrase kamu. Tulis di kertas dan simpan offline.
-         Siapa pun yang punya kata-kata ini bisa menguasai wallet-nya.
-         Seed ini hanya untuk devnet — jangan pakai untuk aset asli.</p>
+      <p>Catat 24 kata seed phrase ini dan simpan offline. Siapa pun yang
+         memilikinya dapat mengakses wallet ini, jadi jangan bagikan ke
+         siapa pun.</p>
       <div id="seed-grid" class="seed-grid" aria-label="Seed phrase 24 kata"></div>
       <label><input type="checkbox" id="create-noted"> Sudah saya catat dan simpan di tempat aman</label>
       <h3>Konfirmasi 3 kata</h3>
-      <p class="hint">Ketik ulang kata pada posisi berikut untuk memastikan catatanmu benar.</p>
+      <p class="hint">Ketik ulang kata pada posisi berikut untuk memastikan catatan Anda benar.</p>
       <div id="create-confirm-words"></div>
       <button id="btn-create-next" type="button">Lanjut</button>
       <button id="btn-create-cancel" type="button" class="secondary">Batal</button>
@@ -53,8 +55,8 @@
     <div id="create-step-password" class="hidden">
       <h2>Amankan wallet di perangkat ini</h2>
       <p>Seed phrase akan dienkripsi di browser ini (localStorage) dengan
-         password kamu. Password ini tidak bisa dipulihkan — kalau lupa,
-         kamu harus impor ulang seed phrase-nya.</p>
+         password Anda. Password ini tidak bisa dipulihkan — kalau lupa,
+         Anda perlu mengimpor ulang seed phrase-nya.</p>
       <label for="create-password">Password (minimal 8 karakter)</label>
       <input id="create-password" type="password" autocomplete="new-password">
       <label for="create-password2">Ulangi password</label>
@@ -76,8 +78,8 @@
   <!-- Impor -->
   <section id="screen-import" class="card hidden">
     <h1>Impor seed phrase</h1>
-    <div class="warn">Hanya impor seed devnet/testnet di sini. Jangan masukkan
-      seed yang menyimpan aset asli.</div>
+    <div class="warn">Pastikan Anda mengimpor seed phrase di perangkat yang
+      Anda percaya. Jangan bagikan seed phrase ke siapa pun.</div>
     <label for="import-phrase">Seed phrase 24 kata</label>
     <textarea id="import-phrase" autocomplete="off" spellcheck="false"
       placeholder="kata1 kata2 kata3 ..."></textarea>
@@ -176,14 +178,13 @@
     <!-- Terima -->
     <div id="tab-terima" class="card hidden" role="tabpanel">
       <h2>Terima ZEL</h2>
-      <p>Bagikan alamat ini atau QR-nya. Ini alamat devnet — ZEL yang masuk
-         tidak bernilai.</p>
+      <p>Bagikan alamat ini atau QR-nya untuk menerima ZEL.</p>
       <div class="qr-wrap"><canvas id="receive-qr" width="232" height="232"
         role="img" aria-label="QR code alamat wallet"></canvas></div>
       <p class="mono" id="receive-address"></p>
       <button id="btn-copy-address-2" type="button" class="secondary">Salin alamat</button>
-      <h3>Klaim faucet devnet</h3>
-      <p class="hint">Minta ZEL devnet gratis ke alamat ini dari faucet lokal.</p>
+      <h3>Klaim dari Faucet</h3>
+      <p class="hint">Dapatkan ZEL Testnet untuk alamat ini dari faucet.</p>
       <button id="btn-claim-faucet" type="button">Klaim dari faucet</button>
       <p id="faucet-result" class="ok-msg" role="status"></p>
       <p id="faucet-error" class="error" role="alert"></p>
@@ -193,8 +194,8 @@
     <div id="tab-staking" class="card hidden" role="tabpanel">
       <h2>Staking</h2>
       <p class="hint">Delegate ZEL ke validator untuk ikut mengamankan jaringan
-        dan menerima bagian fee. Unbonding butuh waktu sebelum ZEL kembali
-        (parameter draft).</p>
+        dan menerima bagian fee. ZEL yang di-undelegate tersedia kembali
+        setelah masa unbonding selesai.</p>
       <div class="table-scroll"><table>
         <thead><tr><th>Validator</th><th>Total stake</th><th>Status</th><th></th></tr></thead>
         <tbody id="validators-body"><tr><td colspan="4">Memuat…</td></tr></tbody>
@@ -317,8 +318,8 @@
       <p id="account-error" class="error" role="alert"></p>
 
       <h3>Ekspor seed phrase</h3>
-      <div class="warn">Seed phrase adalah kunci penuh wallet. Jangan tampilkan
-        di layar yang dilihat orang lain, jangan foto, jangan kirim lewat chat.</div>
+      <div class="warn">Seed phrase adalah kunci penuh wallet ini. Tampilkan
+        hanya di tempat privat dan simpan offline.</div>
       <label for="export-password">Masukkan ulang password</label>
       <input id="export-password" type="password" autocomplete="current-password">
       <button id="btn-export" type="button" class="secondary">Tampilkan seed phrase</button>
@@ -339,12 +340,11 @@
     </div>
   </section>
 
-  <p id="screen-loading" class="card">Menyiapkan wallet (memuat modul kripto WASM)…</p>
+  <p id="screen-loading" class="card">Menyiapkan wallet…</p>
 </main>
 <footer>
   ZELES CHAIN — Post-Quantum. Proof-of-Stake. Built to Last.<br>
-  Devnet lokal: ZEL tidak bernilai dan jaringan bisa di-reset kapan saja.
-  Seed phrase tidak pernah meninggalkan perangkat ini.
+  ZELES Testnet · Token testnet untuk pengembangan.
 </footer>
 <script type="module" src="app.js"></script>
 </body>

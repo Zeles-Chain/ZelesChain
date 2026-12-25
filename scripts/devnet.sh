@@ -3,7 +3,7 @@
 #
 # Menjalankan: 4 validator PoS BFT + RPC + faucet + frontend statis
 # (wallet, explorer, halaman awal). Semua lokal, tanpa server/VPS.
-# Data dan kunci devnet ada di .devnet/ (ter-gitignore) dan tidak bernilai.
+# Data dan kunci testnet lokal ada di .devnet/ (ter-gitignore).
 #
 # Penggunaan:
 #   ./scripts/devnet.sh           # build seperlunya lalu jalankan
@@ -84,7 +84,7 @@ fi
 [[ -f packages/sdk-ts/wasm/zeles_wasm_bg.wasm ]] || {
   echo "artefak WASM SDK belum ada; jalankan: cd packages/sdk-ts && npm run build:wasm" >&2; exit 1; }
 
-echo "== Kunci devnet (lokal, tidak bernilai) =="
+echo "== Kunci jaringan testnet lokal =="
 for name in v1 v2 v3 v4 faucet demo; do
   if [[ ! -f "${DATA_DIR}/keys/${name}.sk" ]]; then
     # Seed phrase akun devnet sengaja tidak dicetak; file kunci cukup lokal.
@@ -94,10 +94,10 @@ done
 ADDR_FAUCET="$(./target/debug/zeles key address "${DATA_DIR}/keys/faucet.sk")"
 ADDR_DEMO="$(./target/debug/zeles key address "${DATA_DIR}/keys/demo.sk")"
 echo "faucet: ${ADDR_FAUCET}"
-echo "demo:   ${ADDR_DEMO}"
+echo "genesis: ${ADDR_DEMO}"
 
 if [[ ! -f "${DATA_DIR}/genesis.json" ]]; then
-  echo "== Genesis devnet: 4 validator, faucet, akun demo; supply tepat 1 miliar ZEL =="
+  echo "== Genesis: 4 validator, faucet, akun genesis; supply tepat 1 miliar ZEL =="
   DATA_DIR="${DATA_DIR}" node <<'NODE'
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
@@ -216,15 +216,15 @@ curl -fsS "http://127.0.0.1:${STATIC_PORT}/" >/dev/null || {
 cat <<EOF
 
 ============================================================
-ZELES DEVNET LOKAL HIDUP — ZEL tidak bernilai, bisa di-reset
+ZELES TESTNET
 ============================================================
 Halaman awal : http://127.0.0.1:${STATIC_PORT}/
 Web wallet   : http://127.0.0.1:${STATIC_PORT}/wallet/
 Explorer     : http://127.0.0.1:${STATIC_PORT}/explorer/
 Faucet       : http://127.0.0.1:${FAUCET_PORT}/
 RPC          : $(rpc 1)  (validator lain: $(rpc 2) $(rpc 3) $(rpc 4))
-Akun demo    : ${ADDR_DEMO} (760.000.000 ZEL devnet, kunci di ${DATA_DIR}/keys/demo.sk)
-Faucet       : ${ADDR_FAUCET} (200.000.000 ZEL devnet, klaim 10 ZEL, cooldown lokal 60 detik)
+Akun genesis : ${ADDR_DEMO} (760.000.000 ZEL)
+Faucet       : ${ADDR_FAUCET} (200.000.000 ZEL, klaim 10 ZEL)
 
 Coba: buka wallet -> buat wallet 24 kata -> klaim faucet -> kirim ZEL ->
 lihat di explorer -> delegate ke validator -> deploy hello-counter.wasm

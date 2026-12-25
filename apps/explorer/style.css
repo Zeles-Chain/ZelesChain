@@ -22,14 +22,20 @@ body {
 }
 a { color: var(--orange); }
 :focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
-.devnet-banner {
-  background: var(--orange);
-  color: #000;
-  font-weight: 700;
-  text-align: center;
-  padding: 0.55rem 1rem;
-  font-size: 0.95rem;
+.net-badge {
+  display: inline-block; vertical-align: middle; margin-left: 0.4rem;
+  padding: 0.12rem 0.6rem; border: 1px solid var(--orange);
+  border-radius: 999px; color: var(--orange); font-size: 0.78rem;
+  font-weight: 700; letter-spacing: 0.03em; white-space: nowrap;
 }
+.app-nav { margin-left: auto; display: flex; gap: 0.4rem; flex-wrap: wrap; }
+.app-nav a {
+  color: var(--text); text-decoration: none; font-weight: 600;
+  padding: 0.4rem 0.8rem; border: 1px solid var(--border); border-radius: 999px;
+}
+.app-nav a:hover { border-color: var(--orange); color: var(--orange); }
+.app-nav a[aria-current="page"] { background: var(--orange); border-color: var(--orange); color: #000; }
+@media (max-width: 560px) { .app-nav { margin-left: 0; } }
 header.top {
   display: flex;
   align-items: center;

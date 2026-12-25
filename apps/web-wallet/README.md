@@ -1,18 +1,17 @@
 # ZELES Wallet (web)
 
-Web wallet ZELES CHAIN untuk **devnet lokal**. ZEL devnet tidak bernilai dan
-jaringan bisa di-reset. Jangan memakai seed phrase yang menyimpan aset asli
-di wallet ini.
+Web wallet ZELES CHAIN untuk **ZELES Testnet** (`zeles-testnet-1`): kelola
+ZEL, staking, dan smart contract WASM dengan tanda tangan ML-DSA-44 di
+perangkat pengguna.
 
 Status: **Fase 4 — dibangun** (statis, tanpa build step, tanpa framework/CDN).
 
 ## Menjalankan
 
-Wallet disajikan server devnet di `/wallet/` bersama SDK di `/sdk/` dan logo
+Wallet disajikan di `/wallet/` bersama SDK di `/sdk/` dan logo
 di `/assets/zeles-logo.png`, karena `app.js` mengimpor SDK dari
 `../sdk/index.js`. Membuka `index.html` langsung dari file tidak akan jalan
-(modul ES + WASM butuh HTTP). Bila SDK/WASM belum dibangun, wallet menampilkan
-pesan error yang jelas alih-alih layar kosong.
+(modul ES + WASM butuh HTTP). SDK/WASM perlu dibangun terlebih dahulu agar wallet dapat dimuat.
 
 Konfigurasi runtime (query mengalahkan localStorage mengalahkan default):
 
@@ -58,7 +57,7 @@ Konfigurasi runtime (query mengalahkan localStorage mengalahkan default):
 - Password yang lupa tidak bisa dipulihkan; pulihkan dari seed phrase.
 - Passphrase BIP39 mengubah seed menjadi wallet berbeda. Wallet tidak
   menampilkan passphrase saat ekspor — pengguna harus mengingatnya sendiri.
-- Ini wallet devnet yang belum diaudit. Jangan simpan aset asli.
+- Wallet ini untuk ZELES Testnet.
 
 ## File
 

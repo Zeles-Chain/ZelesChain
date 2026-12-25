@@ -1,4 +1,4 @@
-// ZELES Web Wallet (devnet) — tanpa framework, tanpa CDN.
+// ZELES Web Wallet — tanpa framework, tanpa CDN.
 // Seed phrase hanya hidup di memori tab ini dan tersimpan terenkripsi di
 // localStorage perangkat pengguna. Tidak ada data rahasia yang dikirim ke
 // server: RPC hanya menerima transaksi yang sudah ditandatangani lokal.
@@ -33,6 +33,7 @@ function explorerUrl() {
 function faucetUrl() {
   return configValue("faucet", "zeles.faucetUrl", "http://127.0.0.1:18081");
 }
+document.getElementById("nav-faucet")?.setAttribute("href", faucetUrl() + "/");
 function explorerTxLink(txId) {
   let base = explorerUrl().replace(/#.*$/, "");
   if (!base.endsWith("/")) base += "/";
@@ -86,7 +87,7 @@ async function copyText(text, feedbackId) {
     await navigator.clipboard.writeText(text);
     if (feedbackId) setText(feedbackId, "Tersalin.");
   } catch {
-    if (feedbackId) setText(feedbackId, "Gagal menyalin otomatis — salin manual ya.");
+    if (feedbackId) setText(feedbackId, "Gagal menyalin otomatis. Silakan salin manual.");
   }
 }
 
@@ -220,8 +221,8 @@ async function refreshDashboard() {
     $("rpc-dot").classList.remove("on");
     setText("rpc-status", "RPC tidak terhubung");
     setText("dash-error",
-      `Gagal menghubungi RPC di ${rpcUrl()}: ${errorMessage(err)}. ` +
-      "Pastikan devnet jalan, atau ubah URL RPC di Pengaturan.");
+      "Tidak dapat terhubung ke jaringan. Periksa koneksi Anda, atau ubah " +
+      "URL RPC di Pengaturan.");
   }
 }
 
@@ -275,14 +276,14 @@ $("btn-create-cancel").addEventListener("click", () => {
 });
 $("btn-create-next").addEventListener("click", () => {
   if (!$("create-noted").checked) {
-    setText("create-error", "Centang dulu bahwa seed phrase sudah kamu catat.");
+    setText("create-error", "Centang dulu bahwa seed phrase sudah Anda catat.");
     return;
   }
   const words = pendingCreatePhrase.split(/\s+/);
   for (const pos of confirmPositions) {
     const typed = $(`confirm-word-${pos}`).value.trim().toLowerCase();
     if (typed !== words[pos]) {
-      setText("create-error", `Kata ke-${pos + 1} tidak cocok. Periksa catatanmu.`);
+      setText("create-error", `Kata ke-${pos + 1} tidak cocok. Periksa catatan Anda.`);
       return;
     }
   }
@@ -482,17 +483,17 @@ $("btn-claim-faucet").addEventListener("click", async () => {
       const retry = data.retry_after_secs
         ? ` Coba lagi dalam ${Math.ceil(data.retry_after_secs / 60)} menit.`
         : "";
-      throw new Error(`${data.error || `faucet menjawab ${res.status}`}.${retry}`);
+      throw new Error(`${data.error || "Klaim belum berhasil."}${retry}`);
     }
     $("faucet-result").innerHTML =
-      `Dapat ${escapeHtml(data.amount_zel ?? "?")} ZEL devnet! Tx ` +
+      `Berhasil. ${escapeHtml(data.amount_zel ?? "?")} ZEL diterima. Tx ` +
       `<span class="mono">${escapeHtml(data.tx_id)}</span> ` +
       `<a href="${escapeHtml(explorerTxLink(data.tx_id))}" target="_blank" rel="noopener">Lihat di explorer</a>`;
     refreshDashboard();
     loadHistory();
   } catch (err) {
     setText("faucet-error",
-      `Klaim faucet gagal: ${errorMessage(err)} (faucet di ${faucetUrl()})`);
+      "Layanan faucet sedang tidak tersedia. Coba lagi sebentar.");
   } finally {
     btn.disabled = false;
   }
@@ -802,7 +803,7 @@ $("btn-export").addEventListener("click", async () => {
     $("export-password").value = "";
     renderSeedGrid($("export-grid"), data.phrase);
     setText("export-passphrase-note", data.passphrase
-      ? "Wallet ini juga memakai passphrase BIP39. Passphrase tidak ditampilkan di sini; kamu harus mengingatnya sendiri."
+      ? "Wallet ini juga memakai passphrase BIP39. Passphrase tidak ditampilkan di sini; Anda harus mengingatnya sendiri."
       : "Wallet ini tidak memakai passphrase BIP39.");
     $("export-output").classList.remove("hidden");
     setText("export-error", "");
@@ -823,11 +824,7 @@ $("btn-export-hide").addEventListener("click", () => {
   } catch (err) {
     $("screen-loading").classList.add("hidden");
     const box = $("wasm-error");
-    box.textContent =
-      "Modul kripto ZELES (SDK + WASM) belum bisa dimuat, jadi wallet belum " +
-      "bisa dipakai. Pastikan halaman ini disajikan devnet bersama folder " +
-      "/sdk/ dan WASM SDK sudah dibangun, lalu muat ulang. " +
-      `Detail: ${errorMessage(err)}`;
+    box.textContent = "Wallet tidak dapat dimuat. Muat ulang halaman ini.";
     box.classList.remove("hidden");
     return;
   }

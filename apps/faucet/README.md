@@ -1,7 +1,7 @@
 # ZELES Faucet
 
-Faucet **devnet/testnet** ZELES CHAIN: membagikan ZEL devnet gratis.
-Token devnet tidak bernilai dan jaringan bisa di-reset.
+Faucet ZELES CHAIN untuk **ZELES Testnet** (`zeles-testnet-1`):
+membagikan ZEL Testnet untuk pengembangan.
 
 Status: **Fase 4 — dibangun** (backend Node tanpa dependensi + halaman klaim
 statis mandiri).
@@ -28,7 +28,7 @@ request berikutnya (tidak perlu restart setelah SDK dibangun).
 
 | Env | Default | Keterangan |
 | --- | --- | --- |
-| `ZELES_RPC` | `http://127.0.0.1:26657` | RPC node devnet |
+| `ZELES_RPC` | `http://127.0.0.1:26657` | RPC node Testnet |
 | `FAUCET_PORT` | `18081` | Port HTTP faucet |
 | `FAUCET_HOST` | `127.0.0.1` | Bind address. Mengubahnya memaparkan faucet ke jaringan — wajib reverse proxy + captcha + rate limit di depan |
 | `FAUCET_KEY_FILE` | *(wajib)* | Path file seed hex akun faucet |
@@ -42,10 +42,10 @@ request berikutnya (tidak perlu restart setelah SDK dibangun).
 | `FAUCET_DEV_AMOUNT_ZEL` | `100` | **Hanya konfigurasi rencana** — mode developer terverifikasi belum aktif (belum ada OAuth GitHub), klaim publik tetap `FAUCET_AMOUNT_ZEL` |
 | `ZELES_SDK_WASM` | *(cari otomatis)* | Path file `.wasm` SDK bila pencarian otomatis gagal |
 
-Tanpa `TURNSTILE_SECRET_KEY`, captcha **nonaktif** dan `/api/status`
-mengatakannya jujur (`captcha_enabled: false`). Mode itu hanya untuk lokal;
-jangan paparkan faucet tanpa captcha ke internet. Halaman klaim hanya memuat
-script eksternal Turnstile bila site key dikonfigurasi.
+Tanpa `TURNSTILE_SECRET_KEY`, captcha berstatus **Nonaktif**
+(`captcha_enabled: false` pada `/api/status`). Aktifkan Turnstile sebelum
+faucet diakses publik. Halaman klaim hanya memuat script eksternal
+Turnstile bila site key dikonfigurasi.
 
 ## API
 
@@ -56,8 +56,7 @@ script eksternal Turnstile bila site key dikonfigurasi.
 - `POST /api/claim` body `{address, captcha_token?}` →
   `{tx_id, amount_zel, height}` atau `{error, retry_after_secs?}` dengan
   status: `400` alamat invalid/checksum/captcha/saldo penerima terlalu besar,
-  `429` cooldown/budget habis/rate limit, `503` faucet kosong/RPC mati/SDK
-  belum siap.
+  `429` cooldown/budget habis/rate limit, `503` layanan faucet tidak tersedia.
 
 Halaman klaim di `GET /` (link explorer bisa diatur dengan `?explorer=URL`,
 default `../explorer/`).

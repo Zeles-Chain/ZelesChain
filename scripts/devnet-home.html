@@ -3,78 +3,133 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ZELES CHAIN — Devnet Lokal</title>
+<title>ZELES CHAIN — Testnet</title>
+<meta name="description" content="ZELES Testnet: jaringan Proof-of-Stake dengan tanda tangan post-quantum ML-DSA-44 dan smart contract WASM.">
 <style>
-  :root { color-scheme: dark; --oranye:#FF6B00; }
+  :root { color-scheme: dark; --orange:#FF6B00; --surface:#111; --surface-2:#1a1a1a;
+          --border:#2c2c2c; --text:#f5f5f5; --muted:#b8b8b8; }
   * { box-sizing:border-box; }
-  body { margin:0; background:#000; color:#f5f5f5; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; }
-  main { max-width:860px; margin:0 auto; padding:32px 20px 56px; }
-  img.logo { width:min(520px,90vw); display:block; margin:0 auto 8px; }
-  .tagline { text-align:center; color:#ccc; margin:0 0 8px; }
-  .badge { display:block; width:fit-content; margin:14px auto 28px; padding:6px 14px; border:1px solid var(--oranye);
-           color:var(--oranye); border-radius:999px; font-weight:700; letter-spacing:.04em; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:16px; }
-  a.card { display:block; background:#111; border:1px solid #2a2a2a; border-radius:14px; padding:20px;
-           color:inherit; text-decoration:none; }
-  a.card:hover, a.card:focus { border-color:var(--oranye); }
-  a.card h2 { margin:0 0 8px; color:var(--oranye); font-size:1.2rem; }
-  a.card p { margin:0; color:#bbb; line-height:1.5; }
-  .status { margin-top:28px; background:#0d0d0d; border:1px solid #2a2a2a; border-radius:14px; padding:18px 20px; }
-  .status h2 { margin-top:0; font-size:1.05rem; }
+  body { margin:0; background:#000; color:var(--text);
+         font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; line-height:1.5; }
+  a { color:var(--orange); }
+  :focus-visible { outline:2px solid var(--orange); outline-offset:2px; }
+  header.top { display:flex; align-items:center; gap:1rem; flex-wrap:wrap;
+               max-width:960px; margin:0 auto; padding:1rem; }
+  header.top img.logo { height:44px; max-width:260px; object-fit:contain; }
+  .net-badge { display:inline-block; vertical-align:middle; margin-left:0.4rem;
+               padding:0.12rem 0.6rem; border:1px solid var(--orange);
+               border-radius:999px; color:var(--orange); font-size:0.78rem;
+               font-weight:700; letter-spacing:0.03em; white-space:nowrap; }
+  .app-nav { margin-left:auto; display:flex; gap:0.4rem; flex-wrap:wrap; }
+  .app-nav a { color:var(--text); text-decoration:none; font-weight:600;
+               padding:0.4rem 0.8rem; border:1px solid var(--border); border-radius:999px; }
+  .app-nav a:hover { border-color:var(--orange); color:var(--orange); }
+  main { max-width:960px; margin:0 auto; padding:1rem 1rem 3rem; }
+  .hero { text-align:center; padding:2.2rem 1rem 1.6rem; }
+  .hero img.logo { width:min(520px,90vw); display:block; margin:0 auto 10px; }
+  .hero h1 { font-size:1.5rem; margin:0.4rem 0 0.5rem; }
+  .hero .tagline { color:var(--orange); font-weight:700; margin:0 0 0.8rem; }
+  .hero p.lead { color:var(--muted); max-width:640px; margin:0 auto; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+           gap:0.8rem; margin:1.4rem 0; }
+  .stat { background:var(--surface); border:1px solid var(--border);
+          border-radius:12px; padding:1rem; }
+  .stat .value { font-size:1.4rem; font-weight:800; color:var(--orange); word-break:break-all; }
+  .stat .label { color:var(--muted); font-size:0.85rem; margin-top:0.2rem; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; }
+  a.card { display:block; background:var(--surface); border:1px solid var(--border);
+           border-radius:14px; padding:20px; color:inherit; text-decoration:none; }
+  a.card:hover, a.card:focus { border-color:var(--orange); }
+  a.card h2 { margin:0 0 8px; color:var(--orange); font-size:1.2rem; }
+  a.card p { margin:0; color:var(--muted); }
+  .panel { margin-top:16px; background:var(--surface); border:1px solid var(--border);
+           border-radius:14px; padding:20px; }
+  .panel h2 { margin-top:0; font-size:1.05rem; color:var(--orange); }
+  .panel ol { line-height:1.7; color:#ddd; margin-bottom:0; }
   code { color:#ffb27a; word-break:break-all; }
-  ol { line-height:1.7; color:#ddd; }
+  footer { max-width:960px; margin:0 auto; padding:0 1rem 2rem;
+           color:var(--muted); font-size:0.88rem; }
+  @media (max-width:560px) { .app-nav { margin-left:0; } .hero h1 { font-size:1.25rem; } }
 </style>
 </head>
 <body>
+<header class="top">
+  <img class="logo" src="assets/zeles-logo.png" alt="ZELES CHAIN">
+  <span class="net-badge">ZELES Testnet</span>
+  <nav class="app-nav" aria-label="Navigasi ZELES">
+    <a href="wallet/">Wallet</a>
+    <a id="nav-faucet" href="http://127.0.0.1:18081/">Faucet</a>
+    <a href="explorer/">Explorer</a>
+  </nav>
+</header>
 <main>
-  <img class="logo" src="assets/zeles-logo.png" alt="ZELES">
-  <p class="tagline"><strong>Post-Quantum. Proof-of-Stake. Built to Last.</strong></p>
-  <span class="badge">DEVNET LOKAL — ZEL TIDAK BERNILAI</span>
+  <section class="hero">
+    <img class="logo" src="assets/zeles-logo.png" alt="ZELES">
+    <p class="tagline">Post-Quantum. Proof-of-Stake. Built to Last.</p>
+    <h1>ZELES Testnet</h1>
+    <p class="lead">Jaringan Proof-of-Stake dengan tanda tangan post-quantum
+      ML-DSA-44, smart contract WASM, dan fee yang dapat diprediksi.
+      Buat wallet, dapatkan ZEL dari faucet, lalu mulai bertransaksi.</p>
+  </section>
+
+  <section class="stats" aria-label="Statistik jaringan">
+    <div class="stat"><div class="value" id="stat-height">—</div><div class="label">Block height</div></div>
+    <div class="stat"><div class="value" id="stat-validators">—</div><div class="label">Validator aktif</div></div>
+    <div class="stat"><div class="value" id="stat-finality">—</div><div class="label">Finality</div></div>
+    <div class="stat"><div class="value" id="stat-chain">zeles-testnet-1</div><div class="label">Chain ID</div></div>
+  </section>
+  <p id="net-status" style="color:var(--muted);margin-top:0">Menghubungi jaringan…</p>
 
   <div class="grid">
     <a class="card" href="wallet/">
-      <h2>Web Wallet</h2>
-      <p>Buat wallet dari seed phrase 24 kata, klaim faucet, kirim ZEL, staking, dan panggil contract.</p>
-    </a>
-    <a class="card" href="explorer/">
-      <h2>Explorer</h2>
-      <p>Lihat block, transaksi, alamat, validator, dan contract secara langsung.</p>
+      <h2>Wallet</h2>
+      <p>Buat wallet dari seed phrase 24 kata, kelola ZEL, staking, dan smart contract.</p>
     </a>
     <a class="card" id="faucet-link" href="http://127.0.0.1:18081/">
       <h2>Faucet</h2>
-      <p>Klaim ZEL devnet gratis untuk alamat wallet kamu.</p>
+      <p>Dapatkan ZEL Testnet untuk alamat wallet Anda.</p>
+    </a>
+    <a class="card" href="explorer/">
+      <h2>Explorer</h2>
+      <p>Lihat block, transaksi, alamat, validator, dan contract.</p>
     </a>
   </div>
 
-  <section class="status">
-    <h2>Status jaringan</h2>
-    <p id="net-status">Menghubungi RPC lokal…</p>
-    <h2>Coba dalam 15 menit</h2>
+  <section class="panel">
+    <h2>Mulai menggunakan ZELES Testnet</h2>
     <ol>
-      <li>Buka <strong>Web Wallet</strong>, buat wallet baru, catat 24 kata, set password.</li>
-      <li>Klaim ZEL dari faucet (tombol di wallet atau halaman Faucet).</li>
-      <li>Kirim sebagian ZEL ke alamat lain, lalu lihat transaksinya di Explorer.</li>
-      <li>Delegate sebagian ZEL ke validator di menu Staking.</li>
-      <li>Deploy contoh counter: unduh <a href="examples/hello-counter.wasm" download style="color:#FF6B00">hello-counter.wasm</a>, deploy dari menu Contract di wallet, lalu call <code>increment</code> dan view <code>get</code>.</li>
+      <li>Buka <strong>Wallet</strong>, buat wallet baru, catat 24 kata, lalu set password.</li>
+      <li>Dapatkan ZEL dari <strong>Faucet</strong>.</li>
+      <li>Kirim ZEL ke alamat lain dan lihat transaksinya di <strong>Explorer</strong>.</li>
+      <li>Delegate ZEL ke validator melalui menu Staking.</li>
+      <li>Deploy contoh counter: unduh <a href="examples/hello-counter.wasm" download>hello-counter.wasm</a>, deploy dari menu Contract di wallet, lalu call <code>increment</code> dan view <code>get</code>.</li>
     </ol>
   </section>
 </main>
+<footer>
+  ZELES CHAIN — Post-Quantum. Proof-of-Stake. Built to Last.<br>
+  ZELES Testnet · Token testnet untuk pengembangan.
+</footer>
 <script>
   const params = new URLSearchParams(location.search);
   const rpc = params.get("rpc") || localStorage.getItem("zeles.rpcUrl") || "http://127.0.0.1:26657";
   const faucet = params.get("faucet") || localStorage.getItem("zeles.faucetUrl") || "http://127.0.0.1:18081";
   document.getElementById("faucet-link").href = faucet + "/";
+  document.getElementById("nav-faucet").href = faucet + "/";
   const el = document.getElementById("net-status");
   async function refresh() {
     try {
       const r = await fetch(rpc + "/network");
       if (!r.ok) throw new Error("HTTP " + r.status);
       const n = await r.json();
-      el.innerHTML = "Chain <code>" + n.chain_id + "</code> · height <strong>" + n.latest_height +
-        "</strong> · validator aktif " + n.validators_active + "/" + n.validators_total +
-        " · finality " + n.finality + " · RPC <code>" + rpc + "</code>";
+      document.getElementById("stat-height").textContent = n.latest_height;
+      document.getElementById("stat-validators").textContent =
+        n.validators_active + " / " + n.validators_total;
+      document.getElementById("stat-finality").textContent = n.finality;
+      document.getElementById("stat-chain").textContent = n.chain_id;
+      el.textContent = "Jaringan terhubung · RPC " + rpc;
     } catch (e) {
-      el.textContent = "RPC belum terhubung di " + rpc + " (" + e.message + "). Pastikan scripts/devnet.sh masih berjalan.";
+      el.textContent = "Tidak dapat terhubung ke jaringan. Coba lagi sebentar.";
     }
   }
   refresh();

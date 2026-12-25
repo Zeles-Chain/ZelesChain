@@ -1,13 +1,13 @@
 # ZELES Explorer
 
-Explorer ZELES CHAIN untuk **devnet lokal**: block, transaksi, alamat,
-validator, dan contract. ZEL devnet tidak bernilai dan jaringan bisa di-reset.
+Explorer ZELES CHAIN untuk **ZELES Testnet** (`zeles-testnet-1`): block,
+transaksi, alamat, validator, dan contract.
 
 Status: **Fase 4 — dibangun** (statis, tanpa build step, tanpa framework/CDN).
 
 ## Menjalankan
 
-Disajikan server devnet di `/explorer/` (logo dari `../assets/zeles-logo.png`,
+Disajikan di `/explorer/` (logo dari `../assets/zeles-logo.png`,
 dengan fallback teks bila logo tidak ada). Explorer memakai **fetch langsung
 ke RPC** tanpa SDK/WASM, jadi tetap jalan walau modul kripto belum dibangun;
 satu-satunya pemakaian SDK adalah validasi checksum alamat saat pencarian,

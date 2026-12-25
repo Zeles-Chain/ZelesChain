@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ZELES Faucet — Devnet</title>
-<meta name="description" content="Faucet ZELES CHAIN untuk devnet lokal. ZEL devnet tidak bernilai.">
+<title>ZELES Faucet — Testnet</title>
+<meta name="description" content="ZELES Faucet: dapatkan ZEL Testnet untuk wallet, staking, dan smart contract.">
 <style>
   :root { --orange: #ff6b00; --bg: #000; --surface: #111; --border: #2c2c2c;
           --text: #f5f5f5; --muted: #b8b8b8; --danger: #ff5252; --ok: #4caf7d; }
@@ -13,11 +13,22 @@
          font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.5; }
   a { color: var(--orange); }
   :focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
-  .banner { background: var(--orange); color: #000; font-weight: 700;
-            text-align: center; padding: 0.55rem 1rem; }
-  main { max-width: 640px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
-  .logo { font-size: 2rem; font-weight: 800; letter-spacing: 0.08em; color: var(--orange); }
-  .tagline { color: var(--muted); margin-bottom: 1.2rem; }
+  main { max-width: 880px; margin: 0 auto; padding: 0 1rem 3rem; }
+  header.top { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
+               max-width: 880px; margin: 0 auto; padding: 1rem; }
+  .logo { font-size: 1.6rem; font-weight: 800; letter-spacing: 0.08em; color: var(--orange); }
+  .tagline { color: var(--muted); font-size: 0.9rem; }
+  .net-badge { display: inline-block; vertical-align: middle; margin-left: 0.4rem;
+               padding: 0.12rem 0.6rem; border: 1px solid var(--orange);
+               border-radius: 999px; color: var(--orange); font-size: 0.78rem;
+               font-weight: 700; letter-spacing: 0.03em; }
+  .app-nav { margin-left: auto; display: flex; gap: 0.4rem; flex-wrap: wrap; }
+  .app-nav a { color: var(--text); text-decoration: none; font-weight: 600;
+               padding: 0.4rem 0.8rem; border: 1px solid var(--border); border-radius: 999px; }
+  .app-nav a:hover { border-color: var(--orange); color: var(--orange); }
+  .app-nav a[aria-current="page"] { background: var(--orange); border-color: var(--orange); color: #000; }
+  footer { max-width: 880px; margin: 0 auto; padding: 0 1rem 2rem; color: var(--muted); font-size: 0.88rem; }
+  @media (max-width: 560px) { .app-nav { margin-left: 0; } }
   .card { background: var(--surface); border: 1px solid var(--border);
           border-radius: 12px; padding: 1.1rem; margin-bottom: 1rem; }
   label { display: block; font-weight: 600; margin: 0.8rem 0 0.3rem; }
@@ -38,39 +49,58 @@
 </style>
 </head>
 <body>
-<div class="banner" role="alert">DEVNET LOKAL — ZEL tidak bernilai, jaringan bisa di-reset.</div>
+<header class="top">
+  <div>
+    <div><span class="logo">ZELES</span> <strong>Faucet</strong> <span class="net-badge">ZELES Testnet</span></div>
+    <div class="tagline">Post-Quantum. Proof-of-Stake. Built to Last.</div>
+  </div>
+  <nav class="app-nav" aria-label="Navigasi ZELES">
+    <a id="nav-wallet" href="../wallet/">Wallet</a>
+    <a href="./" aria-current="page">Faucet</a>
+    <a id="nav-explorer" href="../explorer/">Explorer</a>
+  </nav>
+</header>
 <main>
-  <div class="logo">ZELES</div>
-  <div class="tagline">Post-Quantum. Proof-of-Stake. Built to Last.</div>
 
   <section class="card">
-    <h1 style="margin-top:0">Faucet devnet</h1>
-    <p>Minta ZEL devnet gratis untuk mencoba wallet, staking, dan contract.
-       Token ini tidak bernilai dan jaringan bisa di-reset kapan saja.</p>
+    <h1 style="margin-top:0">Faucet Testnet</h1>
+    <p>Dapatkan ZEL Testnet untuk wallet, staking, dan smart contract.</p>
     <div id="status"><p class="hint">Memuat status faucet…</p></div>
   </section>
 
   <section class="card">
     <form id="claim-form">
-      <label for="address">Alamat ZELES kamu (zel…)</label>
+      <label for="address">Alamat ZELES Anda (zel…)</label>
       <input id="address" type="text" autocomplete="off" spellcheck="false"
              placeholder="zel…" required>
       <p id="address-hint" class="hint"></p>
       <div id="turnstile-box"></div>
-      <button id="claim-btn" type="submit">Klaim ZEL devnet</button>
+      <button id="claim-btn" type="submit">Klaim ZEL</button>
     </form>
     <p id="result" class="ok" role="status"></p>
     <p id="error" class="error" role="alert"></p>
-    <p class="hint">Belum punya alamat? Buat di
-      <a href="../wallet/">ZELES Wallet</a> (atau alamat dari CLI).</p>
+    <p class="hint">Belum punya alamat? Buat wallet di
+      <a id="wallet-link" href="../wallet/">ZELES Wallet</a>.</p>
   </section>
 </main>
+<footer>
+  ZELES CHAIN — Post-Quantum. Proof-of-Stake. Built to Last.<br>
+  ZELES Testnet · Token testnet untuk pengembangan.
+</footer>
 <script>
 (function () {
   "use strict";
   var query = new URLSearchParams(location.search);
   var explorerBase = (query.get("explorer") || "../explorer/").replace(/#.*$/, "");
   if (!explorerBase.endsWith("/")) explorerBase += "/";
+  // Wallet/Explorer disajikan di origin statis (port 18080); faucet di port sendiri.
+  if (location.port && location.port !== "18080") {
+    var staticBase = location.protocol + "//" + location.hostname + ":18080";
+    document.getElementById("nav-wallet").href = staticBase + "/wallet/";
+    document.getElementById("wallet-link").href = staticBase + "/wallet/";
+    document.getElementById("nav-explorer").href = staticBase + "/explorer/";
+    if (!query.get("explorer")) explorerBase = staticBase + "/explorer/";
+  }
   var statusEl = document.getElementById("status");
   var resultEl = document.getElementById("result");
   var errorEl = document.getElementById("error");
@@ -114,14 +144,12 @@
         esc(fmtCooldown(d.cooldown_secs)) + " (per alamat &amp; IP)</td></tr>";
       rows += "<tr><th>Batas saldo penerima</th><td>maks " + esc(d.max_balance_zel) + " ZEL</td></tr>";
       rows += "<tr><th>Sisa budget hari ini</th><td>" + esc(d.daily_remaining_zel) + " ZEL</td></tr>";
-      rows += "<tr><th>Captcha</th><td>" + (captchaEnabled
-        ? "aktif (Cloudflare Turnstile)"
-        : "nonaktif — mode lokal, jangan paparkan faucet ini ke internet") + "</td></tr>";
+      rows += "<tr><th>Captcha</th><td>" + (captchaEnabled ? "Aktif" : "Nonaktif") + "</td></tr>";
       statusEl.innerHTML = (r.ok ? "" :
-        "<p class='error'>" + esc(d.error || "Faucet belum siap.") + "</p>") +
+        "<p class='error'>" + esc(d.error || "Layanan faucet sedang tidak tersedia. Coba lagi sebentar.") + "</p>") +
         "<table>" + rows + "</table>";
     }).catch(function () {
-      statusEl.innerHTML = "<p class='error'>Tidak bisa menghubungi API faucet.</p>";
+      statusEl.innerHTML = "<p class='error'>Layanan faucet sedang tidak tersedia. Coba lagi sebentar.</p>";
     });
   }
   addressEl.addEventListener("input", function () {
@@ -144,7 +172,7 @@
     if (captchaEnabled) {
       var token = window.turnstile && window.turnstile.getResponse();
       if (!token) {
-        errorEl.textContent = "Selesaikan captcha dulu ya.";
+        errorEl.textContent = "Selesaikan captcha terlebih dahulu.";
         return;
       }
       payload.captcha_token = token;
@@ -161,17 +189,17 @@
         var retry = r.data.retry_after_secs
           ? " Coba lagi dalam " + fmtCooldown(r.data.retry_after_secs) + "."
           : "";
-        errorEl.textContent = (r.data.error || "Klaim gagal.") + retry;
+        errorEl.textContent = (r.data.error || "Klaim belum berhasil. Coba lagi sebentar.") + retry;
         if (window.turnstile) window.turnstile.reset();
         return;
       }
-      resultEl.innerHTML = "Berhasil! " + esc(r.data.amount_zel) +
-        " ZEL devnet terkirim. Tx <span class='mono'>" + esc(r.data.tx_id) + "</span> " +
+      resultEl.innerHTML = "Berhasil. " + esc(r.data.amount_zel) +
+        " ZEL terkirim. Tx <span class='mono'>" + esc(r.data.tx_id) + "</span> " +
         "<a href='" + esc(explorerBase + "#/tx/" + encodeURIComponent(r.data.tx_id)) +
         "' target='_blank' rel='noopener'>Lihat di explorer</a>";
       loadStatus();
     }).catch(function () {
-      errorEl.textContent = "Tidak bisa menghubungi API faucet.";
+      errorEl.textContent = "Layanan faucet sedang tidak tersedia. Coba lagi sebentar.";
     }).finally(function () {
       btn.disabled = false;
     });
