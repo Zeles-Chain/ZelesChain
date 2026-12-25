@@ -5,28 +5,32 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ZELES Wallet — Testnet</title>
 <meta name="description" content="ZELES Wallet for ZELES Testnet: manage ZEL, swap, stake, and use WASM smart contracts with ML-DSA-44 signatures.">
+<script>try{var t=localStorage.getItem("zeles.theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<script src="../config.js"></script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="top">
-  <img class="logo" src="../assets/zeles-logo.png" alt="ZELES CHAIN"
-       onerror="this.classList.add('hidden');document.getElementById('logo-fallback').classList.remove('hidden')">
-  <span id="logo-fallback" class="logo-fallback hidden">ZELES</span>
-  <div>
-    <div><strong>ZELES Wallet</strong> <span class="net-badge">ZELES Testnet</span></div>
-    <div class="tagline">Post-Quantum. Proof-of-Stake. Built to Last.</div>
-  </div>
+  <a class="brand" href="../" aria-label="ZELES home">
+    <img class="logo" src="../assets/zeles-logo.png" alt="ZELES CHAIN"
+      onerror="this.classList.add('hidden');document.getElementById('logo-fallback').classList.remove('hidden')">
+    <span id="logo-fallback" class="logo-fallback hidden">ZELES</span>
+  </a>
+  <span class="app-title">Wallet</span>
+  <span class="net-badge">Testnet</span>
   <nav class="app-nav" aria-label="ZELES navigation">
+    <a href="../">Home</a>
     <a href="./" aria-current="page">Wallet</a>
     <a id="nav-faucet" href="http://127.0.0.1:18081/">Faucet</a>
     <a href="../explorer/">Explorer</a>
+    <button class="theme-btn" id="theme-btn" type="button" aria-label="Toggle color theme" title="Toggle theme">◐</button>
   </nav>
 </header>
 <main>
   <p id="wasm-error" class="card error hidden" role="alert"></p>
 
   <!-- Welcome -->
-  <section id="screen-welcome" class="card hidden">
+  <section id="screen-welcome" class="card auth-wrap hidden">
     <h1>Welcome to ZELES Wallet</h1>
     <p>Manage ZEL on ZELES Testnet: send and receive, swap, stake with validators,
        and interact with WASM smart contracts. Transactions are signed
@@ -37,7 +41,7 @@
   </section>
 
   <!-- Create new wallet -->
-  <section id="screen-create" class="card hidden">
+  <section id="screen-create" class="card auth-wrap hidden">
     <h1>Create new wallet</h1>
     <div id="create-step-seed">
       <p>Write down these 24 seed phrase words and store them offline. Anyone who
@@ -75,7 +79,7 @@
   </section>
 
   <!-- Import -->
-  <section id="screen-import" class="card hidden">
+  <section id="screen-import" class="card auth-wrap hidden">
     <h1>Import seed phrase</h1>
     <div class="warn">Make sure you import your seed phrase on a device you
       trust. Never share your seed phrase with anyone.</div>
@@ -97,7 +101,7 @@
   </section>
 
   <!-- Unlock -->
-  <section id="screen-unlock" class="card hidden">
+  <section id="screen-unlock" class="card auth-wrap hidden">
     <h1>Wallet locked</h1>
     <p>Enter your password to unlock the wallet stored encrypted in
        this browser.</p>
@@ -117,15 +121,38 @@
   <!-- Dashboard -->
   <section id="screen-dashboard" class="hidden">
     <div class="card">
-      <p><span id="rpc-dot" class="status-dot" aria-hidden="true"></span><span id="rpc-status">Connecting to RPC…</span></p>
-      <p class="hint">Account address <span id="dash-account-index"></span></p>
-      <p class="mono" id="dash-address"></p>
-      <button id="btn-copy-address" type="button" class="secondary small">Copy address</button>
-      <span id="copy-feedback" class="ok-msg" role="status"></span>
-      <div class="balance-big"><span id="dash-balance">—</span> ZEL</div>
-      <p class="hint">Nonce: <span id="dash-nonce">—</span> ·
-        <button id="btn-refresh" type="button" class="secondary small">Refresh</button>
-        <button id="btn-lock" type="button" class="secondary small">Lock now</button></p>
+      <div class="account-head">
+        <div>
+          <p class="hint" style="margin:0">Account <span id="dash-account-index"></span></p>
+          <div class="balance-big"><span id="dash-balance">—</span> <small>ZEL</small></div>
+          <p class="addr" id="dash-address"></p>
+        </div>
+        <div>
+          <button id="btn-copy-address" type="button" class="secondary small">Copy address</button>
+          <button id="btn-refresh" type="button" class="secondary small">Refresh</button>
+          <button id="btn-lock" type="button" class="secondary small">Lock</button>
+          <span id="copy-feedback" class="ok-msg" role="status"></span>
+        </div>
+      </div>
+      <p class="status-line" style="margin-top:14px">
+        <span id="rpc-dot" class="status-dot" aria-hidden="true"></span>
+        <span id="rpc-status">Connecting to RPC…</span>
+        <span aria-hidden="true">·</span><span>Nonce <span class="num" id="dash-nonce">—</span></span>
+      </p>
+      <div class="token-list" aria-label="Token balances">
+        <div class="token-row"><img class="token-icon" src="icons/zel.svg" alt="">
+          <span><span class="sym">ZEL</span> <span class="name">ZELES</span></span>
+          <span class="amt" id="dash-bal-zel">—</span></div>
+        <div class="token-row"><img class="token-icon" src="icons/wzel.svg" alt="">
+          <span><span class="sym">WZEL</span> <span class="name">Wrapped ZELES</span></span>
+          <span class="amt" id="dash-bal-wzel">—</span></div>
+        <div class="token-row"><img class="token-icon" src="icons/wbtc.svg" alt="">
+          <span><span class="sym">WBTC</span> <span class="name">Wrapped BTC</span></span>
+          <span class="amt" id="dash-bal-wbtc">—</span></div>
+        <div class="token-row"><img class="token-icon" src="icons/zusd.svg" alt="">
+          <span><span class="sym">ZUSD</span> <span class="name">ZELES USD</span></span>
+          <span class="amt" id="dash-bal-zusd">—</span></div>
+      </div>
       <p id="dash-error" class="error" role="alert"></p>
     </div>
 
@@ -141,7 +168,7 @@
 
     <!-- Send -->
     <div id="tab-kirim" class="card" role="tabpanel">
-      <h2><img class="token-icon" src="icons/zel.svg" alt=""> Send ZEL</h2>
+      <h2>Send ZEL</h2>
       <div id="send-form">
         <label for="send-to">Recipient address (zel…)</label>
         <input id="send-to" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
@@ -177,13 +204,13 @@
 
     <!-- Receive -->
     <div id="tab-terima" class="card hidden" role="tabpanel">
-      <h2><img class="token-icon" src="icons/zel.svg" alt=""> Receive ZEL</h2>
+      <h2>Receive ZEL</h2>
       <p>Share this address or its QR code to receive ZEL.</p>
       <div class="qr-wrap"><canvas id="receive-qr" width="232" height="232"
         role="img" aria-label="Wallet address QR code"></canvas></div>
       <p class="mono" id="receive-address"></p>
       <button id="btn-copy-address-2" type="button" class="secondary">Copy address</button>
-      <h3><img class="token-icon" src="icons/faucet.svg" alt=""> Claim from the Faucet</h3>
+      <h3>Claim from the Faucet</h3>
       <p class="hint">Get Testnet ZEL for this address from the faucet.</p>
       <button id="btn-claim-faucet" type="button">Claim from faucet</button>
       <p id="faucet-result" class="ok-msg" role="status"></p>
@@ -193,7 +220,7 @@
 
     <!-- Swap -->
     <div id="tab-swap" class="card hidden" role="tabpanel">
-      <h2><img class="token-icon" src="icons/pool.svg" alt=""> Swap</h2>
+      <h2>Swap</h2>
       <p class="hint" id="swap-pool-info">Loading pool…</p>
       <p class="hint token-balances">
         <span><img class="token-icon" src="icons/zel.svg" alt="ZEL"> <span id="swap-bal-zel">—</span> ZEL</span>
@@ -233,7 +260,7 @@
       <p id="swap-result" class="ok-msg" role="status"></p>
       <p id="swap-error" class="error" role="alert"></p>
 
-      <h3><img class="token-icon" src="icons/wzel.svg" alt=""> Wrap / unwrap ZEL</h3>
+      <h3>Wrap / unwrap ZEL</h3>
       <p class="hint">Wrap ZEL into WZEL 1:1 for token pools, or unwrap back to ZEL at any time.</p>
       <div class="row">
         <div>
@@ -246,7 +273,7 @@
       <p id="wrap-result" class="ok-msg" role="status"></p>
       <p id="wrap-error" class="error" role="alert"></p>
 
-      <h3><img class="token-icon" src="icons/pool.svg" alt=""> Liquidity</h3>
+      <h3>Liquidity</h3>
       <p class="hint" id="liq-hint">Add both tokens of the selected pair to receive LP tokens,
         or withdraw your share. The 0.3% swap fee stays in the pool.</p>
       <div class="row">
@@ -271,7 +298,7 @@
 
     <!-- Staking -->
     <div id="tab-staking" class="card hidden" role="tabpanel">
-      <h2><img class="token-icon" src="icons/validator.svg" alt=""> Staking</h2>
+      <h2>Staking</h2>
       <p class="hint">Delegate ZEL to a validator to help secure the network
         and receive a share of fees. Undelegated ZEL becomes available again
         after the unbonding period ends.</p>
@@ -302,7 +329,7 @@
 
     <!-- Contract -->
     <div id="tab-contract" class="card hidden" role="tabpanel">
-      <h2><img class="token-icon" src="icons/contract.svg" alt=""> Smart contract (WASM)</h2>
+      <h2>Smart contract (WASM)</h2>
       <h3>View (free, read-only)</h3>
       <label for="view-address">Contract address</label>
       <input id="view-address" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
@@ -423,12 +450,12 @@
     </div>
   </section>
 
-  <p id="screen-loading" class="card">Preparing wallet…</p>
+  <p id="screen-loading" class="card auth-wrap">Preparing wallet…</p>
 </main>
-<footer>
-  ZELES CHAIN — Post-Quantum. Proof-of-Stake. Built to Last.<br>
-  ZELES Testnet · Testnet token for development.
-</footer>
+<footer><div class="foot">
+  <span>ZELES CHAIN · Testnet</span>
+  <nav><a href="../">Home</a><a href="../#/docs/overview">Docs</a><a href="../explorer/">Explorer</a></nav>
+</div></footer>
 <script type="module" src="app.js"></script>
 </body>
 </html>

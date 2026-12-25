@@ -238,6 +238,44 @@ validator bersama lingkaran Anda ada di `docs/validator-guide.md`;
 desain cross-contract call, AMM, dan standar token ada di
 `docs/contracts.md`.
 
+## Deploy frontend (Vercel)
+
+Frontend ZELES (Home + Docs, Wallet, Explorer, halaman Faucet) adalah
+situs statis dan bisa di-deploy ke Vercel. Konfigurasi sudah ada di
+`vercel.json`: build command `node scripts/build-vercel.mjs`, output
+`dist/`. Langkahnya:
+
+1. Di Vercel, **Add New → Project**, import repo ini. Framework preset:
+   **Other**. Build command dan output directory terisi otomatis dari
+   `vercel.json` — jangan diubah.
+2. Isi **Environment Variables** (Production, dan Preview bila perlu):
+   - `ZELES_RPC_URL` — URL publik RPC node, mis. `https://rpc.contoh.xyz`
+   - `ZELES_FAUCET_URL` — URL publik faucet backend, mis.
+     `https://faucet.contoh.xyz`
+   - `ZELES_CHAIN_ID` — opsional, default `zeles-testnet-1`
+   - `ZELES_SWAP_CONFIG` — opsional, path `swap-config.json` hasil
+     `scripts/seed-swap.mjs` agar tab Swap langsung terkonfigurasi
+3. **Deploy.** Build pertama memasang Rust minimal dan membangun core
+   kripto WASM dari source (beberapa menit); build berikutnya memakai
+   artefak yang sama bila cache tersedia.
+
+Penting: yang naik ke Vercel hanya frontend statis. **RPC node dan
+faucet backend tidak ikut** — keduanya harus berjalan di server atau
+mesin validator terpisah dan bisa diakses publik lewat HTTPS (reverse
+proxy TLS di depan RPC `26657` dan faucet `18081`), lalu URL-nya diisi
+ke env di atas. Tanpa itu situs tetap tampil, tetapi data jaringan,
+klaim faucet, dan transaksi tidak akan jalan. RPC juga perlu CORS
+mengizinkan origin situs (default `*`; batasi lewat
+`ZELES_RPC_CORS_ORIGINS`).
+
+Build lokal yang sama persis dengan Vercel:
+
+```bash
+ZELES_RPC_URL=https://rpc.contoh.xyz \
+ZELES_FAUCET_URL=https://faucet.contoh.xyz \
+  node scripts/build-vercel.mjs   # hasil di dist/
+```
+
 ## Lisensi
 
 ZELES CHAIN dilisensikan di bawah [MIT License](LICENSE).

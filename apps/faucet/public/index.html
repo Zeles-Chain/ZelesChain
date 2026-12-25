@@ -5,70 +5,173 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ZELES Faucet — Testnet</title>
 <meta name="description" content="ZELES Faucet: get Testnet ZEL for your wallet, staking, and smart contracts.">
+<script>try{var t=localStorage.getItem("zeles.theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<script src="../config.js"></script>
 <style>
-  :root { --orange: #ff6b00; --bg: #000; --surface: #111; --border: #2c2c2c;
-          --text: #f5f5f5; --muted: #b8b8b8; --danger: #ff5252; --ok: #4caf7d; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text);
-         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.5; }
-  a { color: var(--orange); }
-  :focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
-  main { max-width: 880px; margin: 0 auto; padding: 0 1rem 3rem; }
-  header.top { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
-               max-width: 880px; margin: 0 auto; padding: 1rem; }
-  img.logo { height: 44px; max-width: 260px; object-fit: contain; vertical-align: middle; }
-  .logo-fallback { font-size: 1.6rem; font-weight: 800; letter-spacing: 0.08em; color: var(--orange); }
-  .hidden { display: none; }
-  .tagline { color: var(--muted); font-size: 0.9rem; }
-  .net-badge { display: inline-block; vertical-align: middle; margin-left: 0.4rem;
-               padding: 0.12rem 0.6rem; border: 1px solid var(--orange);
-               border-radius: 999px; color: var(--orange); font-size: 0.78rem;
-               font-weight: 700; letter-spacing: 0.03em; }
-  .app-nav { margin-left: auto; display: flex; gap: 0.4rem; flex-wrap: wrap; }
-  .app-nav a { color: var(--text); text-decoration: none; font-weight: 600;
-               padding: 0.4rem 0.8rem; border: 1px solid var(--border); border-radius: 999px; }
-  .app-nav a:hover { border-color: var(--orange); color: var(--orange); }
-  .app-nav a[aria-current="page"] { background: var(--orange); border-color: var(--orange); color: #000; }
-  footer { max-width: 880px; margin: 0 auto; padding: 0 1rem 2rem; color: var(--muted); font-size: 0.88rem; }
-  @media (max-width: 560px) { .app-nav { margin-left: 0; } }
-  .card { background: var(--surface); border: 1px solid var(--border);
-          border-radius: 12px; padding: 1.1rem; margin-bottom: 1rem; }
-  label { display: block; font-weight: 600; margin: 0.8rem 0 0.3rem; }
-  input { width: 100%; background: #1a1a1a; color: var(--text);
-          border: 1px solid var(--border); border-radius: 8px;
-          padding: 0.6rem 0.7rem; font-size: 1rem; }
-  button { background: var(--orange); color: #000; border: none; border-radius: 8px;
-           padding: 0.65rem 1.1rem; font-size: 1rem; font-weight: 700;
-           cursor: pointer; margin-top: 0.9rem; width: 100%; }
-  button:disabled { opacity: 0.45; cursor: not-allowed; }
-  .hint { color: var(--muted); font-size: 0.9rem; }
-  .error { color: var(--danger); white-space: pre-wrap; word-break: break-word; }
-  .ok { color: var(--ok); word-break: break-all; }
-  .mono { font-family: ui-monospace, monospace; word-break: break-all; }
-  table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
-  th, td { text-align: left; padding: 0.4rem 0.3rem; border-bottom: 1px solid var(--border); }
-  th { color: var(--muted); width: 45%; }
-  .token-icon { width: 1.15em; height: 1.15em; vertical-align: -0.22em; margin-right: 0.3em; }
+:root{
+  --bg:#ffffff; --bg-soft:#fafafa; --surface:#ffffff; --surface-2:#f4f4f4;
+  --border:#e6e6e6; --border-strong:#d4d4d4; --text:#171717; --muted:#5f5f5f;
+  --faint:#8a8a8a; --accent:#e85d04; --accent-hover:#c44e03; --accent-soft:#fdeee3;
+  --danger:#c81e1e; --danger-soft:#fdf0f0; --ok:#137547; --ok-soft:#e9f6ef;
+  --warn-bg:#fff8ec; --warn-border:#e8c87a; --radius:10px;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+html[data-theme="dark"]{
+  --bg:#0c0c0c; --bg-soft:#101010; --surface:#111111; --surface-2:#1a1a1a;
+  --border:#262626; --border-strong:#383838; --text:#f2f2f2; --muted:#b5b5b5;
+  --faint:#8a8a8a; --accent:#f07020; --accent-hover:#ff8438; --accent-soft:#2a1a0e;
+  --danger:#ff7a7a; --danger-soft:#2a1212; --ok:#4cc38a; --ok-soft:#0f241a;
+  --warn-bg:#241a08; --warn-border:#6b5518;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);
+  font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif;
+  -webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.hidden{display:none!important}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.mono{font-family:var(--mono);font-size:.92em;overflow-wrap:anywhere}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.hint{color:var(--muted);font-size:13.5px;margin:6px 0 0}
+.error{color:var(--danger);font-size:14px;margin:10px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.ok-msg{color:var(--ok);font-size:14px;margin:10px 0 0;overflow-wrap:anywhere}
+h1{font-size:26px;line-height:1.2;letter-spacing:-.02em;margin:0 0 10px;font-weight:700}
+h2{font-size:17px;line-height:1.3;margin:0 0 12px;font-weight:650}
+h3{font-size:15px;margin:26px 0 8px;font-weight:650}
+p{margin:0 0 12px}
+
+/* header */
+header.top{position:sticky;top:0;z-index:20;height:60px;background:var(--bg);
+  border-bottom:1px solid var(--border);display:flex;align-items:center;gap:14px;padding:0 24px}
+header.top .brand{display:flex;align-items:center;gap:10px;color:var(--text);font-weight:650}
+header.top .brand:hover{text-decoration:none}
+header.top img.logo{height:26px;width:auto;display:block;background:#000;border-radius:6px;padding:3px 6px}
+.logo-fallback{font-weight:800;letter-spacing:.06em}
+.app-title{font-size:15px;font-weight:650;white-space:nowrap}
+.net-badge{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:2px 9px;white-space:nowrap}
+.app-nav{margin-left:auto;display:flex;align-items:center;gap:20px;font-size:14.5px}
+.app-nav a{color:var(--muted);font-weight:500;white-space:nowrap}
+.app-nav a:hover{color:var(--text);text-decoration:none}
+.app-nav a[aria-current="page"]{color:var(--accent);font-weight:650}
+.theme-btn{background:none;border:1px solid var(--border);border-radius:8px;color:var(--muted);
+  width:34px;height:34px;cursor:pointer;font-size:15px;line-height:1;flex:none;margin:0;padding:0}
+.theme-btn:hover{color:var(--text)}
+
+main{max-width:1180px;margin:0 auto;padding:32px 24px 72px}
+main.narrow{max-width:760px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;
+  padding:22px;margin-bottom:16px}
+.card.flush{padding:0;overflow:hidden}
+.card.flush>h2,.card.flush>.card-head{padding:18px 22px 0}
+.card-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.card-head h2{margin:0}
+.card-head .hint{margin:0}
+
+/* forms + buttons */
+label{display:block;margin:16px 0 6px;font-weight:600;font-size:14px}
+input,textarea,select{width:100%;background:var(--surface);color:var(--text);
+  border:1px solid var(--border-strong);border-radius:8px;padding:10px 12px;
+  font-size:15px;font-family:inherit}
+input:focus,textarea:focus,select:focus{border-color:var(--accent);outline:none;
+  box-shadow:0 0 0 3px var(--accent-soft)}
+textarea{min-height:88px;resize:vertical}
+input[type="checkbox"]{width:auto;margin-right:8px;accent-color:var(--accent)}
+input[type="file"]{padding:8px}
+button,.btn{display:inline-block;background:var(--accent);color:#fff;border:1px solid var(--accent);
+  border-radius:8px;padding:9px 18px;font-size:14.5px;font-weight:600;cursor:pointer;
+  text-decoration:none;margin:16px 8px 0 0;font-family:inherit;line-height:1.35}
+button:hover,.btn:hover{background:var(--accent-hover);border-color:var(--accent-hover);text-decoration:none}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.secondary,.btn.secondary{background:none;color:var(--text);border-color:var(--border-strong)}
+button.secondary:hover,.btn.secondary:hover{border-color:var(--faint);background:var(--bg-soft)}
+button.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+button.small{padding:4px 10px;font-size:12.5px;margin:0 0 0 6px;border-radius:6px}
+button.copy-btn{background:none;border:none;color:var(--faint);padding:2px 4px;margin:0 0 0 4px;
+  font-size:12px;font-weight:600;vertical-align:baseline}
+button.copy-btn:hover{color:var(--accent);background:none}
+.warn{background:var(--warn-bg);border:1px solid var(--warn-border);border-radius:8px;
+  padding:12px 14px;margin:14px 0;font-size:14px}
+.row{display:flex;flex-wrap:wrap;gap:0 16px;align-items:end}
+.row>div{flex:1 1 200px}
+
+/* tables */
+.table-scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--border);vertical-align:middle}
+thead th{color:var(--faint);font-weight:600;font-size:11.5px;letter-spacing:.07em;
+  text-transform:uppercase;background:var(--bg-soft);white-space:nowrap}
+tbody tr:last-child td{border-bottom:none}
+tbody tr:hover{background:var(--bg-soft)}
+td.r,th.r{text-align:right}
+table.kv th{width:230px;color:var(--muted);font-weight:550;background:none;
+  text-transform:none;letter-spacing:0;font-size:14px;vertical-align:top}
+table.kv td{overflow-wrap:anywhere}
+.badge{display:inline-block;padding:1px 9px;border-radius:999px;font-size:12px;font-weight:600;
+  background:var(--surface-2);color:var(--muted);white-space:nowrap}
+.badge.active,.badge.success{background:var(--ok-soft);color:var(--ok)}
+.badge.jailed,.badge.failed{background:var(--danger-soft);color:var(--danger)}
+.badge.pending{background:var(--warn-bg);color:#9a6b12}
+html[data-theme="dark"] .badge.pending{color:#e8c87a}
+.type-tag{font-size:12.5px;font-weight:600;color:var(--muted);white-space:nowrap}
+.empty{padding:28px 22px;color:var(--muted);font-size:14.5px;text-align:center}
+.loading{padding:28px 22px;color:var(--faint);font-size:14.5px}
+.pager{display:flex;gap:10px;align-items:center;padding:14px 22px;border-top:1px solid var(--border);
+  font-size:14px;flex-wrap:wrap}
+.pager .spacer{flex:1}
+pre.out{background:var(--surface-2);border:1px solid var(--border);border-radius:8px;
+  padding:12px 14px;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;
+  font-family:var(--mono);font-size:13px;margin:10px 0}
+details{margin:14px 0}
+summary{cursor:pointer;color:var(--accent);font-weight:600;font-size:14px}
+.token-icon{width:20px;height:20px;vertical-align:-5px;margin-right:7px}
+footer{border-top:1px solid var(--border);background:var(--bg-soft);color:var(--muted);font-size:13.5px}
+.foot{max-width:1180px;margin:0 auto;padding:26px 24px;display:flex;gap:16px;flex-wrap:wrap;
+  justify-content:space-between}
+.foot nav{display:flex;gap:18px;flex-wrap:wrap}
+.foot a{color:var(--muted)} .foot a:hover{color:var(--accent)}
+@media (max-width:720px){
+  header.top{padding:0 16px;gap:10px}
+  .app-title{display:none}
+  .app-nav{gap:14px;font-size:13.5px}
+  main{padding:22px 14px 56px}
+  .card{padding:18px 16px}
+  .card.flush>h2,.card.flush>.card-head{padding:16px 16px 0}
+  th,td{padding:9px 10px}
+  table.kv th{width:130px}
+  button,.btn{width:100%;margin-right:0;text-align:center}
+  button.small,button.copy-btn{width:auto}
+}
+
+main{max-width:760px}
+.claim-btn{width:100%;padding:13px 20px;font-size:15.5px}
+#turnstile-box{margin-top:16px}
 </style>
 </head>
 <body>
 <header class="top">
-  <div>
-    <div><img class="logo" src="assets/zeles-logo.png" alt="ZELES CHAIN"
-       onerror="this.classList.add('hidden');document.getElementById('logo-fallback').classList.remove('hidden')">
-  <span id="logo-fallback" class="logo-fallback hidden">ZELES</span> <strong><img class="token-icon" src="icons/faucet.svg" alt="">Faucet</strong> <span class="net-badge">ZELES Testnet</span></div>
-    <div class="tagline">Post-Quantum. Proof-of-Stake. Built to Last.</div>
-  </div>
+  <a class="brand" id="nav-home" href="../" aria-label="ZELES home">
+    <img class="logo" src="assets/zeles-logo.png" alt="ZELES CHAIN"
+      onerror="this.classList.add('hidden');document.getElementById('logo-fallback').classList.remove('hidden')">
+    <span id="logo-fallback" class="logo-fallback hidden">ZELES</span>
+  </a>
+  <span class="app-title">Faucet</span>
+  <span class="net-badge">Testnet</span>
   <nav class="app-nav" aria-label="ZELES navigation">
+    <a id="nav-home-link" href="../">Home</a>
     <a id="nav-wallet" href="../wallet/">Wallet</a>
     <a href="./" aria-current="page">Faucet</a>
     <a id="nav-explorer" href="../explorer/">Explorer</a>
+    <button class="theme-btn" id="theme-btn" type="button" aria-label="Toggle color theme" title="Toggle theme">◐</button>
   </nav>
 </header>
 <main>
 
   <section class="card">
-    <h1 style="margin-top:0"><img class="token-icon" src="icons/faucet.svg" alt="">Testnet Faucet</h1>
+    <h1>Testnet Faucet</h1>
     <p>Get Testnet ZEL for your wallet, staking, and smart contracts.</p>
     <div id="status"><p class="hint">Loading faucet status…</p></div>
   </section>
@@ -85,7 +188,7 @@
                placeholder="Enter if you have an invite code">
       </div>
       <div id="turnstile-box"></div>
-      <button id="claim-btn" type="submit">Claim ZEL</button>
+      <button id="claim-btn" class="claim-btn" type="submit">Claim ZEL</button>
     </form>
     <p id="result" class="ok" role="status"></p>
     <p id="error" class="error" role="alert"></p>
@@ -93,15 +196,25 @@
       <a id="wallet-link" href="../wallet/">ZELES Wallet</a>.</p>
   </section>
 </main>
-<footer>
-  ZELES CHAIN — Post-Quantum. Proof-of-Stake. Built to Last.<br>
-  ZELES Testnet · Testnet token for development.
-</footer>
+<footer><div class="foot">
+  <span>ZELES CHAIN · Testnet</span>
+  <nav><a href="../">Home</a><a href="../#/docs/overview">Docs</a><a href="../explorer/">Explorer</a></nav>
+</div></footer>
 <script>
 (function () {
   "use strict";
   var query = new URLSearchParams(location.search);
-  var explorerBase = (query.get("explorer") || "../explorer/").replace(/#.*$/, "");
+  var deployConfig = window.ZELES_CONFIG || {};
+  // On the static site (/faucet/) the API lives on the faucet service;
+  // when this page is served by the faucet itself the API is same-origin.
+  var apiBase = location.pathname.indexOf("/faucet") === 0
+    ? (deployConfig.faucetUrl || "").replace(/\/$/, "") : "";
+  document.getElementById("theme-btn").addEventListener("click", function () {
+    var next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem("zeles.theme", next); } catch (e) {}
+  });
+  var explorerBase = (query.get("explorer") || deployConfig.explorerUrl || "../explorer/").replace(/#.*$/, "");
   if (!explorerBase.endsWith("/")) explorerBase += "/";
   // Wallet/Explorer are served from the static origin (port 18080); the faucet has its own port.
   if (location.port && location.port !== "18080") {
@@ -140,7 +253,7 @@
     document.head.appendChild(script);
   }
   function loadStatus() {
-    fetch("/api/status").then(function (res) {
+    fetch(apiBase + "/api/status").then(function (res) {
       return res.json().then(function (data) { return { ok: res.ok, data: data }; });
     }).then(function (r) {
       var d = r.data;
@@ -159,7 +272,7 @@
       rows += "<tr><th>Captcha</th><td>" + (captchaEnabled ? "Enabled" : "Disabled") + "</td></tr>";
       statusEl.innerHTML = (r.ok ? "" :
         "<p class='error'>" + esc(d.error || "The faucet service is currently unavailable. Please try again shortly.") + "</p>") +
-        "<table>" + rows + "</table>";
+        "<table class='kv'>" + rows + "</table>";
     }).catch(function () {
       statusEl.innerHTML = "<p class='error'>The faucet service is currently unavailable. Please try again shortly.</p>";
     });
@@ -192,7 +305,7 @@
       payload.captcha_token = token;
     }
     btn.disabled = true;
-    fetch("/api/claim", {
+    fetch(apiBase + "/api/claim", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),

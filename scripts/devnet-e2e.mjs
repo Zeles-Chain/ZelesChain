@@ -40,6 +40,8 @@ for (const [name, url, marker] of [
   ["wallet", `${STATIC}/wallet/`, "ZELES"],
   ["explorer", `${STATIC}/explorer/`, "ZELES"],
   ["faucet", `${FAUCET}/`, "ZELES"],
+  ["faucet statis", `${STATIC}/faucet/`, "ZELES"],
+  ["config", `${STATIC}/config.js`, "ZELES_CONFIG"],
   ["sdk js", `${STATIC}/sdk/index.js`, "ZelesClient"],
   ["ikon WBTC", `${STATIC}/wallet/icons/wbtc.svg`, "<svg"],
   ["ikon validator", `${STATIC}/explorer/icons/validator.svg`, "<svg"],
@@ -50,6 +52,13 @@ for (const [name, url, marker] of [
   assert.ok(text.includes(marker), `${name} tidak mengandung ${marker}`);
   console.log(`frontend ${name}: HTTP 200 (${text.length} byte)`);
 }
+// Explorer: transaksi terbaru seluruh chain lewat GET /txs.
+const txsResponse = await fetch(`${RPC}/txs?limit=5&offset=0`);
+assert.equal(txsResponse.status, 200);
+const txsData = await txsResponse.json();
+assert.ok(Array.isArray(txsData.transactions));
+console.log(`rpc /txs: ${txsData.transactions.length} transaksi terbaru, has_more=${txsData.has_more}`);
+
 const wasmResponse = await fetch(`${STATIC}/wasm/zeles_wasm_bg.wasm`);
 assert.equal(wasmResponse.status, 200);
 console.log(`frontend wasm core: HTTP 200 (${(await wasmResponse.arrayBuffer()).byteLength} byte)`);

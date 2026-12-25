@@ -630,6 +630,55 @@ impl State {
         Ok((total, page))
     }
 
+    /// Transaksi terbaru di seluruh chain, terbaru dulu.
+    ///
+    /// Mengembalikan `(has_more, halaman)`. Memindai block dari yang
+    /// terbaru dan berhenti begitu halaman + satu transaksi ekstra
+    /// terkumpul, jadi biayanya sebanding dengan ukuran halaman.
+    pub fn latest_txs(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> Result<(bool, Vec<(String, TxRecord)>)> {
+        let read = self.db.begin_read()?;
+        let txs_table = read.open_table(TXS)?;
+        let want = offset.saturating_add(limit).saturating_add(1);
+        let mut found: Vec<(String, TxRecord)> = Vec::new();
+        let mut height = self.latest_height()?;
+        loop {
+            let block = self.block(height)?;
+            for (tx_id, tx) in block.tx_ids.iter().zip(block.transactions.iter()).rev() {
+                let outcome = match txs_table.get(tx_id.as_str())? {
+                    Some(value) => {
+                        let record: TxRecord = serde_json::from_str(value.value())
+                            .map_err(|error| StateError::Storage(error.to_string()))?;
+                        record.outcome
+                    }
+                    None => None,
+                };
+                found.push((
+                    tx_id.clone(),
+                    TxRecord {
+                        tx: tx.clone(),
+                        height: block.height,
+                        block_hash: block.hash.clone(),
+                        outcome,
+                    },
+                ));
+                if found.len() >= want {
+                    break;
+                }
+            }
+            if found.len() >= want || height == 0 {
+                break;
+            }
+            height -= 1;
+        }
+        let has_more = found.len() > offset.saturating_add(limit);
+        let page = found.into_iter().skip(offset).take(limit).collect();
+        Ok((has_more, page))
+    }
+
     /// Daftar validator beserta stake total, termasuk yang di-jail.
     pub fn validators(&self) -> Vec<(Validator, u128)> {
         self.snapshot
@@ -1874,6 +1923,14 @@ mod tests {
         let stranger = KeypairZeles::from_seed([0x55; 32]);
         assert_eq!(state.address_txs(stranger.address(), 50, 0).unwrap().0, 0);
         assert!(state.address_txs("zelbukanalamat", 50, 0).is_err());
+        // Transaksi terbaru seluruh chain: urutan menurun + pagination.
+        let (has_more, page) = state.latest_txs(1, 0).unwrap();
+        assert!(has_more);
+        assert_eq!(page.len(), 1);
+        let (has_more, rest) = state.latest_txs(50, 1).unwrap();
+        assert!(!has_more);
+        assert_eq!(page.len() + rest.len(), 2);
+        assert!(page[0].1.height >= rest[0].1.height);
         let _ = std::fs::remove_dir_all(dir);
     }
 

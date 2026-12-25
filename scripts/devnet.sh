@@ -148,26 +148,8 @@ done
 
 echo "== Rakit frontend statis di ${DATA_DIR}/www =="
 WWW="${DATA_DIR}/www"
-rm -rf "${WWW}"
-mkdir -p "${WWW}/wallet" "${WWW}/explorer" "${WWW}/sdk" "${WWW}/wasm" "${WWW}/assets" "${WWW}/examples"
-cp scripts/devnet-home.html "${WWW}/index.html"
-cp apps/web-wallet/index.html apps/web-wallet/app.js apps/web-wallet/style.css "${WWW}/wallet/"
-mkdir -p "${WWW}/wallet/icons" "${WWW}/explorer/icons"
-cp apps/web-wallet/icons/*.svg "${WWW}/wallet/icons/"
-cp apps/explorer/icons/*.svg "${WWW}/explorer/icons/"
-[[ -f apps/web-wallet/qr.js ]] && cp apps/web-wallet/qr.js "${WWW}/wallet/"
-cp apps/explorer/index.html apps/explorer/app.js apps/explorer/style.css "${WWW}/explorer/"
-cp packages/sdk-ts/src/index.js "${WWW}/sdk/index.js"
-# SDK memuat core WASM dari ../wasm/ relatif terhadap /sdk/index.js.
-cp packages/sdk-ts/wasm/* "${WWW}/wasm/"
-cp assets/branding/zeles-logo.png "${WWW}/assets/zeles-logo.png"
-COUNTER_WASM="examples/hello-counter/target/wasm32-unknown-unknown/release/hello_counter.wasm"
-[[ -f "${COUNTER_WASM}" ]] && cp "${COUNTER_WASM}" "${WWW}/examples/hello-counter.wasm"
-for pair in "zrc20-token zrc20_token zrc20-token" "amm-swap amm_swap amm-swap" "zrc721-nft zrc721_nft zrc721-nft" "wzel wzel wzel"; do
-  set -- $pair
-  wasm="examples/$1/target/wasm32-unknown-unknown/release/$2.wasm"
-  [[ -f "${wasm}" ]] && cp "${wasm}" "${WWW}/examples/$3.wasm"
-done
+ZELES_RPC_URL="$(rpc 1)" ZELES_FAUCET_URL="http://127.0.0.1:${FAUCET_PORT}" \
+  node scripts/build-frontend.mjs "${WWW}"
 
 wait_health() {
   local index="$1"

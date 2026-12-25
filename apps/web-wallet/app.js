@@ -24,14 +24,16 @@ let confirmPositions = [];
 function configValue(param, storageKey, fallback) {
   return query.get(param) || localStorage.getItem(storageKey) || fallback;
 }
+const DEPLOY_CONFIG = window.ZELES_CONFIG || {};
 function rpcUrl() {
-  return configValue("rpc", "zeles.rpcUrl", sdk?.DRAFT_DEFAULT_RPC || "http://127.0.0.1:26657");
+  return configValue("rpc", "zeles.rpcUrl",
+    DEPLOY_CONFIG.rpcUrl || sdk?.DRAFT_DEFAULT_RPC || "http://127.0.0.1:26657");
 }
 function explorerUrl() {
-  return configValue("explorer", "zeles.explorerUrl", "../explorer/");
+  return configValue("explorer", "zeles.explorerUrl", DEPLOY_CONFIG.explorerUrl || "../explorer/");
 }
 function faucetUrl() {
-  return configValue("faucet", "zeles.faucetUrl", "http://127.0.0.1:18081");
+  return configValue("faucet", "zeles.faucetUrl", DEPLOY_CONFIG.faucetUrl || "http://127.0.0.1:18081");
 }
 document.getElementById("nav-faucet")?.setAttribute("href", faucetUrl() + "/");
 function explorerTxLink(txId) {
@@ -215,6 +217,7 @@ async function refreshDashboard() {
     const height = health.latest_height ?? health.height ?? "?";
     setText("rpc-status", `RPC connected · chain ${chainId} · height ${height}`);
     setText("dash-balance", balance.balance_zel ?? fmtBase(balance.balance_base_units));
+    setText("dash-bal-zel", balance.balance_zel ?? fmtBase(balance.balance_base_units));
     setText("dash-nonce", balance.nonce ?? "—");
     setText("dash-error", "");
   } catch (err) {
@@ -916,6 +919,10 @@ async function loadSwap() {
     setText("swap-bal-wbtc", fmtUnits(wbtc.return_json?.balance ?? "0", 8));
     setText("swap-bal-zusd", fmtUnits(zusd.return_json?.balance ?? "0", 9));
     setText("swap-bal-lp", fmtBase(lp.return_json?.lp_balance ?? "0"));
+    setText("dash-bal-zel", zelBalance.balance_zel ?? fmtBase(zelBalance.balance_base_units));
+    setText("dash-bal-wzel", fmtUnits(wzel.return_json?.balance ?? "0", 9));
+    setText("dash-bal-wbtc", fmtUnits(wbtc.return_json?.balance ?? "0", 8));
+    setText("dash-bal-zusd", fmtUnits(zusd.return_json?.balance ?? "0", 9));
     setText("swap-error", "");
     updateSwapEstimate();
   } catch (err) {
@@ -1227,3 +1234,10 @@ $("btn-export-hide").addEventListener("click", () => {
   }
   show(hasStoredWallet() ? "screen-unlock" : "screen-welcome");
 })();
+
+// --- Theme toggle (shared preference with Home/Docs) ---
+document.getElementById("theme-btn")?.addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("zeles.theme", next); } catch { /* private mode */ }
+});

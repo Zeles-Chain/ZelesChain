@@ -7,6 +7,7 @@
 //! - `GET /balance/{address}`
 //! - `GET /address/{address}` (akun + contract + validator dalam satu respons)
 //! - `GET /address/{address}/txs?limit=50&offset=0` (riwayat, terbaru dulu)
+//! - `GET /txs?limit=20&offset=0` (transaksi terbaru seluruh chain)
 //! - `POST /tx` (body: transaksi native JSON; transfer maupun staking)
 //! - `GET /tx/{id}` (dengan `"status":"final"`)
 //! - `GET /block/latest` dan `GET /block/{height}` (termasuk `tx_records`
@@ -586,6 +587,45 @@ fn handle_inner(
                             "total": total,
                             "limit": limit,
                             "offset": offset,
+                            "transactions": transactions,
+                        }),
+                    )
+                }
+                Err(error) => state_error_response(error),
+            }
+        }
+        (Method::Get, ["txs"]) => {
+            let limit = match query_limit(&query, 20) {
+                Ok(limit) => limit,
+                Err(message) => return error_response(400, message),
+            };
+            let offset = match query_u64(&query, "offset") {
+                Ok(offset) => offset.unwrap_or(0),
+                Err(message) => return error_response(400, message),
+            };
+            let offset_usize = usize::try_from(offset).unwrap_or(usize::MAX);
+            match state.latest_txs(limit, offset_usize) {
+                Ok((has_more, records)) => {
+                    let transactions: Vec<serde_json::Value> = records
+                        .into_iter()
+                        .map(|(tx_id, record)| {
+                            serde_json::json!({
+                                "tx_id": tx_id,
+                                "height": record.height,
+                                "block_hash": record.block_hash,
+                                "tx": record.tx,
+                                "outcome": record.outcome,
+                            })
+                        })
+                        .collect();
+                    json_response(
+                        200,
+                        serde_json::json!({
+                            "chain_id": state.chain_id(),
+                            "latest_height": state.latest_height().unwrap_or(0),
+                            "limit": limit,
+                            "offset": offset,
+                            "has_more": has_more,
                             "transactions": transactions,
                         }),
                     )

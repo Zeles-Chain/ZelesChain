@@ -3,142 +3,1080 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ZELES CHAIN — Testnet</title>
-<meta name="description" content="ZELES Testnet: a Proof-of-Stake network with ML-DSA-44 post-quantum signatures and WASM smart contracts.">
+<title>ZELES CHAIN — Post-Quantum. Proof-of-Stake. Built to Last.</title>
+<meta name="description" content="ZELES CHAIN is a post-quantum Proof-of-Stake Layer 1 with WASM smart contracts.">
+<script src="config.js"></script>
 <style>
-  :root { color-scheme: dark; --orange:#FF6B00; --surface:#111; --surface-2:#1a1a1a;
-          --border:#2c2c2c; --text:#f5f5f5; --muted:#b8b8b8; }
-  * { box-sizing:border-box; }
-  body { margin:0; background:#000; color:var(--text);
-         font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; line-height:1.5; }
-  a { color:var(--orange); }
-  :focus-visible { outline:2px solid var(--orange); outline-offset:2px; }
-  header.top { display:flex; align-items:center; gap:1rem; flex-wrap:wrap;
-               max-width:960px; margin:0 auto; padding:1rem; }
-  header.top img.logo { height:44px; max-width:260px; object-fit:contain; }
-  .net-badge { display:inline-block; vertical-align:middle; margin-left:0.4rem;
-               padding:0.12rem 0.6rem; border:1px solid var(--orange);
-               border-radius:999px; color:var(--orange); font-size:0.78rem;
-               font-weight:700; letter-spacing:0.03em; white-space:nowrap; }
-  .app-nav { margin-left:auto; display:flex; gap:0.4rem; flex-wrap:wrap; }
-  .app-nav a { color:var(--text); text-decoration:none; font-weight:600;
-               padding:0.4rem 0.8rem; border:1px solid var(--border); border-radius:999px; }
-  .app-nav a:hover { border-color:var(--orange); color:var(--orange); }
-  main { max-width:960px; margin:0 auto; padding:1rem 1rem 3rem; }
-  .hero { text-align:center; padding:2.2rem 1rem 1.6rem; }
-  .hero img.logo { width:min(520px,90vw); display:block; margin:0 auto 10px; }
-  .hero h1 { font-size:1.5rem; margin:0.4rem 0 0.5rem; }
-  .hero .tagline { color:var(--orange); font-weight:700; margin:0 0 0.8rem; }
-  .hero p.lead { color:var(--muted); max-width:640px; margin:0 auto; }
-  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
-           gap:0.8rem; margin:1.4rem 0; }
-  .stat { background:var(--surface); border:1px solid var(--border);
-          border-radius:12px; padding:1rem; }
-  .stat .value { font-size:1.4rem; font-weight:800; color:var(--orange); word-break:break-all; }
-  .stat .label { color:var(--muted); font-size:0.85rem; margin-top:0.2rem; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; }
-  a.card { display:block; background:var(--surface); border:1px solid var(--border);
-           border-radius:14px; padding:20px; color:inherit; text-decoration:none; }
-  a.card:hover, a.card:focus { border-color:var(--orange); }
-  a.card h2 { margin:0 0 8px; color:var(--orange); font-size:1.2rem; }
-  a.card p { margin:0; color:var(--muted); }
-  .panel { margin-top:16px; background:var(--surface); border:1px solid var(--border);
-           border-radius:14px; padding:20px; }
-  .panel h2 { margin-top:0; font-size:1.05rem; color:var(--orange); }
-  .panel ol { line-height:1.7; color:#ddd; margin-bottom:0; }
-  code { color:#ffb27a; word-break:break-all; }
-  footer { max-width:960px; margin:0 auto; padding:0 1rem 2rem;
-           color:var(--muted); font-size:0.88rem; }
-  @media (max-width:560px) { .app-nav { margin-left:0; } .hero h1 { font-size:1.25rem; } }
+:root{
+  --bg:#ffffff; --bg-soft:#fafafa; --sidebar:#f7f7f7; --text:#171717; --muted:#5f5f5f;
+  --faint:#8a8a8a; --border:#e6e6e6; --accent:#e85d04; --accent-soft:#fdeee3;
+  --code-bg:#f4f4f4; --th-bg:#fafafa; --btn-bg:#171717; --btn-text:#ffffff;
+}
+html[data-theme="dark"]{
+  --bg:#0c0c0c; --bg-soft:#111111; --sidebar:#101010; --text:#f2f2f2; --muted:#b5b5b5;
+  --faint:#8a8a8a; --border:#262626; --accent:#f07020; --accent-soft:#2a1a0e;
+  --code-bg:#161616; --th-bg:#141414; --btn-bg:#f2f2f2; --btn-text:#111111;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);
+  font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif;
+  -webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.86em;
+  background:var(--code-bg);border-radius:6px;padding:.12em .4em;overflow-wrap:anywhere}
+
+header{position:sticky;top:0;z-index:20;height:60px;background:var(--bg);
+  border-bottom:1px solid var(--border);display:flex;align-items:center;gap:28px;padding:0 24px}
+.brand{display:flex;align-items:center;gap:10px;color:var(--text);font-weight:650;letter-spacing:.02em}
+.brand:hover{text-decoration:none}
+.brand img{height:26px;width:auto;display:block;background:#000;border-radius:6px;padding:3px 6px}
+.badge{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--accent);
+  background:var(--accent-soft);border-radius:999px;padding:2px 9px}
+header nav{margin-left:auto;display:flex;align-items:center;gap:22px;font-size:14.5px}
+header nav a{color:var(--muted)}
+header nav a:hover{color:var(--text);text-decoration:none}
+header nav a.active{color:var(--accent);font-weight:600}
+.launch{background:var(--btn-bg);color:var(--btn-text)!important;border-radius:8px;padding:7px 16px;font-weight:600}
+.launch:hover{opacity:.85}
+.theme-btn{background:none;border:1px solid var(--border);border-radius:8px;color:var(--muted);
+  width:34px;height:34px;cursor:pointer;font-size:15px;line-height:1}
+.theme-btn:hover{color:var(--text)}
+
+.wrap{max-width:860px;margin:0 auto;padding:48px 24px 72px}
+h1{font-size:32px;line-height:1.2;letter-spacing:-.02em;margin:0 0 14px;font-weight:700}
+h2{font-size:22px;line-height:1.3;letter-spacing:-.01em;margin:44px 0 12px;padding-top:28px;
+  border-top:1px solid var(--border);font-weight:650}
+h3{font-size:17px;margin:28px 0 8px;font-weight:650}
+p{margin:0 0 14px}
+.lede{font-size:17.5px;color:var(--muted);max-width:680px}
+.muted{color:var(--muted)} .small{font-size:14px}
+ul,ol{margin:0 0 14px;padding-left:22px}
+li{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0 20px;font-size:14.5px;display:block;overflow-x:auto}
+th,td{border:1px solid var(--border);padding:8px 12px;text-align:left;vertical-align:top}
+th{background:var(--th-bg);font-weight:600;white-space:nowrap}
+.tagline{color:var(--muted);font-size:15px;margin:-6px 0 18px}
+.actions{display:flex;gap:12px;flex-wrap:wrap;margin:22px 0 6px}
+.btn{display:inline-block;background:var(--accent);color:#fff;border-radius:8px;padding:9px 20px;font-weight:600;font-size:15px}
+.btn:hover{text-decoration:none;opacity:.9}
+.btn.secondary{background:none;color:var(--text);border:1px solid var(--border)}
+.btn.secondary:hover{border-color:var(--faint)}
+.link-list{list-style:none;padding:0;margin:0}
+.link-list li{padding:10px 0;border-bottom:1px solid var(--border);display:flex;gap:16px;flex-wrap:wrap}
+.link-list .name{font-weight:600;min-width:190px}
+.link-list .desc{color:var(--muted)}
+.stats td:first-child{color:var(--muted);width:230px}
+.stats td:last-child{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px}
+
+.rail-wrap{position:relative;margin:18px 0 8px}
+.rail{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 2px 14px;
+  scrollbar-width:thin;cursor:grab}
+.rail:active{cursor:grabbing}
+.phase{scroll-snap-align:start;flex:0 0 min(320px,84vw);border:1px solid var(--border);
+  border-radius:12px;padding:20px;background:var(--bg-soft)}
+.phase .when{font-size:12px;font-weight:650;letter-spacing:.07em;text-transform:uppercase;color:var(--faint)}
+.phase h3{margin:8px 0 4px;font-size:18px}
+.phase .status{display:inline-block;font-size:12px;font-weight:650;color:var(--accent);
+  background:var(--accent-soft);border-radius:999px;padding:1px 9px;margin-bottom:10px}
+.phase p,.phase li{font-size:14.5px;color:var(--muted)}
+.phase ul{padding-left:18px;margin:0}
+.rail-nav{display:flex;gap:8px;justify-content:flex-end}
+.rail-nav button{background:none;border:1px solid var(--border);border-radius:8px;color:var(--muted);
+  width:34px;height:34px;cursor:pointer;font-size:15px}
+.rail-nav button:hover{color:var(--text)}
+
+/* ---------- home (landing) ---------- */
+.landing{max-width:1180px;margin:0 auto;padding:0 24px}
+.hero{padding:96px 0 64px;max-width:880px}
+.eyebrow{font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin:0 0 22px}
+.hero h1{font-size:clamp(44px,7vw,76px);line-height:1.04;letter-spacing:-.03em;margin:0 0 24px;font-weight:750}
+.hero .lede{font-size:19px;max-width:640px}
+.hero .actions{margin-top:34px}
+.btn{padding:12px 26px;font-size:16px;border-radius:10px}
+.stat-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:24px;border-top:1px solid var(--border);
+  border-bottom:1px solid var(--border);padding:26px 0;margin:8px 0 0}
+.stat .num{font-size:26px;font-weight:700;letter-spacing:-.02em;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.stat .lbl{font-size:12px;font-weight:650;letter-spacing:.09em;text-transform:uppercase;color:var(--faint);margin-top:4px}
+.stat-note{font-size:13.5px;color:var(--faint);margin:12px 0 0}
+.home-section{padding:72px 0 8px}
+.section-label{font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin:0 0 14px}
+.home-section>h2{border-top:none;padding-top:0;margin:0 0 16px;font-size:34px;letter-spacing:-.02em}
+.section-intro{color:var(--muted);max-width:640px;font-size:17px;margin-bottom:36px}
+.feature-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:0 40px}
+.feature{border-top:1px solid var(--border);padding:24px 0 28px}
+.feature h3{margin:0 0 8px;font-size:17px}
+.feature p{color:var(--muted);font-size:15px;margin:0}
+.eco-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.eco-card{display:block;border:1px solid var(--border);border-radius:14px;padding:22px;color:var(--text);background:var(--bg)}
+.eco-card:hover{text-decoration:none;border-color:var(--accent)}
+.eco-card h3{margin:0 0 6px;font-size:17px}
+.eco-card p{color:var(--muted);font-size:14.5px;margin:0}
+.eco-card .go{color:var(--accent);font-weight:600;font-size:14px;display:inline-block;margin-top:14px}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:start}
+.big-num{font-size:clamp(40px,6vw,64px);font-weight:750;letter-spacing:-.03em;line-height:1.05;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.big-num small{display:block;font-size:15px;font-family:inherit;font-weight:600;color:var(--muted);letter-spacing:0;margin-top:10px}
+.plain-list{list-style:none;padding:0;margin:0}
+.plain-list li{border-top:1px solid var(--border);padding:14px 0;color:var(--muted);font-size:15.5px}
+.plain-list li strong{color:var(--text)}
+.cta-band{border-top:1px solid var(--border);margin-top:80px;padding:64px 0 84px;text-align:left}
+.cta-band h2{border-top:none;padding-top:0;margin:0 0 14px;font-size:34px;letter-spacing:-.02em}
+@media (max-width:900px){
+  .hero{padding:56px 0 44px}
+  .stat-strip{grid-template-columns:1fr 1fr}
+  .feature-grid,.eco-grid,.split{grid-template-columns:1fr}
+  .home-section{padding:52px 0 4px}
+}
+
+.docs{display:flex;align-items:stretch;max-width:1240px;margin:0 auto}
+aside{flex:0 0 280px;background:var(--sidebar);border-right:1px solid var(--border);
+  padding:28px 18px 48px;position:sticky;top:60px;height:calc(100vh - 60px);overflow-y:auto}
+aside .group{font-size:11.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;
+  color:var(--faint);margin:24px 10px 8px}
+aside .group:first-child{margin-top:0}
+aside a{display:block;color:var(--muted);font-size:14.5px;padding:6px 10px;border-radius:8px}
+aside a:hover{color:var(--text);text-decoration:none;background:var(--bg-soft)}
+aside a.active{color:var(--accent);background:var(--accent-soft);font-weight:600}
+article{flex:1;min-width:0;max-width:860px;padding:48px 40px 72px}
+.crumb{font-size:13px;color:var(--faint);margin-bottom:10px}
+.prev-next{display:flex;justify-content:space-between;gap:16px;margin-top:56px;
+  padding-top:20px;border-top:1px solid var(--border);font-size:14.5px}
+.prev-next .lbl{display:block;font-size:12px;color:var(--faint);text-transform:uppercase;letter-spacing:.07em}
+.prev-next .next{text-align:right;margin-left:auto}
+
+.codeblock{background:var(--code-bg);border-radius:10px;margin:14px 0 20px;overflow:hidden}
+.codeblock .bar{display:flex;align-items:center;justify-content:space-between;
+  padding:7px 14px;border-bottom:1px solid var(--border)}
+.codeblock .lang{font-size:11px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--faint)}
+.codeblock .copy{background:none;border:none;color:var(--muted);font-size:12.5px;cursor:pointer;padding:2px 4px}
+.codeblock .copy:hover{color:var(--accent)}
+.codeblock pre{margin:0;padding:14px 16px;overflow-x:auto}
+.codeblock code{background:none;padding:0;font-size:13.5px;line-height:1.55;color:var(--text)}
+.callout{border-left:3px solid var(--accent);background:var(--accent-soft);
+  border-radius:0 10px 10px 0;padding:12px 16px;margin:16px 0;font-size:15px}
+.callout p{margin:0}
+
+footer{border-top:1px solid var(--border);background:var(--bg-soft)}
+.foot{max-width:1240px;margin:0 auto;padding:44px 24px 36px;display:grid;
+  grid-template-columns:2fr 1fr 1fr 1fr;gap:32px}
+.foot h4{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--faint);margin:0 0 12px}
+.foot ul{list-style:none;padding:0;margin:0}
+.foot li{margin:7px 0;font-size:14.5px}
+.foot a{color:var(--muted)} .foot a:hover{color:var(--accent)}
+.foot .about{color:var(--muted);font-size:14.5px;max-width:300px}
+.copy-line{max-width:1240px;margin:0 auto;padding:0 24px 30px;color:var(--faint);font-size:13px}
+
+@media (max-width:900px){
+  .docs{flex-direction:column}
+  aside{position:static;height:auto;flex:none;border-right:none;border-bottom:1px solid var(--border);
+    padding:16px 18px;display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center}
+  aside .group{width:100%;margin:14px 10px 4px}
+  article{padding:32px 24px 56px}
+  .foot{grid-template-columns:1fr 1fr}
+  header{gap:16px;padding:0 16px}
+  header nav{gap:14px;font-size:14px}
+  header nav .hide-m{display:none}
+  h1{font-size:27px}
+}
 </style>
 </head>
 <body>
-<header class="top">
-  <img class="logo" src="assets/zeles-logo.png" alt="ZELES CHAIN">
-  <span class="net-badge">ZELES Testnet</span>
-  <nav class="app-nav" aria-label="ZELES navigation">
-    <a href="wallet/">Wallet</a>
-    <a id="nav-faucet" href="http://127.0.0.1:18081/">Faucet</a>
-    <a href="explorer/">Explorer</a>
+
+<header>
+  <a class="brand" href="#/"><img src="assets/zeles-logo.png" alt="ZELES CHAIN"></a>
+  <span class="badge">Testnet</span>
+  <nav>
+    <a href="#/" data-nav="home">Home</a>
+    <a href="#/docs/overview" data-nav="docs">Docs</a>
+    <a href="#/roadmap" data-nav="roadmap" class="hide-m">Roadmap</a>
+    <button class="theme-btn" id="themeBtn" type="button" aria-label="Toggle color theme" title="Toggle theme">◐</button>
+    <a class="launch" href="wallet/">Launch App</a>
   </nav>
 </header>
-<main>
-  <section class="hero">
-    <img class="logo" src="assets/zeles-logo.png" alt="ZELES">
-    <p class="tagline">Post-Quantum. Proof-of-Stake. Built to Last.</p>
-    <h1>ZELES Testnet</h1>
-    <p class="lead">A Proof-of-Stake network with ML-DSA-44 post-quantum signatures,
-      WASM smart contracts, and predictable fees.
-      Create a wallet, get ZEL from the faucet, and start transacting.</p>
-  </section>
 
-  <section class="stats" aria-label="Network statistics">
-    <div class="stat"><div class="value" id="stat-height">—</div><div class="label">Block height</div></div>
-    <div class="stat"><div class="value" id="stat-validators">—</div><div class="label">Active validators</div></div>
-    <div class="stat"><div class="value" id="stat-finality">—</div><div class="label">Finality</div></div>
-    <div class="stat"><div class="value" id="stat-chain">zeles-testnet-1</div><div class="label">Chain ID</div></div>
-  </section>
-  <p id="net-status" style="color:var(--muted);margin-top:0">Connecting to the network…</p>
+<main id="homeView">
+  <div class="landing">
+    <section class="hero">
+      <p class="eyebrow">ZELES CHAIN · Testnet</p>
+      <h1>Post-Quantum.<br>Proof-of-Stake.<br>Built to Last.</h1>
+      <p class="lede">ZELES is a Layer 1 blockchain with post-quantum signatures from the
+        first block, BFT consensus with immediate finality, and WASM smart contracts
+        written in Rust. It is running today as a private testnet, with a public
+        testnet and mainnet planned in stages.</p>
+      <div class="actions">
+        <a class="btn" href="wallet/">Launch App</a>
+        <a class="btn secondary" href="#/docs/overview">Read Docs</a>
+      </div>
+    </section>
 
-  <div class="grid">
-    <a class="card" href="wallet/">
-      <h2>Wallet</h2>
-      <p>Create a wallet from a 24-word seed phrase, manage ZEL, swap, stake, and use smart contracts.</p>
-    </a>
-    <a class="card" id="faucet-link" href="http://127.0.0.1:18081/">
-      <h2>Faucet</h2>
-      <p>Get Testnet ZEL for your wallet address.</p>
-    </a>
-    <a class="card" href="wallet/">
-      <h2>Swap</h2>
-      <p>Trade ZEL and ZUSD in the AMM pool, or provide liquidity from the Swap tab in the wallet.</p>
-    </a>
-    <a class="card" href="explorer/">
-      <h2>Explorer</h2>
-      <p>View blocks, transactions, addresses, validators, and contracts.</p>
-    </a>
+    <div class="stat-strip" aria-label="Network status">
+      <div class="stat"><div class="num" id="stHeight">—</div><div class="lbl">Block height</div></div>
+      <div class="stat"><div class="num" id="stValidators">—</div><div class="lbl">Active validators</div></div>
+      <div class="stat"><div class="num">1B ZEL</div><div class="lbl">Fixed total supply</div></div>
+      <div class="stat"><div class="num" id="stChain">zeles-testnet-1</div><div class="lbl">Chain ID</div></div>
+    </div>
+    <p class="stat-note" id="stNote">Live values load from the network RPC when it is reachable.</p>
+
+    <section class="home-section">
+      <p class="section-label">Network</p>
+      <h2>Built for the quantum era</h2>
+      <p class="section-intro">Every account, validator, and contract call is secured
+        with cryptography designed to hold up against quantum computers.</p>
+      <div class="feature-grid">
+        <div class="feature"><h3>Post-quantum signatures</h3>
+          <p>ML-DSA-44 (FIPS 204) signs every transaction and validator vote from genesis.</p></div>
+        <div class="feature"><h3>Proof-of-Stake BFT</h3>
+          <p>Blocks finalize immediately once 2/3 of active stake agrees. No forks to wait out.</p></div>
+        <div class="feature"><h3>WASM smart contracts</h3>
+          <p>Deterministic contracts written in Rust, with metered execution and isolated storage.</p></div>
+        <div class="feature"><h3>Fixed supply</h3>
+          <p>1,000,000,000 ZEL created once at genesis. No further minting, ever.</p></div>
+        <div class="feature"><h3>Native swap</h3>
+          <p>An on-chain AMM for ZEL, WZEL, WBTC, and ZUSD with deep liquidity pools.</p></div>
+        <div class="feature"><h3>Predictable fees</h3>
+          <p>Simple, known fees instead of a gas auction, so costs stay easy to plan.</p></div>
+      </div>
+    </section>
+
+    <section class="home-section">
+      <p class="section-label">Ecosystem</p>
+      <h2>Everything in one app</h2>
+      <p class="section-intro">Wallet, swap, staking, contracts, and explorer share one
+        account and one seed phrase.</p>
+      <div class="eco-grid">
+        <a class="eco-card" href="wallet/"><h3>Wallet</h3>
+          <p>Create or import a 24-word seed phrase and hold ZEL, WZEL, WBTC, and ZUSD.</p>
+          <span class="go">Open wallet →</span></a>
+        <a class="eco-card" href="wallet/"><h3>Swap</h3>
+          <p>Trade between ZEL, WZEL, WBTC, and ZUSD, and provide liquidity to the pools.</p>
+          <span class="go">Open swap →</span></a>
+        <a class="eco-card" href="faucet/" data-faucet-link><h3>Faucet</h3>
+          <p>Claim testnet ZEL to try transfers, staking, and contracts.</p>
+          <span class="go">How it works →</span></a>
+        <a class="eco-card" href="explorer/"><h3>Explorer</h3>
+          <p>Blocks, transactions, validators, staking, and contract activity.</p>
+          <span class="go">Open explorer →</span></a>
+        <a class="eco-card" href="wallet/"><h3>Staking</h3>
+          <p>Delegate ZEL to validators and earn a share of network fees.</p>
+          <span class="go">Open staking →</span></a>
+        <a class="eco-card" href="#/docs/contracts"><h3>Contracts</h3>
+          <p>Deploy Rust WASM contracts: tokens, NFTs, escrow, and AMM pools.</p>
+          <span class="go">Read the guide →</span></a>
+      </div>
+    </section>
+
+    <section class="home-section">
+      <p class="section-label">Token</p>
+      <h2>ZEL, fixed at one billion</h2>
+      <div class="split">
+        <div class="big-num">1,000,000,000<small>ZEL total supply, created once at genesis</small></div>
+        <ul class="plain-list">
+          <li><strong>No further minting.</strong> Supply can only stay the same or shrink through fee burn.</li>
+          <li><strong>Staking rewards</strong> come from transaction fees and the genesis reward pool.</li>
+          <li><strong>Used for</strong> fees, staking, contract deployment, and liquidity.</li>
+          <li><strong>9 decimals</strong>, with checksum <code>zel…</code> addresses.</li>
+        </ul>
+      </div>
+      <p class="small" style="margin-top:18px"><a href="#/docs/tokenomics">Tokenomics in detail →</a></p>
+    </section>
+
+    <section class="home-section" id="roadmapSection">
+      <p class="section-label">Roadmap</p>
+      <h2>From private testnet to mainnet</h2>
+      <p class="section-intro">Drag or scroll sideways. Dates after the current phase
+        are targets, confirmed as each stage is ready.</p>
+      <div class="rail-wrap">
+        <div class="rail" id="rail">
+          <section class="phase">
+            <div class="when">Now</div><h3>Private Testnet</h3><span class="status">Live</span>
+            <ul>
+              <li>Small circle of validators</li>
+              <li>Wallet, faucet, swap, staking, contracts, explorer</li>
+              <li>ZEL / WZEL / WBTC / ZUSD liquidity pools</li>
+              <li>Rust and TypeScript SDKs</li>
+            </ul>
+          </section>
+          <section class="phase">
+            <div class="when">Target 2027</div><h3>Public Testnet</h3><span class="status">Next</span>
+            <ul>
+              <li>Curated validators, opened in stages</li>
+              <li>Public faucet and RPC endpoints</li>
+              <li>Validator onboarding guide and support</li>
+              <li>Testnet incentives for operators</li>
+            </ul>
+          </section>
+          <section class="phase">
+            <div class="when">Target 2027</div><h3>Incentivized Testnet &amp; Audit</h3><span class="status">Planned</span>
+            <ul>
+              <li>Larger validator set and load testing</li>
+              <li>Independent security audit</li>
+              <li>Bug bounty program</li>
+              <li>Governance preparation</li>
+            </ul>
+          </section>
+          <section class="phase">
+            <div class="when">Target Q4 2027</div><h3>Mainnet</h3><span class="status">Planned</span>
+            <ul>
+              <li>Mainnet genesis with fixed 1B ZEL supply</li>
+              <li>Curated validators, then permissionless in stages</li>
+              <li>Open delegation for all ZEL holders</li>
+              <li>Developer ecosystem programs</li>
+            </ul>
+          </section>
+        </div>
+        <div class="rail-nav">
+          <button type="button" id="railPrev" aria-label="Previous phase">←</button>
+          <button type="button" id="railNext" aria-label="Next phase">→</button>
+        </div>
+      </div>
+      <p class="small"><a href="#/docs/roadmap">Read the full roadmap →</a></p>
+    </section>
+
+    <section class="home-section">
+      <div class="split">
+        <div>
+          <p class="section-label">Developers</p>
+          <h2 style="border-top:none;padding-top:0;margin:0 0 14px;font-size:28px">Build in Rust or TypeScript</h2>
+          <p class="muted">SDKs for both languages sign with the same ML-DSA core, so a
+            seed phrase means the same address everywhere. Start with the quickstart,
+            then deploy a contract in minutes.</p>
+          <p><a href="#/docs/quickstart">Quickstart →</a> &nbsp; <a href="#/docs/sdk-rust">Rust SDK →</a>
+             &nbsp; <a href="#/docs/sdk-typescript">TypeScript SDK →</a></p>
+        </div>
+        <div>
+          <p class="section-label">Validators</p>
+          <h2 style="border-top:none;padding-top:0;margin:0 0 14px;font-size:28px">Secured by its operators</h2>
+          <p class="muted">Validators stake ZEL, propose and vote on blocks, and can be
+            slashed for double-signing. Anyone can delegate to a validator today;
+            operator seats open in stages toward the public testnet.</p>
+          <p><a href="#/docs/validators">Consensus &amp; Validators →</a></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="cta-band">
+      <h2>Try the testnet</h2>
+      <p class="muted" style="max-width:560px">Create a wallet, claim testnet ZEL from
+        the faucet, and make your first swap.</p>
+      <div class="actions">
+        <a class="btn" href="wallet/">Launch App</a>
+        <a class="btn secondary" href="#/docs/overview">Read Docs</a>
+      </div>
+    </section>
   </div>
-
-  <section class="panel">
-    <h2>Getting started with ZELES Testnet</h2>
-    <ol>
-      <li>Open the <strong>Wallet</strong>, create a new wallet, write down the 24 words, then set a password.</li>
-      <li>Get ZEL from the <strong>Faucet</strong>.</li>
-      <li>Send ZEL to another address and view the transaction in the <strong>Explorer</strong>.</li>
-      <li>Trade ZEL and ZUSD through the Swap tab in the wallet.</li>
-      <li>Delegate ZEL to a validator through the Staking menu.</li>
-      <li>Deploy the example counter: download <a href="examples/hello-counter.wasm" download>hello-counter.wasm</a>, deploy it from the Contract menu in the wallet, then call <code>increment</code> dan view <code>get</code>.</li>
-    </ol>
-  </section>
 </main>
+
+<main id="docsView" hidden>
+  <div class="docs">
+    <aside id="sidebar" aria-label="Documentation"></aside>
+    <article id="article"></article>
+  </div>
+</main>
+
 <footer>
-  ZELES CHAIN — Post-Quantum. Proof-of-Stake. Built to Last.<br>
-  ZELES Testnet · Testnet token for development.
+  <div class="foot">
+    <div>
+      <h4>ZELES CHAIN</h4>
+      <p class="about">A post-quantum Proof-of-Stake Layer 1.
+        Post-Quantum. Proof-of-Stake. Built to Last.</p>
+    </div>
+    <div><h4>Network</h4><ul>
+      <li><a href="wallet/">Wallet</a></li>
+      <li><a href="explorer/">Explorer</a></li>
+      <li><a href="faucet/" data-faucet-link>Faucet</a></li>
+      <li><a href="#/docs/validators">Validators</a></li>
+    </ul></div>
+    <div><h4>Developers</h4><ul>
+      <li><a href="#/docs/quickstart">Quickstart</a></li>
+      <li><a href="#/docs/sdk-rust">Rust SDK</a></li>
+      <li><a href="#/docs/sdk-typescript">TypeScript SDK</a></li>
+      <li><a href="#/docs/rpc">RPC Reference</a></li>
+    </ul></div>
+    <div><h4>Project</h4><ul>
+      <li><a href="#/docs/overview">Overview</a></li>
+      <li><a href="#/docs/tokenomics">Tokenomics</a></li>
+      <li><a href="#/docs/roadmap">Roadmap</a></li>
+      <li><a href="#/docs/security">Security</a></li>
+      <li><a href="#/docs/faq">FAQ</a></li>
+    </ul></div>
+  </div>
+  <div class="copy-line">© 2026 ZELES CHAIN · Testnet</div>
 </footer>
+
 <script>
-  const params = new URLSearchParams(location.search);
-  const rpc = params.get("rpc") || localStorage.getItem("zeles.rpcUrl") || "http://127.0.0.1:26657";
-  const faucet = params.get("faucet") || localStorage.getItem("zeles.faucetUrl") || "http://127.0.0.1:18081";
-  document.getElementById("faucet-link").href = faucet + "/";
-  document.getElementById("nav-faucet").href = faucet + "/";
-  const el = document.getElementById("net-status");
-  async function refresh() {
-    try {
-      const r = await fetch(rpc + "/network");
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      const n = await r.json();
-      document.getElementById("stat-height").textContent = n.latest_height;
-      document.getElementById("stat-validators").textContent =
-        n.validators_active + " / " + n.validators_total;
-      document.getElementById("stat-finality").textContent = n.finality;
-      document.getElementById("stat-chain").textContent = n.chain_id;
-      el.textContent = "Network connected · RPC " + rpc;
-    } catch (e) {
-      el.textContent = "Unable to connect to the network. Please try again shortly.";
+"use strict";
+const $ = (s, el=document) => el.querySelector(s);
+
+/* ---------- theme ---------- */
+const savedTheme = localStorage.getItem("zeles.theme");
+if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+$("#themeBtn").addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem("zeles.theme", next);
+});
+
+/* ---------- code block helper ---------- */
+function code(lang, text){
+  const esc = text.replace(/&/g,"&amp;").replace(/</g,"&lt;");
+  return `<div class="codeblock"><div class="bar"><span class="lang">${lang}</span>` +
+    `<button class="copy" type="button">Copy</button></div><pre><code>${esc}</code></pre></div>`;
+}
+document.addEventListener("click", async (e) => {
+  const btn = e.target.closest(".codeblock .copy");
+  if (!btn) return;
+  const text = btn.closest(".codeblock").querySelector("code").innerText;
+  try { await navigator.clipboard.writeText(text); btn.textContent = "Copied"; }
+  catch { btn.textContent = "Select and copy"; }
+  setTimeout(() => { btn.textContent = "Copy"; }, 1600);
+});
+
+/* ---------- documentation pages ---------- */
+const GROUPS = [
+  ["Getting Started", [
+    ["overview", "Overview"],
+    ["quickstart", "Quickstart"],
+    ["wallet-faucet", "Wallet & Faucet"],
+  ]],
+  ["Network", [
+    ["architecture", "Architecture"],
+    ["validators", "Consensus & Validators"],
+    ["tokenomics", "Tokenomics"],
+    ["roadmap", "Roadmap"],
+  ]],
+  ["Developers", [
+    ["sdk-rust", "Rust SDK"],
+    ["sdk-typescript", "TypeScript SDK"],
+    ["contracts", "Smart Contracts"],
+    ["standards", "Token Standards"],
+    ["swap", "Swap & AMM"],
+    ["rpc", "RPC Reference"],
+  ]],
+  ["Project", [
+    ["security", "Security"],
+    ["faq", "FAQ"],
+  ]],
+];
+
+const PAGES = {};
+
+PAGES["overview"] = `
+<h1>Overview</h1>
+<p class="lede">ZELES CHAIN is a Layer 1 blockchain built from its own core in Rust:
+post-quantum signatures from the first block, Proof-of-Stake BFT consensus, and
+WASM smart contracts.</p>
+<h2>Design principles</h2>
+<ul>
+  <li><strong>Post-quantum from block one.</strong> Accounts and validators sign with
+    ML-DSA-44 (FIPS 204), a lattice-based signature scheme standardized by NIST.
+    There is no legacy cryptography to migrate later.</li>
+  <li><strong>Proven consensus.</strong> Proof-of-Stake with Byzantine fault tolerance:
+    the proposer rotates by stake, blocks finalize at two thirds of active stake,
+    double-signing is slashed, and extended downtime is jailed.</li>
+  <li><strong>Predictable fees.</strong> Fees follow a published schedule instead of a
+    gas auction, so the cost of a transaction is known before it is sent.</li>
+  <li><strong>Deterministic ordering.</strong> Transactions are ordered deterministically
+    inside each block, which limits proposer extraction.</li>
+  <li><strong>WASM contracts only.</strong> Rust is the primary contract language.
+    There is no EVM.</li>
+</ul>
+<h2>Network parameters</h2>
+<table>
+  <tr><th>Parameter</th><th>Value</th></tr>
+  <tr><td>Chain ID (testnet)</td><td><code>zeles-testnet-1</code></td></tr>
+  <tr><td>Native token</td><td>ZELES (ZEL), 9 decimals</td></tr>
+  <tr><td>Total supply</td><td>1,000,000,000 ZEL, fixed at genesis</td></tr>
+  <tr><td>Address format</td><td><code>zel</code> followed by 68 hex characters with checksum</td></tr>
+  <tr><td>Signatures</td><td>ML-DSA-44 (FIPS 204)</td></tr>
+  <tr><td>Consensus</td><td>Proof-of-Stake BFT, finality at 2/3 of active stake</td></tr>
+  <tr><td>Contracts</td><td>WASM (deterministic interpreter, fuel metering)</td></tr>
+  <tr><td>SDKs</td><td>Rust and TypeScript</td></tr>
+</table>
+<h2>Current stage</h2>
+<p>The network is in its <strong>private testnet</strong> phase: a small circle of
+validators runs the chain, and the wallet, faucet, swap, staking, contracts, and
+explorer are live. A public testnet follows, with mainnet targeted for
+<strong>Q4 2027</strong>. See the <a href="#/docs/roadmap">roadmap</a> for each stage.</p>
+<p>New here? Start with the <a href="#/docs/quickstart">quickstart</a>, or open the
+<a href="wallet/">wallet</a> and claim testnet ZEL from the faucet.</p>`;
+
+PAGES["quickstart"] = `
+<h1>Quickstart</h1>
+<p class="lede">Run the full network on one machine — four validators, RPC, faucet,
+wallet, and explorer — then send your first transaction.</p>
+<h2>Prerequisites</h2>
+<ul>
+  <li>Rust stable, with the <code>wasm32-unknown-unknown</code> target</li>
+  <li>Node.js 22 or newer</li>
+</ul>
+${code("shell", "rustup target add wasm32-unknown-unknown")}
+<h2>Start the network</h2>
+<p>From the project directory, one command builds what it needs and starts
+everything:</p>
+${code("shell", "./scripts/run-testnet.sh")}
+<table>
+  <tr><th>Service</th><th>Address</th></tr>
+  <tr><td>Home and docs</td><td><code>http://127.0.0.1:18080/</code></td></tr>
+  <tr><td>Web wallet</td><td><code>http://127.0.0.1:18080/wallet/</code></td></tr>
+  <tr><td>Explorer</td><td><code>http://127.0.0.1:18080/explorer/</code></td></tr>
+  <tr><td>Faucet</td><td><code>http://127.0.0.1:18081/</code></td></tr>
+  <tr><td>RPC</td><td><code>http://127.0.0.1:26657</code></td></tr>
+</table>
+<p>Stop with <code>Ctrl-C</code>. State is kept between runs;
+<code>./scripts/run-testnet.sh --reset</code> starts again from a fresh genesis, and
+<code>--no-build</code> skips rebuilding.</p>
+<h2>First transfer</h2>
+<ol>
+  <li>Open the <a href="wallet/">wallet</a> and create a wallet. Write down the
+    24-word seed phrase and keep it offline.</li>
+  <li>Claim 10 ZEL from the faucet in the Receive tab.</li>
+  <li>Send ZEL to another <code>zel...</code> address. The fee is shown before you
+    confirm and is fixed at 0.001 ZEL for a transfer.</li>
+  <li>Find the transaction in the <a href="explorer/">explorer</a> by its ID or by
+    your address.</li>
+</ol>
+<h2>Check the network from the terminal</h2>
+${code("shell", "curl http://127.0.0.1:26657/health\ncurl http://127.0.0.1:26657/network\ncurl http://127.0.0.1:26657/validators")}
+<p>Next: <a href="#/docs/wallet-faucet">Wallet &amp; Faucet</a> for account details, or
+<a href="#/docs/sdk-typescript">TypeScript SDK</a> to build against the RPC.</p>`;
+
+PAGES["wallet-faucet"] = `
+<h1>Wallet &amp; Faucet</h1>
+<p class="lede">The web wallet is the first ZELES wallet. Keys are created and stored
+on your device; signing happens locally and your seed phrase never leaves the browser.</p>
+<h2>Accounts</h2>
+<ul>
+  <li>Accounts derive from a <strong>24-word BIP39 seed phrase</strong> (English),
+    with an optional passphrase and multiple accounts per phrase.</li>
+  <li>The same phrase produces the same <code>zel...</code> address in the web wallet,
+    the CLI, and both SDKs.</li>
+  <li>The seed is stored encrypted in the browser (AES-GCM) behind your password,
+    with auto-lock. Exporting the phrase requires re-entering the password.</li>
+</ul>
+<div class="callout"><p>Never share your seed phrase with anyone, and never paste it
+into a chat or website. Anyone with the phrase controls the account.</p></div>
+<h2>What the wallet does</h2>
+<ul>
+  <li>Send and receive ZEL, with QR codes and checksum-checked addresses</li>
+  <li>Claim from the faucet</li>
+  <li>Swap ZEL, WZEL, WBTC, and ZUSD; add and remove liquidity</li>
+  <li>Delegate to validators, undelegate, and claim staking rewards</li>
+  <li>Deploy and call WASM contracts</li>
+  <li>Transaction history and network settings</li>
+</ul>
+<h2>Faucet</h2>
+<table>
+  <tr><th>Claim type</th><th>Amount</th><th>Notes</th></tr>
+  <tr><td>Public claim</td><td>10 ZEL</td><td>Cooldown per address and IP; recipient balance cap applies</td></tr>
+  <tr><td>Developer claim</td><td>100 ZEL</td><td>Allowlisted addresses or invite codes issued by the operator</td></tr>
+</table>
+<p>The faucet is testnet only and holds a limited balance. On the public testnet,
+public claims will also require a captcha.</p>
+<h2>Fees</h2>
+<p>A transfer costs a fixed <strong>0.001 ZEL</strong>. Contract calls pay a base fee
+plus the gas actually used; unused fee is refunded. The wallet always shows the fee
+before you confirm.</p>`;
+
+PAGES["architecture"] = `
+<h1>Architecture</h1>
+<p class="lede">ZELES is a single Rust workspace: consensus, state, a deterministic
+WASM runtime, authenticated peer networking, RPC, SDKs, and the web applications.</p>
+<h2>Components</h2>
+<table>
+  <tr><th>Component</th><th>Responsibility</th></tr>
+  <tr><td><code>zeles-types</code></td><td>Protocol types and constants</td></tr>
+  <tr><td><code>zeles-crypto</code></td><td>ML-DSA-44 keys, <code>zel...</code> address derivation, seed phrases</td></tr>
+  <tr><td><code>zeles-consensus</code></td><td>PoS BFT: proposer rotation, votes, finality, slashing</td></tr>
+  <tr><td><code>zeles-state</code></td><td>Accounts, balances, nonces, staking, state root</td></tr>
+  <tr><td><code>zeles-runtime</code></td><td>Transaction execution and the WASM contract runtime</td></tr>
+  <tr><td><code>zeles-network</code></td><td>Authenticated, encrypted peer connections and sync</td></tr>
+  <tr><td><code>zeles-rpc</code></td><td>HTTP JSON RPC for wallet, explorer, and SDKs</td></tr>
+  <tr><td><code>zeles-node</code></td><td>Validator and full-node binary</td></tr>
+  <tr><td><code>zeles-sdk</code> / <code>@zeles/sdk</code></td><td>Rust and TypeScript client SDKs</td></tr>
+  <tr><td><code>zeles-contract</code></td><td>Rust library for writing contracts</td></tr>
+  <tr><td><code>zeles-cli</code></td><td>The <code>zeles</code> command-line tool</td></tr>
+</table>
+<h2>Accounts and addresses</h2>
+<p>An address is <code>zel</code> followed by 68 hex characters: a 32-byte
+domain-separated SHA3-256 digest of the ML-DSA-44 public key, plus a 2-byte checksum.
+Validation checks the prefix, lowercase hex, and checksum, so a mistyped address is
+rejected before anything is sent. The chain ID is included in every signed payload,
+which prevents replay across networks.</p>
+<h2>Networking</h2>
+<p>Validators connect over authenticated, encrypted sessions. Peers prove ownership of
+their ML-DSA-44 node key in a signed handshake, session keys are derived with X25519
+and HKDF, and frames are encrypted with ChaCha20-Poly1305. Nodes only accept peers on
+the operator allowlist — the genesis validators plus any addresses the operator adds —
+and learn further peers through limited peer exchange.</p>
+<h2>State and storage</h2>
+<p>State, validator sets, delegations, contract storage, and finalized blocks persist
+in an embedded ACID database. A restarted validator catches up from peers, and a new
+full node verifies finality as it syncs. Contract storage is isolated per contract
+and included in the state root.</p>
+<h2>RPC</h2>
+<p>The RPC is HTTP JSON with per-IP rate limiting, request size and concurrency limits,
+and controlled CORS. Public endpoints are planned without a mandatory API key; anyone
+can run their own RPC node. See the <a href="#/docs/rpc">RPC reference</a>.</p>`;
+
+PAGES["validators"] = `
+<h1>Consensus &amp; Validators</h1>
+<p class="lede">ZELES uses Proof-of-Stake with Byzantine fault tolerance. Blocks are
+final as soon as two thirds of active stake agrees — there are no reorganizations
+after finality.</p>
+<h2>How a block finalizes</h2>
+<ol>
+  <li>The proposer for the height is chosen deterministically, weighted by stake.
+    Every node computes the same proposer.</li>
+  <li>The proposer broadcasts a block. Validators <strong>prevote</strong> for a valid
+    proposal, then <strong>precommit</strong> once a prevote quorum forms.</li>
+  <li>Precommits from at least <strong>2/3 of active stake</strong> finalize the block.</li>
+  <li>If the proposer is offline, the round times out and the next proposer takes over.
+    With four equal validators, the chain keeps finalizing with one validator down.</li>
+</ol>
+<p>All proposals and votes are signed with ML-DSA-44 and domain-separated; votes from
+non-validators or with invalid signatures are rejected.</p>
+<h2>Staking</h2>
+<ul>
+  <li><strong>Delegate</strong> ZEL to a validator to share in fee rewards.</li>
+  <li><strong>Undelegate</strong> starts an unbonding period before the ZEL is liquid again.</li>
+  <li><strong>Claim</strong> accumulated rewards at any time.</li>
+  <li>Rewards come only from transaction fees. No new ZEL is ever minted.</li>
+</ul>
+<h2>Slashing and jailing</h2>
+<table>
+  <tr><th>Fault</th><th>Consequence</th></tr>
+  <tr><td>Double-signing (two conflicting votes)</td><td>A share of stake is slashed and burned; the validator is jailed</td></tr>
+  <tr><td>Extended downtime</td><td>The validator is jailed out of the active set</td></tr>
+</table>
+<p>Double-sign evidence is verified cryptographically before it is applied, and anyone
+can submit it.</p>
+<h2>Running a validator</h2>
+<p>A normal computer is enough: 2 cores, 2 GB of RAM, and a few GB of disk. Validators
+in the current private testnet know each other and connect over a private network or
+VPN mesh. In outline:</p>
+${code("shell", "# 1. Create a validator key and share only the address\nzeles key new validator.sk\nzeles key address validator.sk\n\n# 2. Initialize from the shared genesis file\nzeles-node init --data-dir ./data --genesis genesis.json\n\n# 3. Run the node\nzeles-node run --data-dir ./data \\\n  --listen 127.0.0.1:26657 \\\n  --p2p-listen 0.0.0.0:26656 \\\n  --peers <peer-ip>:26656 \\\n  --validator-key validator.sk")}
+<div class="callout"><p>Never run two nodes with the same validator key at the same
+time. Conflicting votes are double-signing and are slashed by the protocol.</p></div>
+<p>Keep the validator key backed up offline. If a node falls behind, restart it with
+the same command and it catches up automatically. Check health at
+<code>GET /health</code> and <code>GET /network</code> on the RPC port.</p>
+<h2>Validator set over time</h2>
+<p>Validators are curated in the early stages and opened gradually: a small circle on
+the private testnet, a larger curated set on the public testnet, and a permissionless
+set in stages after mainnet launch and audit.</p>`;
+
+PAGES["tokenomics"] = `
+<h1>Tokenomics</h1>
+<p class="lede">ZEL has a fixed supply of 1,000,000,000, created once at genesis.
+No further minting is possible in the protocol.</p>
+<h2>Supply</h2>
+<table>
+  <tr><th>Property</th><th>Value</th></tr>
+  <tr><td>Token</td><td>ZELES (ZEL)</td></tr>
+  <tr><td>Decimals</td><td>9</td></tr>
+  <tr><td>Total supply</td><td>1,000,000,000 ZEL</td></tr>
+  <tr><td>Issuance</td><td>All at genesis; no inflation, no minting</td></tr>
+  <tr><td>Staking rewards</td><td>Paid from transaction fees and genesis-allocated pools</td></tr>
+</table>
+<p>Because rewards come from fees, the accounted supply never grows: balances, staked
+amounts, contract deposits, and burned fees always add up to exactly one billion ZEL.</p>
+<h2>Utility</h2>
+<ul>
+  <li><strong>Fees</strong> — every transaction and contract call pays in ZEL.</li>
+  <li><strong>Staking</strong> — validators and delegators bond ZEL to secure the network.</li>
+  <li><strong>Contracts</strong> — ZEL is the native asset for swaps, escrow, and storage deposits.</li>
+  <li><strong>Governance</strong> — planned for later stages of the network.</li>
+</ul>
+<h2>Fees</h2>
+<p>Fees are predictable rather than auction-based. A transfer costs a fixed
+0.001 ZEL. Contract calls pay a base fee plus gas used, with the unused portion
+refunded. A share of each block's fees goes to validators and delegators; the rest
+is burned, which slowly reduces the circulating supply.</p>
+<h2>Testnet tokens</h2>
+<p>Alongside ZEL, the testnet runs example tokens for swap testing:
+<a href="#/docs/swap">WZEL</a> (wrapped ZEL, always backed 1:1), ZUSD, and WBTC.
+These exist so the swap and contract flows can be exercised end to end.</p>`;
+
+PAGES["roadmap"] = `
+<h1>Roadmap</h1>
+<p class="lede">ZELES is being built in stages, each with a working network as its
+proof. Dates after the current phase are targets and are confirmed as each stage
+is ready.</p>
+<h2>Phase 1 — Private Testnet <span class="badge">Live</span></h2>
+<p>The current network: a small circle of validators running the full stack.</p>
+<ul>
+  <li>PoS BFT consensus with ML-DSA-44 signatures</li>
+  <li>Web wallet, faucet, explorer, staking</li>
+  <li>WASM contracts, token standards, native swap with liquidity pools</li>
+  <li>Rust and TypeScript SDKs</li>
+  <li>Authenticated, encrypted peer networking</li>
+</ul>
+<h2>Phase 2 — Public Testnet <span class="badge">Target 2027</span></h2>
+<ul>
+  <li>Curated validator set, opened in stages</li>
+  <li>Public faucet with captcha and developer claims</li>
+  <li>Public RPC endpoints</li>
+  <li>Validator onboarding, monitoring, and operator support</li>
+  <li>Testnet incentives for validators and developers</li>
+</ul>
+<h2>Phase 3 — Incentivized Testnet &amp; Audit <span class="badge">Target 2027</span></h2>
+<ul>
+  <li>Larger validator set under real load</li>
+  <li>Independent security audit of core, wallet, and contracts</li>
+  <li>Bug bounty program</li>
+  <li>Governance preparation and parameter finalization</li>
+</ul>
+<h2>Phase 4 — Mainnet <span class="badge">Target Q4 2027</span></h2>
+<ul>
+  <li>Mainnet genesis with the fixed 1,000,000,000 ZEL supply</li>
+  <li>Curated validators at launch, permissionless in stages</li>
+  <li>Open delegation for all ZEL holders</li>
+  <li>Developer ecosystem programs, browser extension and mobile wallets</li>
+</ul>
+<div class="callout"><p>Mainnet timing depends on audit results and validator readiness.
+The Q4 2027 date is a target, not a promise.</p></div>`;
+
+PAGES["sdk-rust"] = `
+<h1>Rust SDK</h1>
+<p class="lede">The Rust SDK (<code>zeles-sdk</code>) is a native client for the RPC:
+balances, transfers, staking, contract deploy and call, swap helpers, and finality
+waiting.</p>
+<h2>Connect and read</h2>
+${code("rust", 'use zeles_sdk::ZelesClient;\n\nlet client = ZelesClient::new("http://127.0.0.1:26657")?;\nlet health = client.health()?;\nlet balance = client.balance("zel...")?;\nprintln!("height {} balance {}", health.height, balance.balance);')}
+<h2>Send a transfer</h2>
+${code("rust", 'use std::time::Duration;\n\nlet keypair = zeles_sdk::load_key_file("account.sk")?;\nlet result = client.transfer(&keypair, "zel...", 1_500_000_000)?; // 1.5 ZEL in base units\nlet final_result = client.wait_final(&result.tx_id, Duration::from_secs(30))?;\nprintln!("final at height {:?}", final_result.height);')}
+<p>Amounts are in base units: 1 ZEL = 1,000,000,000 base units (9 decimals).
+The SDK tracks nonces and retries when the RPC node is a block behind.</p>
+<h2>Staking and contracts</h2>
+${code("rust", 'client.delegate(&keypair, "zel...validator...", 100_000_000_000)?;\nclient.claim_reward(&keypair, "zel...validator...")?;\n\nlet deployed = client.deploy_contract(&keypair, &wasm_bytes, "{\\"initial\\":41}", 0)?;\nclient.call_contract(&keypair, &deployed.contract, "increment", "{\\"by\\":1}", 0)?;\nlet value = client.view_contract(&deployed.contract, "get", "{}")?;')}
+<h2>Swap helpers</h2>
+<p>Pool reads and trades are built in: <code>pool_info</code>, <code>quote_pool</code>,
+<code>swap_pool</code>, <code>add_liquidity_tokens</code>, <code>remove_liquidity</code>,
+plus <code>wrap_zel</code> and <code>unwrap_zel</code> for WZEL. See
+<a href="#/docs/swap">Swap &amp; AMM</a>.</p>
+<h2>Key files</h2>
+<p><code>save_key_file</code> and <code>load_key_file</code> store account keys as
+hex files with owner-only permissions. Treat key files like seed phrases: anyone with
+the file controls the account.</p>`;
+
+PAGES["sdk-typescript"] = `
+<h1>TypeScript SDK</h1>
+<p class="lede">The TypeScript SDK (<code>@zeles/sdk</code>) runs in the browser and
+Node. Cryptography — ML-DSA-44 signing and BIP39 seed phrases — comes from the same
+Rust core as the node, compiled to WebAssembly, so signatures match byte for byte.</p>
+<h2>Create a wallet and transfer</h2>
+${code("typescript", 'import {\n  initWasm,\n  generateMnemonic,\n  walletFromMnemonic,\n  ZelesClient,\n} from "@zeles/sdk";\n\nawait initWasm();\n\nconst phrase = generateMnemonic();        // 24-word BIP39 phrase\nconst wallet = walletFromMnemonic(phrase);\n\nconst client = new ZelesClient("http://127.0.0.1:26657");\nconsole.log(await client.balance(wallet.address));\n\nconst result = await client.transfer(wallet, "zel...", "1.5");\nconsole.log(result.tx_id, result.status, result.height);')}
+<p>Amounts in the TypeScript SDK are decimal ZEL strings such as <code>"1.5"</code>;
+the default transfer fee is 0.001 ZEL. The same seed phrase produces the same address
+as the web wallet and the CLI.</p>
+<h2>Reads</h2>
+${code("typescript", 'await client.network();\nawait client.validators();\nawait client.staking(wallet.address);\nawait client.latestBlock();\nawait client.addressTxs(wallet.address, { limit: 20 });\nawait client.contractInfo("zel...contract...");')}
+<h2>Staking and contracts</h2>
+${code("typescript", 'await client.delegate(wallet, "zel...validator...", "100");\nawait client.claimReward(wallet, "zel...validator...");\n\nconst deployed = await client.deployContract(wallet, wasmBytes, { initial: 41 });\nawait client.callContract(wallet, deployed.contract, "increment", { by: 1 });\nconst value = await client.viewContract(deployed.contract, "get");')}
+<h2>Swap</h2>
+${code("typescript", 'const pool = await client.poolInfo(ammAddress);\nconst quote = await client.quotePool(ammAddress, true, 1_000_000_000n);\nawait client.swapPool(wallet, ammAddress, true, 1_000_000_000n, quote.min_out);\nawait client.wrapZel(wallet, wzelAddress, "10");')}
+<p>Address validation, amount parsing, and RPC reads work without the WASM core;
+signing and seed phrases require <code>await initWasm()</code> first.</p>`;
+
+PAGES["contracts"] = `
+<h1>Smart Contracts</h1>
+<p class="lede">Contracts are WebAssembly modules, written in Rust with the
+<code>zeles-contract</code> library. Execution is deterministic on every node:
+a fuel-metered interpreter, isolated storage, and atomic rollback on failure.</p>
+<h2>Properties</h2>
+<ul>
+  <li><strong>Immutable.</strong> Deployed code cannot be upgraded in place. New
+    versions are new contracts, with explicit migration.</li>
+  <li><strong>Deterministic.</strong> No filesystem, network, clock, or randomness.
+    Non-deterministic WASM features are disabled at deploy time.</li>
+  <li><strong>Metered.</strong> Gas is fuel per instruction plus host-call costs.
+    Out-of-gas and reverts roll back all state changes; the fee for work done is kept.</li>
+  <li><strong>Isolated storage.</strong> Each contract has its own key-value storage,
+    persisted with chain state and included in the state root.</li>
+</ul>
+<h2>A counter contract</h2>
+${code("rust", 'use zeles_contract::*;\n\nfn init(args: &str) -> Result<String, String> {\n    let initial = json_u64(args, "initial").unwrap_or(0);\n    storage_set_u64("value", initial);\n    Ok("{}".into())\n}\n\nfn call(method: &str, args: &str) -> Result<String, String> {\n    match method {\n        "increment" => {\n            let by = json_u64(args, "by").unwrap_or(1);\n            let value = storage_get_u64("value") + by;\n            storage_set_u64("value", value);\n            Ok(format!("{{\\"value\\":{value}}}"))\n        }\n        "get" => Ok(format!("{{\\"value\\":{}}}", storage_get_u64("value"))),\n        _ => Err("unknown method".into()),\n    }\n}\n\nexport_contract!(init, call);')}
+<h2>Build and deploy</h2>
+${code("shell", "cargo build --release --target wasm32-unknown-unknown \\\n  --manifest-path examples/hello-counter/Cargo.toml\n\nzeles deploy --key account.sk --wasm hello_counter.wasm --init-args '{\"initial\":41}'\nzeles call --key account.sk --contract zel... --method increment --args '{\"by\":1}'\nzeles view --contract zel... --method get")}
+<p>Contract addresses are deterministic, derived from the chain ID, deployer, nonce,
+and code hash. Calls take a method name, JSON arguments, optional attached ZEL, and a
+gas limit; the maximum fee is the base fee plus the gas limit, and unused fee is
+refunded.</p>
+<h2>Cross-contract calls</h2>
+<p>A contract can call another contract, which is how the AMM pulls tokens with
+<code>approve</code> and <code>transfer_from</code>. The rules are strict:</p>
+<ul>
+  <li><strong>Reentrancy is impossible:</strong> a contract already in the call stack
+    cannot be called again, including itself.</li>
+  <li>Call depth is at most 4, and gas forwarded is 63/64 of the caller's remainder.</li>
+  <li>A failing subcall rolls back atomically — storage, balances, transfers, and
+    logs — and returns an error the caller can handle or propagate.</li>
+  <li>Read-only view calls stay read-only through every subcall.</li>
+</ul>
+<p>Update your own state before calling out (checks-effects-interactions), as with
+any contract platform.</p>
+<h2>Host API</h2>
+<p>Contracts import the <code>zeles</code> host module: input and result, caller and
+contract address, block height, attached value, contract balance, key-value storage,
+logs and events, ZEL transfers out, cross-contract calls, and SHA3-256 and ML-DSA-44
+verification precompiles. Example contracts include a counter, a ZRC-20 token, an
+escrow, an AMM, an NFT, and wrapped ZEL.</p>`;
+
+PAGES["standards"] = `
+<h1>Token Standards</h1>
+<p class="lede">Three standards cover fungible tokens, NFTs, and multi-tokens.
+All use JSON method arguments and emit JSON events, so wallets and explorers can
+support them uniformly.</p>
+<h2>ZRC-20 — fungible tokens</h2>
+<table>
+  <tr><th>Method</th><th>Arguments</th><th>Result</th></tr>
+  <tr><td>init</td><td><code>name</code>, <code>symbol</code>, <code>decimals</code>, <code>total_supply</code></td><td>Metadata; initial supply to the deployer</td></tr>
+  <tr><td><code>transfer</code></td><td><code>to</code>, <code>amount</code></td><td>Sender balance</td></tr>
+  <tr><td><code>balance_of</code></td><td><code>address</code></td><td>Balance</td></tr>
+  <tr><td><code>approve</code> / <code>allowance</code></td><td><code>spender</code>, <code>amount</code></td><td>Allowance</td></tr>
+  <tr><td><code>transfer_from</code></td><td><code>from</code>, <code>to</code>, <code>amount</code></td><td>Owner balance</td></tr>
+  <tr><td><code>total_supply</code> / <code>metadata</code></td><td>—</td><td>Supply and metadata</td></tr>
+</table>
+<p>Events: <code>Transfer</code> and <code>Approval</code>. Amounts are integer base
+units as strings. ZUSD, WBTC, and WZEL on the testnet are ZRC-20 tokens.</p>
+<h2>ZRC-721 — non-fungible tokens</h2>
+<table>
+  <tr><th>Method</th><th>Arguments</th><th>Result</th></tr>
+  <tr><td>init</td><td><code>name</code>, <code>symbol</code></td><td>Metadata; deployer is the initial minter</td></tr>
+  <tr><td><code>mint</code></td><td><code>to</code>, <code>token_id</code>, <code>uri</code></td><td>Token and owner</td></tr>
+  <tr><td><code>transfer</code></td><td><code>to</code>, <code>token_id</code></td><td>Owner or approved spender</td></tr>
+  <tr><td><code>approve</code></td><td><code>spender</code>, <code>token_id</code></td><td>Owner only; cleared on transfer</td></tr>
+  <tr><td><code>owner_of</code> / <code>token_uri</code></td><td><code>token_id</code></td><td>Owner / metadata URI</td></tr>
+  <tr><td><code>balance_of</code></td><td><code>address</code></td><td>Number of tokens held</td></tr>
+</table>
+<p>Token IDs are unique for the life of the contract. Metadata lives off-chain at the
+token URI. Events: <code>Transfer</code> and <code>Approval</code>.</p>
+<h2>ZRC-1155 — multi-tokens</h2>
+<p>One contract holds many token types by numeric ID, fungible and non-fungible
+together. The interface adds batch operations — <code>mint_batch</code>,
+<code>transfer_batch</code>, <code>balance_of_batch</code> — which are atomic: one
+failure cancels the whole batch. Operator approval uses <code>approve_all</code> and
+<code>is_approved_all</code>, metadata uses a URI template with <code>{id}</code>
+substitution, and events are <code>TransferSingle</code>, <code>TransferBatch</code>,
+and <code>ApprovalAll</code>.</p>`;
+
+PAGES["swap"] = `
+<h1>Swap &amp; AMM</h1>
+<p class="lede">ZELES has a native automated market maker: constant-product pools
+between ZEL and tokens, and between tokens, with liquidity-provider accounting
+inside the pool contract.</p>
+<h2>Tokens</h2>
+<table>
+  <tr><th>Token</th><th>Decimals</th><th>What it is</th></tr>
+  <tr><td>ZEL</td><td>9</td><td>Native token of the chain</td></tr>
+  <tr><td>WZEL</td><td>9</td><td>Wrapped ZEL. Deposit ZEL to mint WZEL 1:1; burn WZEL to withdraw. The contract reserve always equals the WZEL supply</td></tr>
+  <tr><td>ZUSD</td><td>9</td><td>Testnet dollar token (ZRC-20)</td></tr>
+  <tr><td>WBTC</td><td>8</td><td>Testnet wrapped-bitcoin token (ZRC-20) for swap testing</td></tr>
+</table>
+<h2>Pools</h2>
+<p>Pools are seeded with deep liquidity so ordinary swaps move the price very little:</p>
+<table>
+  <tr><th>Pool</th><th>Reserves at seed</th><th>Starting price</th></tr>
+  <tr><td>ZEL / ZUSD</td><td>1,000,000 / 1,000,000</td><td>1 ZEL = 1 ZUSD</td></tr>
+  <tr><td>WZEL / ZUSD</td><td>500,000 / 500,000</td><td>1 WZEL = 1 ZUSD</td></tr>
+  <tr><td>WBTC / ZUSD</td><td>10 / 1,000,000</td><td>1 WBTC = 100,000 ZUSD</td></tr>
+</table>
+<p>Prices move with trading, as in any constant-product pool. The swap fee is
+<strong>0.3%</strong>, paid to liquidity providers through the pool. Every swap takes a
+minimum-output bound (<code>min_out</code>) and a deadline, so a trade that would
+execute worse than your tolerance reverts instead.</p>
+<h2>Using the swap</h2>
+<p>Open the <a href="wallet/">wallet</a> Swap tab, choose a pair and direction, and
+review the estimate, price, and price impact before confirming. Adding liquidity
+mints LP tokens representing your share of the pool; removing liquidity burns them
+and returns both assets. Wrap and unwrap between ZEL and WZEL at any time, 1:1,
+without a pool.</p>
+<h2>Programmatic access</h2>
+${code("typescript", 'const pool = await client.poolInfo(ammAddress);\nconst quote = await client.quotePool(ammAddress, true, 1_000_000_000n);\nawait client.swapPool(wallet, ammAddress, true, 1_000_000_000n, quote.min_out);')}
+<p>Token-to-token pools pull both sides with <code>approve</code> and
+<code>transfer_from</code>; the SDKs handle approvals for you. Fee-on-transfer and
+rebasing tokens are not supported by the AMM.</p>`;
+
+PAGES["rpc"] = `
+<h1>RPC Reference</h1>
+<p class="lede">Nodes serve an HTTP JSON RPC. Reads are plain GET requests;
+transactions are submitted as signed JSON. Amounts are integer base units
+(1 ZEL = 1,000,000,000) unless noted.</p>
+<h2>Endpoints</h2>
+<table>
+  <tr><th>Method and path</th><th>Returns</th></tr>
+  <tr><td><code>GET /health</code></td><td>Node status and latest height</td></tr>
+  <tr><td><code>GET /network</code></td><td>Chain summary: chain ID, height, validators, supply</td></tr>
+  <tr><td><code>GET /blocks?limit=20&amp;before={height}</code></td><td>Recent block summaries, newest first</td></tr>
+  <tr><td><code>GET /block/latest</code>, <code>GET /block/{height}</code></td><td>Block with transaction records and outcomes</td></tr>
+  <tr><td><code>GET /tx/{id}</code></td><td>Transaction with final status and outcome</td></tr>
+  <tr><td><code>POST /tx</code></td><td>Submit a signed transaction; returns pending, then final</td></tr>
+  <tr><td><code>GET /balance/{address}</code></td><td>Balance and nonce</td></tr>
+  <tr><td><code>GET /address/{address}</code></td><td>Account, contract, and validator info in one response</td></tr>
+  <tr><td><code>GET /address/{address}/txs?limit=50&amp;offset=0</code></td><td>Address history, newest first</td></tr>
+  <tr><td><code>GET /validators</code></td><td>Validator set, stake, and status</td></tr>
+  <tr><td><code>GET /staking/{address}</code></td><td>Delegations, pending rewards, unbonding</td></tr>
+  <tr><td><code>GET /contract/{address}</code></td><td>Contract info</td></tr>
+  <tr><td><code>POST /contract/{address}/view</code></td><td>Read-only contract call; cannot change state</td></tr>
+  <tr><td><code>POST /evidence</code></td><td>Submit double-sign evidence</td></tr>
+</table>
+<h2>Examples</h2>
+${code("shell", "curl http://127.0.0.1:26657/network\ncurl http://127.0.0.1:26657/balance/zel...\ncurl \"http://127.0.0.1:26657/blocks?limit=5\"")}
+${code("shell", "curl -X POST http://127.0.0.1:26657/contract/zel.../view \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"method\":\"get\",\"args\":{}}'")}
+<h2>Limits</h2>
+<p>Requests are rate-limited per IP with a token bucket, and body size and
+concurrency are capped. Over-limit requests receive <code>429</code> with a
+<code>Retry-After</code> header. For anything beyond reads, prefer the
+<a href="#/docs/sdk-typescript">TypeScript</a> or <a href="#/docs/sdk-rust">Rust</a>
+SDK, which handle signing, nonces, and finality waiting.</p>`;
+
+PAGES["security"] = `
+<h1>Security</h1>
+<p class="lede">Security is designed in layers: post-quantum signatures, BFT finality,
+deterministic contracts, authenticated networking, and keys that stay on user devices.</p>
+<h2>Cryptography</h2>
+<ul>
+  <li><strong>ML-DSA-44</strong> (FIPS 204) signs transactions, proposals, and votes.
+    It is a lattice-based scheme designed to resist quantum attacks.</li>
+  <li>Addresses carry a checksum; signed payloads are domain-separated and include
+    the chain ID, preventing cross-network replay.</li>
+  <li>Peer sessions use signed handshakes, X25519 key agreement, and
+    ChaCha20-Poly1305 encryption, with an operator allowlist.</li>
+</ul>
+<h2>Consensus safety</h2>
+<ul>
+  <li>Finality requires 2/3 of active stake; finalized blocks do not revert.</li>
+  <li>Double-signing is proven cryptographically, slashed, and jailed.</li>
+  <li>Contract execution is deterministic and fuel-metered; reentrancy across
+    contracts is impossible by construction.</li>
+</ul>
+<h2>Wallet safety</h2>
+<ul>
+  <li>Seed phrases are generated and stored only on your device, encrypted behind
+    your password. Signing is local; servers never see keys.</li>
+  <li>Never share your seed phrase, and never paste it into a chat or website.
+    Treat any phrase that has been shared as compromised and move funds to a new wallet.</li>
+  <li>Check the recipient address and fee on the confirmation screen before signing.</li>
+</ul>
+<h2>Current stage</h2>
+<p>The network is a private testnet for a small circle. An independent security audit
+and a bug bounty are planned before mainnet, as part of the
+<a href="#/docs/roadmap">roadmap</a>. Testnet ZEL is for testing the network.</p>`;
+
+PAGES["faq"] = `
+<h1>FAQ</h1>
+<h2>What is ZELES?</h2>
+<p>A Layer 1 blockchain with post-quantum ML-DSA-44 signatures, Proof-of-Stake BFT
+consensus, WASM smart contracts in Rust, and a fixed supply of 1,000,000,000 ZEL.</p>
+<h2>Why post-quantum signatures?</h2>
+<p>Most chains sign with elliptic-curve cryptography, which a large quantum computer
+could break. ZELES uses ML-DSA-44, standardized by NIST as FIPS 204, from the first
+block, so there is no migration cliff later.</p>
+<h2>Can more ZEL be minted?</h2>
+<p>No. The full supply was created at genesis. Staking rewards are paid from
+transaction fees and genesis-allocated pools, and part of every fee is burned.</p>
+<h2>How do I get testnet ZEL?</h2>
+<p>Create a wallet and claim from the faucet — 10 ZEL per public claim. See
+<a href="#/docs/wallet-faucet">Wallet &amp; Faucet</a>.</p>
+<h2>How fast is finality?</h2>
+<p>Blocks finalize as soon as two thirds of active stake precommits. There is no
+waiting for confirmations and no reorganization after finality.</p>
+<h2>Can I run a validator?</h2>
+<p>On the current private testnet, validators are a small circle who know each other.
+The public testnet will open validator onboarding in stages. The requirements and
+steps are described in <a href="#/docs/validators">Consensus &amp; Validators</a>.</p>
+<h2>What can I build?</h2>
+<p>WASM contracts in Rust — tokens, NFTs, escrow, AMM pools — with Rust and TypeScript
+SDKs. Start from <a href="#/docs/contracts">Smart Contracts</a> and the
+<a href="#/docs/quickstart">quickstart</a>.</p>
+<h2>When is mainnet?</h2>
+<p>Mainnet is targeted for <strong>Q4 2027</strong>, after the public and incentivized
+testnets and an independent audit. See the <a href="#/docs/roadmap">roadmap</a>.</p>`;
+
+/* ---------- routing ---------- */
+const ORDER = GROUPS.flatMap(([, items]) => items);
+const TITLES = Object.fromEntries(ORDER);
+const GROUP_OF = {};
+for (const [group, items] of GROUPS) for (const [slug] of items) GROUP_OF[slug] = group;
+
+function buildSidebar(active){
+  $("#sidebar").innerHTML = GROUPS.map(([group, items]) =>
+    `<div class="group">${group}</div>` + items.map(([slug, title]) =>
+      `<a href="#/docs/${slug}" class="${slug === active ? "active" : ""}">${title}</a>`
+    ).join("")
+  ).join("");
+}
+
+function render(){
+  const hash = location.hash || "#/";
+  const docsMatch = hash.match(/^#\/docs\/([a-z0-9-]+)$/);
+  const home = $("#homeView"), docs = $("#docsView");
+  document.querySelectorAll("[data-nav]").forEach(a => a.classList.remove("active"));
+  if (docsMatch && PAGES[docsMatch[1]]) {
+    const slug = docsMatch[1];
+    home.hidden = true; docs.hidden = false;
+    buildSidebar(slug);
+    const idx = ORDER.findIndex(([s]) => s === slug);
+    const prev = ORDER[idx - 1], next = ORDER[idx + 1];
+    $("#article").innerHTML =
+      `<div class="crumb">Docs / ${GROUP_OF[slug]}</div>` + PAGES[slug] +
+      `<div class="prev-next">` +
+      (prev ? `<a href="#/docs/${prev[0]}"><span class="lbl">Previous</span>← ${prev[1]}</a>` : "<span></span>") +
+      (next ? `<a class="next" href="#/docs/${next[0]}"><span class="lbl">Next</span>${next[1]} →</a>` : "") +
+      `</div>`;
+    document.title = `${TITLES[slug]} — ZELES CHAIN Docs`;
+    $('[data-nav="docs"]')?.classList.add("active");
+    window.scrollTo(0, 0);
+  } else {
+    home.hidden = false; docs.hidden = true;
+    document.title = "ZELES CHAIN — Post-Quantum. Proof-of-Stake. Built to Last.";
+    if (hash === "#/roadmap") {
+      $('[data-nav="roadmap"]')?.classList.add("active");
+      $("#roadmapSection")?.scrollIntoView({behavior:"smooth"});
+    } else {
+      $('[data-nav="home"]')?.classList.add("active");
+      window.scrollTo(0, 0);
     }
   }
-  refresh();
-  setInterval(refresh, 5000);
+}
+window.addEventListener("hashchange", render);
+render();
+
+/* ---------- roadmap rail ---------- */
+const rail = $("#rail");
+$("#railPrev").addEventListener("click", () => rail.scrollBy({left: -340, behavior: "smooth"}));
+$("#railNext").addEventListener("click", () => rail.scrollBy({left: 340, behavior: "smooth"}));
+let dragX = null, dragScroll = 0;
+rail.addEventListener("pointerdown", e => { dragX = e.clientX; dragScroll = rail.scrollLeft; });
+window.addEventListener("pointermove", e => {
+  if (dragX !== null) rail.scrollLeft = dragScroll - (e.clientX - dragX);
+});
+window.addEventListener("pointerup", () => { dragX = null; });
+
+/* ---------- live network status ---------- */
+(async () => {
+  const params = new URLSearchParams(location.search);
+  const faucetCfg = (window.ZELES_CONFIG || {}).faucetUrl;
+  if (faucetCfg) document.querySelectorAll("[data-faucet-link]").forEach((a) => { a.href = faucetCfg.replace(/\/$/, "") + "/"; });
+  const rpc = params.get("rpc") || localStorage.getItem("zeles.rpcUrl") || (window.ZELES_CONFIG || {}).rpcUrl || "http://127.0.0.1:26657";
+  try {
+    const r = await fetch(rpc + "/network");
+    if (!r.ok) throw new Error(String(r.status));
+    const n = await r.json();
+    if (n.chain_id) $("#stChain").textContent = n.chain_id;
+    const height = n.latest_height ?? n.height;
+    if (height !== undefined) $("#stHeight").textContent = Number(height).toLocaleString("en-US");
+    const active = n.validators_active ?? n.active_validators;
+    const total = n.validators_total ?? n.total_validators;
+    if (active !== undefined) $("#stValidators").textContent =
+      total !== undefined ? `${active} of ${total}` : String(active);
+    $("#stNote").textContent = "Live values from the network RPC.";
+  } catch {
+    $("#stNote").textContent = "The network RPC is not reachable from here; values above are the network parameters.";
+  }
+})();
 </script>
 </body>
 </html>
