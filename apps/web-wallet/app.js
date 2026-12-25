@@ -174,7 +174,7 @@ function startSession({ phrase, passphrase, accountIndex, key, saltB64 }) {
     setText("faucet-error", `Failed to create QR code: ${errorMessage(err)}`);
   }
   show("screen-dashboard");
-  switchTab("kirim");
+  switchTab(location.hash === "#swap" ? "swap" : "kirim");
   startAutoLock();
   refreshDashboard();
   loadValidators();
@@ -244,6 +244,10 @@ function switchTab(name) {
 for (const btn of document.querySelectorAll("nav.tabs button")) {
   btn.addEventListener("click", () => switchTab(btn.dataset.tab));
 }
+// Deep link: wallet/#swap opens the Swap tab (after unlock if needed).
+window.addEventListener("hashchange", () => {
+  if (session && location.hash === "#swap") switchTab("swap");
+});
 
 // --- Create wallet ---
 function renderSeedGrid(el, phrase) {
