@@ -24,7 +24,7 @@ const SESSION_STORAGE_KEY = "zeles.session.v1";
 const PBKDF2_ITERATIONS = 310_000;
 const LEGACY_PBKDF2_ITERATIONS = 210_000;
 const DEFAULT_AUTO_LOCK_MINUTES = 5;
-const REFRESH_MS = 5_000;
+const REFRESH_MS = 15_000;
 const EXPORT_HIDE_MS = 60_000;
 const MAX_ACCOUNT_INDEX = 4_294_967_295;
 const MAX_WASM_BYTES = 512 * 1024;
@@ -57,6 +57,8 @@ let knownBalanceBase = null; // BigInt base units, when known
 let rpcResolveGen = 0;
 let rpcResolveActive = 0;
 let lastRpcResolveAt = 0;
+let rpcFailStreak = 0; // consecutive dashboard health failures
+let dashboardRefreshActive = false;
 let refreshTimer = null;
 let lockTimer = null;
 let exportHideTimer = null;
@@ -195,7 +197,7 @@ function defaultFee() {
   return sdk?.DRAFT_DEFAULT_FEE_ZEL || "0.001";
 }
 
-const RPC_PROBE_TIMEOUT_MS = 3_500;
+const RPC_PROBE_TIMEOUT_MS = 8_000;
 // Health-check one RPC candidate. Healthy means GET /health answers
 // with a recognisable payload on the expected chain (when known).
 async function probeRpc(url) {
@@ -348,7 +350,15 @@ async function resolveRpcEndpoint(reason = "") {
     ]));
     if (gen !== rpcResolveGen) return null; // superseded by a newer round
     const healthByUrl = Object.fromEntries(entries);
-    const picked = pickRpcCandidate(candidates, healthByUrl);
+    // Sticky: a healthy active endpoint is kept even if an earlier
+    // candidate also answers, so discovery rounds do not bounce the
+    // wallet between tunnels (each bounce wipes known balance and
+    // reloads every panel).
+    const activeCandidate = candidates.find((c) => c.url === activeRpcUrl);
+    const picked = activeCandidate && healthByUrl[activeRpcUrl]?.ok
+      ? { ...activeCandidate, healthy: true, wrongChain: false,
+          health: healthByUrl[activeRpcUrl].health }
+      : pickRpcCandidate(candidates, healthByUrl);
     if (!picked) return null;
     const { urlChanged } = applyRpcSelection(picked, healthByUrl);
     if (!picked.healthy) requestEndpointRediscovery();
@@ -1259,6 +1269,15 @@ function applyZelBalance(balance) {
   updateSwapSides();
 }
 async function refreshDashboard() {
+  if (!session || !client || dashboardRefreshActive) return;
+  dashboardRefreshActive = true;
+  try {
+    await refreshDashboardInner();
+  } finally {
+    dashboardRefreshActive = false;
+  }
+}
+async function refreshDashboardInner() {
   if (!session || !client) return;
   const token = captureLoad("dashboard");
   const address = session.wallet.address;
@@ -1271,6 +1290,13 @@ async function refreshDashboard() {
   if (!loadCurrent("dashboard", token) || client !== currentClient) return;
   const healthOk = healthResult.status === "fulfilled";
   const balanceOk = balanceResult.status === "fulfilled";
+  // Hysteresis: one slow tunnel round must not flip a connected
+  // wallet to "offline" (and wipe the known balance). Only two
+  // consecutive health failures declare disconnection.
+  if (healthOk) rpcFailStreak = 0;
+  else rpcFailStreak += 1;
+  const tolerateFailure = !healthOk && rpcFailStreak < 2 &&
+    previousStatus === "connected";
   if (balanceOk) applyZelBalance(balanceResult.value);
   if (healthOk) {
     const health = healthResult.value;
@@ -1294,7 +1320,7 @@ async function refreshDashboard() {
       balanceKnownUrl = null;
       if (!balanceOk) knownBalanceBase = null;
     }
-  } else {
+  } else if (!tolerateFailure) {
     setRpcStatus("disconnected", currentClient.baseUrl);
   }
   if (healthOk && balanceOk && knownBalanceBase !== null) {
@@ -1314,6 +1340,9 @@ async function refreshDashboard() {
       "loaded. Signing is disabled until it loads. Retrying " +
       "automatically…");
     noteRpcFailure();
+  } else if (tolerateFailure) {
+    // Keep the connected banner and known balance; next refresh
+    // decides. No error banner for a single slow round.
   } else {
     setText("dash-error",
       "Unable to connect to the network. Signing is disabled until " +
@@ -2705,6 +2734,18 @@ $("swap-slippage").addEventListener("input", () => {
 });
 $("swap-direction").addEventListener("change", updateSwapEstimate);
 $("swap-amount").addEventListener("input", updateSwapEstimate);
+// A submit must never spin forever: bound the wait and say clearly
+// that the outcome is unknown (check History) instead of locking
+// the form. The underlying tx may still land.
+function withSubmitTimeout(promise, ms, label) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(
+      `${label} did not confirm within ${Math.round(ms / 1000)}s. ` +
+      "It may still land — check History before retrying.",
+    )), ms)),
+  ]);
+}
 $("btn-swap").addEventListener("click", async () => {
   const swapControls = ["btn-swap", "btn-swap-flip", "btn-swap-max",
     "swap-pair", "swap-amount", "swap-slippage"];
@@ -2724,6 +2765,25 @@ $("btn-swap").addEventListener("click", async () => {
     const inSymbol = aIn ? pool.base : pool.quote;
     const inMeta = swapConfig.tokens[inSymbol];
     const amountIn = parsePositiveUnits(amountText, inMeta.decimals, "Amount");
+    // Pre-check the input balance locally: submitting with
+    // insufficient balance used to spin >60s with no error.
+    if (swapBalancesBase[inSymbol] === undefined) {
+      await loadTokenBalances();
+    }
+    const inBalance = swapBalancesBase[inSymbol];
+    if (inBalance === undefined) {
+      throw new Error(
+        `Your ${inSymbol} balance has not loaded yet. ` +
+        "Wait for it to load, then try again.");
+    }
+    const feeReserve = inMeta.native ? 1_000_000n : 0n; // 0.001 ZEL fee
+    if (amountIn + feeReserve > inBalance) {
+      throw new Error(
+        `Insufficient ${inSymbol}: you have ` +
+        `${fmtUnits(inBalance, inMeta.decimals)} ${inSymbol}` +
+        (inMeta.native ? " (0.001 ZEL is needed for the fee)" : "") +
+        `, but tried to swap ${amountText} ${inSymbol}.`);
+    }
     const reserveIn = aIn ? poolState.reserveA : poolState.reserveB;
     const reserveOut = aIn ? poolState.reserveB : poolState.reserveA;
     const estimated = quoteOut(amountIn, reserveIn, reserveOut);
@@ -2734,10 +2794,10 @@ $("btn-swap").addEventListener("click", async () => {
     const deadlineHeight = await swapDeadline();
     let result;
     if (inMeta.native) {
-      result = await client.swapPool(
+      result = await withSubmitTimeout(client.swapPool(
         session.wallet, pool.amm, aIn, amountIn, minOut,
         { deadlineHeight, attachedZelStr: amountText },
-      );
+      ), 50_000, "Swap");
     } else {
       if (!sdk.isValidAddress(inMeta.address || "")) {
         throw new Error(`${inSymbol} token is not configured on this network.`);
@@ -2745,10 +2805,10 @@ $("btn-swap").addEventListener("click", async () => {
       setText("swap-result", `Approving the pool to pull exactly ${inSymbol}…`);
       // Exact-amount approve; any residual allowance is reset to 0
       // afterwards, including when the swap itself fails.
-      result = await client.swapPoolWithAllowance(
+      result = await withSubmitTimeout(client.swapPoolWithAllowance(
         session.wallet, pool.amm, aIn, amountIn, minOut,
         { deadlineHeight, tokenInAddress: inMeta.address },
-      );
+      ), 50_000, "Swap");
     }
     ensureOutcomeSuccess(result, "Swap");
     $("swap-result").innerHTML = txSuccessHtml("Swap", result);

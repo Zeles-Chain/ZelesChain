@@ -852,7 +852,7 @@ html,body{overflow-x:clip}
     }
     function attempt() {
       var base = candidates[index];
-      fetchWithTimeout(base + "/api/status", {}, 6000).then(function (res) {
+      fetchWithTimeout(base + "/api/status", {}, 12000).then(function (res) {
         return res.json().catch(function () { return null; })
           .then(function (data) {
             return { ok: res.ok && data && typeof data === "object",

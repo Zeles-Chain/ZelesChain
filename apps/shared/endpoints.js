@@ -38,9 +38,9 @@
   // so a healthy candidate can legitimately take several seconds.
   // Probing with too short a timeout marks every candidate dead and
   // leaves pages stuck on a stale endpoint.
-  var PROBE_TIMEOUT_MS = 6000;
+  var PROBE_TIMEOUT_MS = 10000;
   var READY_CAP_MS = 3500;
-  var REDISCOVER_MS = 30000;
+  var REDISCOVER_MS = 60000;
   var MIN_ROUND_GAP_MS = 4000;
 
   var localHost = /^(localhost|127\.|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname)
@@ -117,8 +117,22 @@
       });
     }).catch(function () { return 0; });
   }
-  function pickHealthy(candidates, path, chainId) {
+  function pickHealthy(candidates, path, chainId, sticky) {
     if (!candidates.length) return Promise.resolve("");
+    // Sticky healthy endpoint: if the currently active endpoint still
+    // answers, keep it and do not probe (and load) every other tunnel.
+    // Parallel probing of slow tunnels every round caused flapping:
+    // probes timed out under their own load and pages bounced between
+    // endpoints. Only a failed sticky probe triggers a full round.
+    var stickyProbe = sticky && candidates.indexOf(sticky) !== -1
+      ? probe(sticky, path, chainId)
+      : Promise.resolve(0);
+    return stickyProbe.then(function (stickyScore) {
+      if (stickyScore === 2) return sticky;
+      return pickHealthyFull(candidates, path, chainId);
+    });
+  }
+  function pickHealthyFull(candidates, path, chainId) {
     return Promise.all(candidates.map(function (c) {
       return probe(c, path, chainId);
     })).then(function (scores) {
@@ -235,8 +249,8 @@
         baked.faucet
       );
       return Promise.all([
-        pickHealthy(rpcCandidates, "/network", chainId),
-        pickHealthy(faucetCandidates, "/api/status", chainId),
+        pickHealthy(rpcCandidates, "/network", chainId, config.rpcUrl || cacheGet(CACHE_RPC)),
+        pickHealthy(faucetCandidates, "/api/status", chainId, config.faucetUrl || cacheGet(CACHE_FAUCET)),
       ]).then(function (picked) {
         var rpcUrl = picked[0];
         var faucetUrl = picked[1];
@@ -302,6 +316,6 @@
   }, REDISCOVER_MS);
   window.addEventListener("online", function () { discover(); });
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden) discover();
+    if (!document.hidden && Date.now() - lastRoundAt > 30000) discover();
   });
 })();

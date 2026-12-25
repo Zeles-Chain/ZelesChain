@@ -271,7 +271,15 @@ function statusPayload(extra = {}) {
   };
 }
 
+// Status is probed by every visitor's endpoint discovery; cache the
+// RPC-backed payload briefly so probes do not stampede the node
+// through slow tunnels and time each other out.
+let statusCache = null; // { at, payload }
 async function handleStatus(res) {
+  if (statusCache && Date.now() - statusCache.at < 5000) {
+    sendJson(res, 200, statusCache.payload);
+    return;
+  }
   if (!(await ensureSdk())) {
     sendJson(res, 503, statusPayload({
       error: "The ZELES SDK/WASM is not available on the faucet server yet; claims cannot be processed.",
@@ -283,11 +291,13 @@ async function handleStatus(res) {
       client.network ? client.network() : client.health(),
       client.balance(faucetWallet.address),
     ]);
-    sendJson(res, 200, statusPayload({
+    const payload = statusPayload({
       chain_id: network.chain_id ?? null,
       faucet_address: faucetWallet.address,
       balance_zel: balance.balance_zel ?? formatBase(BigInt(balance.balance_base_units)),
-    }));
+    });
+    statusCache = { at: Date.now(), payload };
+    sendJson(res, 200, payload);
   } catch {
     sendJson(res, 503, statusPayload({
       error: `Network RPC is unreachable at ${RPC_URL}.`,
