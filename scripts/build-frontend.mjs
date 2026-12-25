@@ -7,8 +7,10 @@
 //
 // Runtime endpoints are baked into <outDir>/config.js from the
 // environment, so the same build can point at any RPC/faucet:
-//   ZELES_RPC_URL       default http://127.0.0.1:26657
-//   ZELES_FAUCET_URL    default http://127.0.0.1:18081
+//   ZELES_RPC_URL       default "" (endpoint discovery fills it in;
+//                       scripts/devnet.sh passes its local RPC explicitly)
+//   ZELES_FAUCET_URL    default "" (same discovery; faucetUrl is the
+//                       faucet API origin only, never a page link)
 //   ZELES_EXPLORER_URL  default ../explorer/ (relative, same site)
 //   ZELES_CHAIN_ID      default zeles-testnet-1
 //   ZELES_SWAP_CONFIG   path to swap-config.json to include (optional)
@@ -19,6 +21,7 @@
 import {
   cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync,
 } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -34,6 +37,57 @@ function copy(from, to) {
   mkdirSync(path.dirname(path.join(outDir, to)), { recursive: true });
   cpSync(src, path.join(outDir, to), { recursive: true });
   return true;
+}
+
+// Safety guard: this script rmSync()s the output directory, so refuse
+// anything that could wipe the repo, the home directory, or a system
+// path. Allowed: a non-source subdirectory of the repo (dist/,
+// .devnet/www, ...) or a subdirectory of the OS temp dir (tests).
+{
+  const rel = path.relative(root, outDir);
+  const inRepo = rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+  const tmpRel = path.relative(path.resolve(tmpdir()), outDir);
+  const inTmp = tmpRel !== "" && !tmpRel.startsWith("..") && !path.isAbsolute(tmpRel);
+  const protectedTop = new Set([".git", ".github", "apps", "assets", "crates",
+    "docs", "examples", "node_modules", "packages", "scripts", "target"]);
+  const top = inRepo ? rel.split(path.sep)[0] : null;
+  if (outDir === path.parse(outDir).root || outDir === root ||
+      outDir === homedir() || root.startsWith(outDir + path.sep) ||
+      (!inRepo && !inTmp) || (inRepo && protectedTop.has(top))) {
+    console.error(`refusing to build into unsafe output directory: ${outDir}`);
+    process.exit(1);
+  }
+}
+
+// Required assets: a missing wallet/explorer/home/logo/SDK/WASM/faucet
+// file fails the build (before anything is deleted) instead of
+// silently shipping a broken site.
+const REQUIRED = [
+  "scripts/devnet-home.html",
+  "apps/shared/endpoints.js",
+  "endpoints.json",
+  "apps/web-wallet/index.html",
+  "apps/web-wallet/app.js",
+  "apps/web-wallet/style.css",
+  "apps/web-wallet/qr.js",
+  "apps/web-wallet/icons",
+  "apps/explorer/index.html",
+  "apps/explorer/app.js",
+  "apps/explorer/style.css",
+  "apps/explorer/icons",
+  "apps/faucet/public/index.html",
+  "apps/faucet/public/icons",
+  "packages/sdk-ts/src/index.js",
+  "packages/sdk-ts/wasm/zeles_wasm.js",
+  "packages/sdk-ts/wasm/zeles_wasm_bg.wasm",
+  "assets/branding/zeles-logo.png",
+];
+const missing = REQUIRED.filter((f) => !existsSync(path.join(root, f)));
+if (missing.length) {
+  console.error("build failed, required frontend assets missing:");
+  for (const f of missing) console.error(`  - ${f}`);
+  console.error("For the SDK WASM: cd packages/sdk-ts && npm run build:wasm");
+  process.exit(1);
 }
 
 rmSync(outDir, { recursive: true, force: true });
@@ -60,10 +114,8 @@ for (const [src, dest] of [
 ]) copy(src, dest);
 
 // SDK crypto WASM (built from Rust; see packages/sdk-ts/scripts/build-wasm.mjs).
-if (!copy("packages/sdk-ts/wasm", "wasm")) {
-  console.warn("WARNING: SDK WASM missing — wallet signing will not work. " +
-    "Build it first: cd packages/sdk-ts && npm run build:wasm");
-}
+// Presence of the glue + binary is enforced by the REQUIRED check above.
+copy("packages/sdk-ts/wasm", "wasm");
 
 // Faucet page. The same file is served by the faucet service at its own
 // origin; in the static site it lives under /faucet/, so asset paths
@@ -72,6 +124,7 @@ if (!copy("packages/sdk-ts/wasm", "wasm")) {
   const faucetHtml = readFileSync(
     path.join(root, "apps/faucet/public/index.html"), "utf8")
     .replaceAll('src="assets/zeles-logo.png"', 'src="../assets/zeles-logo.png"')
+    .replaceAll('href="assets/zeles-logo.png"', 'href="../assets/zeles-logo.png"')
     .replaceAll('src="icons/', 'src="icons/');
   mkdirSync(path.join(outDir, "faucet"), { recursive: true });
   writeFileSync(path.join(outDir, "faucet/index.html"), faucetHtml);
@@ -122,8 +175,11 @@ function cleanEnv(name, fallback, { url = false } = {}) {
 
 const config = {
   chainId: cleanEnv("ZELES_CHAIN_ID", "zeles-testnet-1"),
-  rpcUrl: cleanEnv("ZELES_RPC_URL", "http://127.0.0.1:26657", { url: true }),
-  faucetUrl: cleanEnv("ZELES_FAUCET_URL", "http://127.0.0.1:18081", { url: true }),
+  // Empty by default: never bake a localhost endpoint into a production
+  // build. Endpoint discovery (endpoints.js) fills these in at runtime;
+  // the local devnet passes both URLs explicitly via the environment.
+  rpcUrl: cleanEnv("ZELES_RPC_URL", "", { url: true }),
+  faucetUrl: cleanEnv("ZELES_FAUCET_URL", "", { url: true }),
   explorerUrl: cleanEnv("ZELES_EXPLORER_URL", "../explorer/"),
 };
 writeFileSync(path.join(outDir, "config.js"),
@@ -131,4 +187,4 @@ writeFileSync(path.join(outDir, "config.js"),
   `window.ZELES_CONFIG = ${JSON.stringify(config, null, 2)};\n`);
 
 console.log(`frontend assembled in ${path.relative(root, outDir) || "."}/`);
-console.log(`  rpc=${config.rpcUrl} faucet=${config.faucetUrl} chain=${config.chainId}`);
+console.log(`  rpc=${config.rpcUrl || "(discovery)"} faucet=${config.faucetUrl || "(discovery)"} chain=${config.chainId}`);

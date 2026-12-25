@@ -1,10 +1,13 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ZELES CHAIN — Post-Quantum. Proof-of-Stake. Built to Last.</title>
 <meta name="description" content="ZELES CHAIN is a post-quantum Proof-of-Stake Layer 1 with ML-DSA-44 signatures, BFT finality, and WASM smart contracts written in Rust.">
+<meta name="theme-color" content="#0B1220">
+<link rel="icon" type="image/png" href="assets/zeles-logo.png">
+<script>try{var t=localStorage.getItem("zeles.theme");document.documentElement.dataset.theme=(t==="light"||t==="dark")?t:"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
 <script src="config.js"></script>
 <script src="endpoints.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -65,9 +68,9 @@ header{position:sticky;top:14px;z-index:60;max-width:1304px;margin:14px auto 0;
   padding:0 12px 0 20px;border:1px solid var(--glass-line);border-radius:20px;
   background:var(--glass);-webkit-backdrop-filter:blur(18px) saturate(1.5);backdrop-filter:blur(18px) saturate(1.5);
   box-shadow:var(--shadow-sm)}
-.brand{display:flex;align-items:center;background:#000;border-radius:11px;padding:7px 12px;flex:none;transition:transform .35s cubic-bezier(.22,1,.36,1)}
+.brand{display:flex;align-items:center;background:#000;border:1px solid rgba(255,255,255,.16);border-radius:12px;padding:8px 14px;flex:none;transition:transform .35s cubic-bezier(.22,1,.36,1)}
 .brand:hover{transform:translateY(-1px)}
-.brand img{height:19px;width:auto;display:block}
+.brand img{height:24px;width:auto;display:block}
 .badge{font-size:10.5px;font-weight:750;letter-spacing:.12em;text-transform:uppercase;color:var(--orange-deep);
   background:var(--orange-soft);border:1px solid color-mix(in srgb,var(--orange) 26%,transparent);
   border-radius:999px;padding:3px 10px;flex:none}
@@ -299,11 +302,12 @@ html[data-theme="dark"] .token-panel{background:#0E1830;border:1px solid var(--l
   color:var(--ink);cursor:pointer;display:grid;place-items:center;transition:all .35s}
 .road-nav button:hover{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .road-nav svg{width:19px;height:19px}
-.rail{display:flex;gap:20px;overflow-x:auto;scroll-snap-type:x mandatory;padding:6px 2px 26px;cursor:grab;
+.rail{display:flex;gap:20px;overflow-x:auto;scroll-snap-type:x proximity;
+  padding:6px 24px 26px 2px;scroll-padding-inline:2px 24px;max-width:100%;cursor:grab;
   scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .rail::-webkit-scrollbar{display:none}
 .rail.dragging{cursor:grabbing;scroll-snap-type:none}
-.phase{scroll-snap-align:start;flex:0 0 min(460px,86vw);border:1px solid var(--line);border-radius:var(--r-lg);
+.phase{scroll-snap-align:start;flex:0 0 min(460px,88%);border:1px solid var(--line);border-radius:var(--r-lg);
   padding:clamp(28px,3vw,42px);background:var(--surface);box-shadow:var(--shadow-sm);
   display:flex;flex-direction:column;min-height:430px;transition:transform .5s cubic-bezier(.22,1,.36,1),box-shadow .5s}
 .phase:hover{transform:translateY(-6px);box-shadow:var(--shadow-md)}
@@ -620,11 +624,11 @@ header .theme-btn:hover{color:#fff;border-color:rgba(255,255,255,.4)}
 header .badge{background:rgba(255,107,0,.16);border-color:rgba(255,107,0,.4);color:#ffb27a}
 .btn{border-radius:999px}
 #intro{position:fixed;inset:0;z-index:200;background:#000;display:grid;place-items:center;cursor:pointer;
-  transition:opacity .55s ease,visibility .55s}
-#intro img{width:min(300px,62vw);animation:introIn .9s cubic-bezier(.22,1,.36,1) both}
+  transition:opacity .3s ease,visibility .3s}
+#intro img{width:min(300px,62vw);animation:introIn .45s cubic-bezier(.22,1,.36,1) both}
 #intro .intro-line{position:absolute;left:50%;bottom:34%;width:0;height:2px;background:var(--orange);
-  transform:translateX(-50%);animation:introLine .9s .15s cubic-bezier(.22,1,.36,1) forwards}
-@keyframes introIn{from{opacity:0;transform:translateY(18px) scale(.96);filter:blur(8px)}to{opacity:1;transform:none;filter:none}}
+  transform:translateX(-50%);animation:introLine .45s .05s cubic-bezier(.22,1,.36,1) forwards}
+@keyframes introIn{from{opacity:0;transform:translateY(8px) scale(.98);filter:blur(2px)}to{opacity:1;transform:none;filter:none}}
 @keyframes introLine{to{width:min(220px,44vw)}}
 #intro.done{opacity:0;visibility:hidden;pointer-events:none}
 .hero{background:var(--coal);color:#fff;border-radius:38px;margin-top:18px}
@@ -649,8 +653,8 @@ header .badge{background:rgba(255,107,0,.16);border-color:rgba(255,107,0,.4);col
 .hero-meta div{border-right-color:rgba(255,255,255,.16)}
 .hero-meta span{color:#9d978b}
 .hero-live{background:rgba(10,10,12,.78);border:1px solid rgba(255,255,255,.14);border-radius:22px}
-.w{display:inline-block;opacity:0;transform:translateY(.55em) rotate(2deg);filter:blur(5px);
-  transition:opacity .8s cubic-bezier(.22,1,.36,1),transform .8s cubic-bezier(.22,1,.36,1),filter .8s;
+.w{display:inline-block;opacity:0;transform:translateY(.35em) rotate(1deg);filter:blur(2px);
+  transition:opacity .45s cubic-bezier(.22,1,.36,1),transform .45s cubic-bezier(.22,1,.36,1),filter .45s;
   transition-delay:var(--wd,0ms)}
 .words-in .w{opacity:1;transform:none;filter:none}
 .node-diagram{margin-top:22px;background:var(--coal);border-radius:38px;color:#fff;
@@ -747,6 +751,12 @@ footer{background:#050505;color:#f4efe6;border-top:0;margin-top:clamp(56px,7vw,9
   .node-diagram,.globe-sec,.faq-sec,section.block.dark-sec,section.block.light-sec{border-radius:28px}
   .globe-points{grid-template-columns:1fr 1fr}
 }
+.stat-loading{display:inline-flex;align-items:center;gap:7px;color:#9d978b;font-size:14px;font-weight:600}
+.stat-loading::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--orange);
+  animation:statLoadPulse 1.1s ease-in-out infinite}
+@keyframes statLoadPulse{0%,100%{opacity:.3;transform:scale(.8)}50%{opacity:1;transform:scale(1.15)}}
+.docs-notice{background:var(--orange-soft);border:1px solid color-mix(in srgb,var(--orange) 32%,transparent);
+  border-radius:16px;padding:14px 18px;margin:0 0 22px;font-size:14.5px}
 @media(prefers-reduced-motion:reduce){
   #intro{display:none}
   .w{opacity:1;transform:none;filter:none}
@@ -796,9 +806,9 @@ footer{background:#050505;color:#f4efe6;border-top:0;margin-top:clamp(56px,7vw,9
         </div>
       </div>
       <div class="hero-live" id="heroLive" aria-label="Live network status">
-        <div><div class="k">Block height</div><div class="v" id="heroHeight">—</div></div>
+        <div><div class="k">Block height</div><div class="v" id="heroHeight"><span class="stat-loading">Loading</span></div></div>
         <div class="sep"></div>
-        <div><div class="k">Validators</div><div class="v" id="heroValidators">—</div></div>
+        <div><div class="k">Validators</div><div class="v" id="heroValidators"><span class="stat-loading">Loading</span></div></div>
         <div class="sep hide-s"></div>
         <div class="hide-s"><div class="k">Finality</div><div class="v">2/3 stake</div></div>
       </div>
@@ -1071,8 +1081,8 @@ footer{background:#050505;color:#f4efe6;border-top:0;margin-top:clamp(56px,7vw,9
       <li><a href="wallet/">Wallet</a></li>
       <li><a href="wallet/#swap">Swap</a></li>
       <li><a href="explorer/">Explorer</a></li>
-      <li><a href="faucet/" data-faucet-link>Faucet</a></li>
-      <li><a href="#/docs/validators">Validators</a></li>
+      <li><a href="faucet/">Faucet</a></li>
+      <li><a href="explorer/#/validators">Validators</a></li>
     </ul></div>
     <div><h4>Developers</h4><ul>
       <li><a href="#/docs/quickstart">Quickstart</a></li>
@@ -1102,12 +1112,16 @@ const escHtml = s => s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"
 const shortAddr = a => a && a.length > 18 ? a.slice(0,10) + "…" + a.slice(-6) : (a || "—");
 
 /* ---------- theme ---------- */
-const savedTheme = localStorage.getItem("zeles.theme");
-if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+function storageGet(key){ try { return localStorage.getItem(key); } catch { return null; } }
+function storageSet(key, value){ try { localStorage.setItem(key, value); } catch { /* private mode */ } }
+const savedTheme = storageGet("zeles.theme");
+if (savedTheme === "light" || savedTheme === "dark") {
+  document.documentElement.dataset.theme = savedTheme;
+}
 $("#themeBtn").addEventListener("click", () => {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = next;
-  localStorage.setItem("zeles.theme", next);
+  storageSet("zeles.theme", next);
 });
 
 /* ---------- reveal on scroll (staggered) ---------- */
@@ -1271,9 +1285,8 @@ function renderEco(){
   $("#ecoPanel").innerHTML = ECO.map((e,i) =>
     `<div class="eco-view${i===ecoActive?" active":""}" data-eco-view="${i}">${e.view}` +
     `<div class="eco-cta"><p>${e.blurb}</p>` +
-    `<a class="btn" href="${e.href}"${e.faucet?' data-faucet-link':""}>${e.cta} <span class="arr">→</span></a></div></div>`).join("");
-  $$("[data-eco]").forEach(btn => btn.addEventListener("click", () => { setEco(+btn.dataset.eco); restartEcoAuto(); }));
-  applyFaucetLinks();
+    `<a class="btn" href="${e.href}">${e.cta} <span class="arr">→</span></a></div></div>`).join("");
+  $$("[data-eco]").forEach(btn => btn.addEventListener("click", () => { setEco(+btn.dataset.eco); }));
 }
 function setEco(i){
   ecoActive = i;
@@ -1282,18 +1295,12 @@ function setEco(i){
   if (liveState.height) paintEcoLive();
 }
 function restartEcoAuto(){
+  // Auto-rotation is off: ecosystem tabs change only on user
+  // interaction, so content never moves under the reader.
   clearInterval(ecoTimer);
-  if (REDUCED) return;
-  ecoTimer = setInterval(() => {
-    if (document.hidden || $("#homeView").hidden) return;
-    setEco((ecoActive+1) % ECO.length);
-  }, 6500);
+  ecoTimer = null;
 }
-renderEco(); restartEcoAuto();
-$("#ecoPanel").addEventListener("pointerenter", () => clearInterval(ecoTimer));
-$("#ecoPanel").addEventListener("pointerleave", restartEcoAuto);
-$("#ecoTabs").addEventListener("pointerenter", () => clearInterval(ecoTimer));
-$("#ecoTabs").addEventListener("pointerleave", restartEcoAuto);
+renderEco();
 
 /* ---------- roadmap ---------- */
 (() => {
@@ -1345,8 +1352,8 @@ $("#ecoTabs").addEventListener("pointerleave", restartEcoAuto);
 
 /* ---------- developer code window ---------- */
 const CODE_SAMPLES = {
-  rust: 'use zeles_sdk::ZelesClient;\nuse std::time::Duration;\n\nlet client = ZelesClient::new("http://127.0.0.1:26657")?;\nlet keypair = zeles_sdk::load_key_file("account.sk")?;\n\n// 1.5 ZEL, signed with ML-DSA-44\nlet result = client.transfer(&keypair, "zel...", 1_500_000_000)?;\nlet fin = client.wait_final(&result.tx_id, Duration::from_secs(30))?;\nprintln!("final at height {:?}", fin.height);',
-  ts: 'import { initWasm, generateMnemonic,\n  walletFromMnemonic, ZelesClient } from "@zeles/sdk";\n\nawait initWasm();\nconst phrase = generateMnemonic();   // 24-word BIP39\nconst wallet = walletFromMnemonic(phrase);\n\nconst client = new ZelesClient("http://127.0.0.1:26657");\nconst result = await client.transfer(wallet, "zel...", "1.5");\nconsole.log(result.tx_id, result.status, result.height);',
+  rust: 'use zeles_sdk::ZelesClient;\nuse std::time::Duration;\n\nlet client = ZelesClient::new("<RPC_URL>")?;\nlet keypair = zeles_sdk::load_key_file("account.sk")?;\n\n// 1.5 ZEL, signed with ML-DSA-44\nlet result = client.transfer(&keypair, "zel...", 1_500_000_000)?;\nlet fin = client.wait_final(&result.tx_id, Duration::from_secs(30))?;\nprintln!("final at height {:?}", fin.height);',
+  ts: 'import { initWasm, generateMnemonic,\n  walletFromMnemonic, ZelesClient } from "@zeles/sdk";\n\nawait initWasm();\nconst phrase = generateMnemonic();   // 24-word BIP39\nconst wallet = walletFromMnemonic(phrase);\n\nconst client = new ZelesClient("<RPC_URL>");\nconst result = await client.transfer(wallet, "zel...", "1.5");\nconsole.log(result.tx_id, result.status, result.height);',
 };
 function highlight(src){
   return escHtml(src).replace(
@@ -1719,7 +1726,7 @@ PAGES["sdk-rust"] = `
 balances, transfers, staking, contract deploy and call, swap helpers, and finality
 waiting.</p>
 <h2>Connect and read</h2>
-${code("rust", 'use zeles_sdk::ZelesClient;\n\nlet client = ZelesClient::new("http://127.0.0.1:26657")?;\nlet health = client.health()?;\nlet balance = client.balance("zel...")?;\nprintln!("height {} balance {}", health.height, balance.balance);')}
+${code("rust", 'use zeles_sdk::ZelesClient;\n\nlet client = ZelesClient::new("<RPC_URL>")?;\nlet health = client.health()?;\nlet balance = client.balance("zel...")?;\nprintln!("height {} balance {}", health.height, balance.balance);')}
 <h2>Send a transfer</h2>
 ${code("rust", 'use std::time::Duration;\n\nlet keypair = zeles_sdk::load_key_file("account.sk")?;\nlet result = client.transfer(&keypair, "zel...", 1_500_000_000)?; // 1.5 ZEL in base units\nlet final_result = client.wait_final(&result.tx_id, Duration::from_secs(30))?;\nprintln!("final at height {:?}", final_result.height);')}
 <p>Amounts are in base units: 1 ZEL = 1,000,000,000 base units (9 decimals).
@@ -1742,7 +1749,7 @@ PAGES["sdk-typescript"] = `
 Node. Cryptography — ML-DSA-44 signing and BIP39 seed phrases — comes from the same
 Rust core as the node, compiled to WebAssembly, so signatures match byte for byte.</p>
 <h2>Create a wallet and transfer</h2>
-${code("typescript", 'import {\n  initWasm,\n  generateMnemonic,\n  walletFromMnemonic,\n  ZelesClient,\n} from "@zeles/sdk";\n\nawait initWasm();\n\nconst phrase = generateMnemonic();        // 24-word BIP39 phrase\nconst wallet = walletFromMnemonic(phrase);\n\nconst client = new ZelesClient("http://127.0.0.1:26657");\nconsole.log(await client.balance(wallet.address));\n\nconst result = await client.transfer(wallet, "zel...", "1.5");\nconsole.log(result.tx_id, result.status, result.height);')}
+${code("typescript", 'import {\n  initWasm,\n  generateMnemonic,\n  walletFromMnemonic,\n  ZelesClient,\n} from "@zeles/sdk";\n\nawait initWasm();\n\nconst phrase = generateMnemonic();        // 24-word BIP39 phrase\nconst wallet = walletFromMnemonic(phrase);\n\nconst client = new ZelesClient("<RPC_URL>");\nconsole.log(await client.balance(wallet.address));\n\nconst result = await client.transfer(wallet, "zel...", "1.5");\nconsole.log(result.tx_id, result.status, result.height);')}
 <p>Amounts in the TypeScript SDK are decimal ZEL strings such as <code>"1.5"</code>;
 the default transfer fee is 0.001 ZEL. The same seed phrase produces the same address
 as the web wallet and the CLI.</p>
@@ -1886,6 +1893,7 @@ transactions are submitted as signed JSON. Amounts are integer base units
   <tr><td><code>GET /network</code></td><td>Chain summary: chain ID, height, validators, supply</td></tr>
   <tr><td><code>GET /blocks?limit=20&amp;before={height}</code></td><td>Recent block summaries, newest first</td></tr>
   <tr><td><code>GET /block/latest</code>, <code>GET /block/{height}</code></td><td>Block with transaction records and outcomes</td></tr>
+  <tr><td><code>GET /txs?limit=20&amp;offset=0</code></td><td>Recent transactions, newest first</td></tr>
   <tr><td><code>GET /tx/{id}</code></td><td>Transaction with final status and outcome</td></tr>
   <tr><td><code>POST /tx</code></td><td>Submit a signed transaction; returns pending, then final</td></tr>
   <tr><td><code>GET /balance/{address}</code></td><td>Balance and nonce</td></tr>
@@ -1898,8 +1906,8 @@ transactions are submitted as signed JSON. Amounts are integer base units
   <tr><td><code>POST /evidence</code></td><td>Submit double-sign evidence</td></tr>
 </table>
 <h2>Examples</h2>
-${code("shell", "curl http://127.0.0.1:26657/network\ncurl http://127.0.0.1:26657/balance/zel...\ncurl \"http://127.0.0.1:26657/blocks?limit=5\"")}
-${code("shell", "curl -X POST http://127.0.0.1:26657/contract/zel.../view \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"method\":\"get\",\"args\":{}}'")}
+${code("shell", "curl <RPC_URL>/network\ncurl <RPC_URL>/balance/zel...\ncurl \"<RPC_URL>/blocks?limit=5\"")}
+${code("shell", "curl -X POST <RPC_URL>/contract/zel.../view \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"method\":\"get\",\"args\":{}}'")}
 <h2>Limits</h2>
 <p>Requests are rate-limited per IP with a token bucket, and body size and
 concurrency are capped. Over-limit requests receive <code>429</code> with a
@@ -1972,22 +1980,47 @@ testnets and an independent audit. See the <a href="#/docs/roadmap">roadmap</a>.
 
 /* ---------- live network (RPC polling) ---------- */
 const liveState = {height:null, hash:null, validators:[], totalStakeZel:null, ok:false};
+const LOCAL_HOST = /^(localhost|127\.|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/
+  .test(location.hostname) || location.hostname === "";
+function usableRpcUrl(value){
+  if (!value || typeof value !== "string") return null;
+  let url;
+  try { url = new URL(value); } catch { return null; }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (!LOCAL_HOST && /^(localhost|127\.|192\.168\.|10\.)/.test(url.hostname)) return null;
+  return value.replace(/\/+$/, "");
+}
 function rpcBase(){
   const params = new URLSearchParams(location.search);
-  return (params.get("rpc") || (window.ZELES_CONFIG || {}).rpcUrl || localStorage.getItem("zeles.rpcUrl") || "http://127.0.0.1:26657").replace(/\/$/, "");
+  return usableRpcUrl(params.get("rpc"))
+    || usableRpcUrl((window.ZELES_CONFIG || {}).rpcUrl)
+    || usableRpcUrl(storageGet("zeles.rpcUrl"))
+    || (LOCAL_HOST ? "http://127.0.0.1:26657" : "");
 }
-function applyFaucetLinks(){
-  const faucetCfg = (window.ZELES_CONFIG || {}).faucetUrl;
-  if (faucetCfg) $$("[data-faucet-link]").forEach(a => { a.href = faucetCfg.replace(/\/$/, "") + "/"; });
-}
+const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function fetchJson(path){
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 3500);
-  try {
-    const r = await fetch(rpcBase() + path, {signal: ctl.signal});
-    if (!r.ok) throw new Error(String(r.status));
-    return await r.json();
-  } finally { clearTimeout(timer); }
+  const base = rpcBase();
+  if (!base) throw new Error("no-rpc-endpoint");
+  // The tunnel RPC is flaky: retry transient failures with backoff.
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await sleepMs(attempt === 1 ? 600 : 1400);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 5000);
+    try {
+      const r = await fetch(base + path, {signal: ctl.signal});
+      if (!r.ok) {
+        lastError = new Error(String(r.status));
+        if (r.status !== 429 && r.status < 500) throw lastError;
+        continue;
+      }
+      return await r.json();
+    } catch (err) {
+      lastError = err;
+      if (err && /^4\d\d$/.test(err.message) && err.message !== "429") throw err;
+    } finally { clearTimeout(timer); }
+  }
+  throw lastError || new Error("rpc-unreachable");
 }
 function flash(el){ if (!el) return; el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
 function compactZel(n){
@@ -1999,7 +2032,7 @@ function compactZel(n){
 function paintEcoLive(){
   const blocks = $("#ecoBlocks");
   if (blocks && liveState.height !== null) {
-    blocks.innerHTML = [0,1,2,3].map(i => {
+    blocks.innerHTML = [0,1,2,3].filter(i => liveState.height - i >= 0).map(i => {
       const h = liveState.height - i;
       const meta = i === 0 && liveState.hash
         ? "Latest · " + shortAddr(liveState.hash)
@@ -2041,7 +2074,11 @@ function paintValidators(){
       `<td><span class="st-chip${v.jailed ? " jailed" : ""}">${v.jailed ? "Jailed" : "Active"}</span></td></tr>`;
   }).join("");
 }
+let pollInFlight = false;
 async function pollNetwork(){
+  if (pollInFlight) return;
+  pollInFlight = true;
+  try {
   const [netR, valR] = await Promise.allSettled([fetchJson("/network"), fetchJson("/validators")]);
   if (netR.status === "fulfilled") {
     const n = netR.value;
@@ -2072,7 +2109,7 @@ async function pollNetwork(){
       liveState.totalStakeZel = stake;
       $("#stStake").innerHTML = compactZel(stake) + "<small> ZEL</small>";
       const pct = stake / 1e9 * 100;
-      $("#stakedFill").style.width = Math.max(pct, 0.6) + "%";
+      $("#stakedFill").style.width = Math.min(100, Math.max(pct, 0.6)) + "%";
       $("#stakedCap").textContent = pct.toFixed(pct < 1 ? 3 : 2) + "% · " + fmtInt(Math.round(stake)) + " ZEL";
     }
     liveState.ok = true;
@@ -2090,16 +2127,23 @@ async function pollNetwork(){
       missed: v.missed_blocks ?? 0,
     })).sort((a,b) => b.stake - a.stake);
     paintValidators();
-  } else if (!liveState.validators.length && netR.status !== "fulfilled") {
+  } else if (!liveState.validators.length) {
+    // /validators failed on its own: still paint the empty state.
     paintValidators();
   }
   paintEcoLive();
+  } finally {
+    pollInFlight = false;
+  }
 }
-applyFaucetLinks();
-pollNetwork();
-if (window.ZELES_ENDPOINTS_READY) window.ZELES_ENDPOINTS_READY.then(() => { applyFaucetLinks(); pollNetwork(); }).catch(() => {});
-setInterval(() => { if (!document.hidden) pollNetwork(); }, 4000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) pollNetwork(); });
+// Wait for endpoint discovery before the first poll so a production
+// page never fetches a baked-in localhost RPC.
+(async () => {
+  try { await window.ZELES_ENDPOINTS_READY; } catch { /* baked config stands */ }
+  pollNetwork();
+  setInterval(() => { if (!document.hidden) pollNetwork(); }, 4000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) pollNetwork(); });
+})();
 
 /* ---------- routing ---------- */
 const ORDER = GROUPS.flatMap(([, items]) => items);
@@ -2121,13 +2165,21 @@ function render(){
   const home = $("#homeView"), docs = $("#docsView");
   $$("[data-nav]").forEach(a => a.classList.remove("active"));
   if (docsMatch) {
+    const unknownSlug = docsMatch[1] && !PAGES[docsMatch[1]] ? docsMatch[1] : null;
     const slug = PAGES[docsMatch[1]] ? docsMatch[1] : "overview";
+    if (unknownSlug) {
+      try { history.replaceState(null, "", "#/docs/overview"); } catch { /* ignore */ }
+    }
     home.hidden = true; docs.hidden = false;
     buildSidebar(slug);
     const idx = ORDER.findIndex(([s]) => s === slug);
     const prev = ORDER[idx - 1], next = ORDER[idx + 1];
     $("#article").innerHTML =
-      `<div class="crumb">Docs / <b>${GROUP_OF[slug]}</b></div>` + PAGES[slug] +
+      `<div class="crumb">Docs / <b>${GROUP_OF[slug]}</b></div>` +
+      (unknownSlug
+        ? `<p class="docs-notice">That docs page was not found — showing the overview instead.</p>`
+        : "") +
+      PAGES[slug] +
       `<div class="prev-next">` +
       (prev ? `<a href="#/docs/${prev[0]}"><span class="lbl">← Previous</span>${prev[1]}</a>` : `<span class="spacer"></span>`) +
       (next ? `<a class="next" href="#/docs/${next[0]}"><span class="lbl">Next →</span>${next[1]}</a>` : `<span class="spacer"></span>`) +
@@ -2187,8 +2239,11 @@ function runSearch(){
   searchBox.classList.add("open");
 }
 searchInput.addEventListener("input", runSearch);
+searchBox.addEventListener("click", e => {
+  if (e.target.closest(".search-hit")) clearSearch();
+});
 searchInput.addEventListener("keydown", e => {
-  if (e.key === "Enter") { const first = $(".search-hit", searchBox); if (first) location.hash = first.getAttribute("href"); }
+  if (e.key === "Enter") { const first = $(".search-hit", searchBox); if (first) { const href = first.getAttribute("href"); clearSearch(); location.hash = href; } }
   if (e.key === "Escape") { clearSearch(); searchInput.blur(); }
 });
 document.addEventListener("keydown", e => {
@@ -2206,13 +2261,14 @@ render();
 (() => {
   const intro = $("#intro");
   if (intro) {
-    const seen = sessionStorage.getItem("zeles.intro");
+    let seen = null;
+    try { seen = sessionStorage.getItem("zeles.intro"); } catch { /* private mode */ }
     if (seen || REDUCED) intro.remove();
     else {
-      sessionStorage.setItem("zeles.intro", "1");
-      const done = () => { intro.classList.add("done"); setTimeout(() => intro.remove(), 650); };
+      try { sessionStorage.setItem("zeles.intro", "1"); } catch { /* private mode */ }
+      const done = () => { intro.classList.add("done"); setTimeout(() => intro.remove(), 350); };
       intro.addEventListener("click", done);
-      setTimeout(done, 1200);
+      setTimeout(done, 550);
     }
   }
   const splitWords = el => {
@@ -2227,7 +2283,7 @@ render();
             else {
               const sp = document.createElement("span");
               sp.className = "w"; sp.textContent = part;
-              sp.style.setProperty("--wd", (i++ * 85) + "ms");
+              sp.style.setProperty("--wd", (i++ * 35) + "ms");
               frag.append(sp);
             }
           });

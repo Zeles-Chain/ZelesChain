@@ -8,6 +8,10 @@ const STORAGE_KEY = "zeles.wallet.v1";
 const PBKDF2_ITERATIONS = 210_000;
 const AUTO_LOCK_MS = 5 * 60 * 1000;
 const REFRESH_MS = 5_000;
+const EXPORT_HIDE_MS = 60_000;
+const MAX_ACCOUNT_INDEX = 4_294_967_295;
+const MAX_WASM_BYTES = 512 * 1024;
+const HISTORY_PAGE_SIZE = 50;
 
 const $ = (id) => document.getElementById(id);
 const query = new URLSearchParams(location.search);
@@ -17,26 +21,102 @@ let client = null;
 let session = null; // { phrase, passphrase, accountIndex, wallet, key, saltB64 }
 let refreshTimer = null;
 let lockTimer = null;
+let exportHideTimer = null;
 let pendingCreatePhrase = null;
 let confirmPositions = [];
+// Where the user was headed before a wallet existed (e.g. the Swap tab).
+let pendingIntent = location.hash === "#swap" ? "swap" : null;
+// Review snapshots: exactly what was reviewed is exactly what gets signed.
+let pendingSend = null;
+let pendingCall = null;
+let pendingDeploy = null;
+let deployBytes = null;
+let deployFileName = "";
+let validatorsByAddress = new Map();
+let historyState = { loaded: 0, total: null };
 
-// --- Runtime config: query > localStorage > default ---
-function configValue(param, storageKey, fallback) {
-  return query.get(param) || localStorage.getItem(storageKey) || fallback;
+// Generation tokens: stale async responses must never overwrite newer state.
+let sessionEpoch = 0;
+const loadGen = { dashboard: 0, tokens: 0, swap: 0, history: 0, staking: 0, validators: 0 };
+function captureLoad(kind) {
+  return { gen: ++loadGen[kind], epoch: sessionEpoch, address: session?.wallet.address };
 }
+function loadCurrent(kind, token) {
+  return token.gen === loadGen[kind] && token.epoch === sessionEpoch &&
+    Boolean(session) && session.wallet.address === token.address;
+}
+function invalidateLoads() {
+  sessionEpoch += 1;
+  for (const kind of Object.keys(loadGen)) loadGen[kind] += 1;
+}
+
+// --- Runtime config: query > settings (localStorage) > deployment/discovery
+// --- > localhost. Every candidate is scheme-validated before use.
 await window.ZELES_ENDPOINTS_READY?.catch(() => {});
 const DEPLOY_CONFIG = window.ZELES_CONFIG || {};
+
+function storedValue(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function isLocalHostname(hostname) {
+  const host = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+  return host === "localhost" || host === "::1" ||
+    /^127(?:\.\d{1,3}){3}$/.test(host) || host.endsWith(".local");
+}
+// Returns a normalized URL string, or null when the value is not acceptable.
+// HTTPS everywhere; plain HTTP only for localhost. javascript:/data:/etc.
+// are always rejected. The explorer may also be a relative path.
+function validateEndpoint(raw, { allowRelative = false } = {}) {
+  if (typeof raw !== "string") return null;
+  const value = raw.trim();
+  if (!value || /[\s\\]/.test(value)) return null;
+  if (allowRelative &&
+      (/^\.\.?\//.test(value) || /^\/(?!\/)/.test(value) ||
+       (/^[A-Za-z0-9._~%-][A-Za-z0-9._~%/-]*(?:[?#].*)?$/.test(value) && !value.includes(":")))) {
+    return value;
+  }
+  let url;
+  try { url = new URL(value); } catch { return null; }
+  if (url.username || url.password) return null;
+  if (url.protocol === "https:") return value.replace(/\/+$/, "");
+  if (url.protocol === "http:" && isLocalHostname(url.hostname)) {
+    return value.replace(/\/+$/, "");
+  }
+  return null;
+}
+function firstValidEndpoint(candidates, options) {
+  for (const candidate of candidates) {
+    const valid = validateEndpoint(candidate, options);
+    if (valid) return valid;
+  }
+  return null;
+}
 function rpcUrl() {
-  return query.get("rpc") || DEPLOY_CONFIG.rpcUrl || configValue("rpc", "zeles.rpcUrl",
-    DEPLOY_CONFIG.rpcUrl || sdk?.DRAFT_DEFAULT_RPC || "http://127.0.0.1:26657");
+  return firstValidEndpoint([
+    query.get("rpc"), storedValue("zeles.rpcUrl"), DEPLOY_CONFIG.rpcUrl,
+    sdk?.DRAFT_DEFAULT_RPC,
+  ]) || "http://127.0.0.1:26657";
 }
 function explorerUrl() {
-  return configValue("explorer", "zeles.explorerUrl", DEPLOY_CONFIG.explorerUrl || "../explorer/");
+  return firstValidEndpoint([
+    query.get("explorer"), storedValue("zeles.explorerUrl"),
+    DEPLOY_CONFIG.explorerUrl,
+  ], { allowRelative: true }) || "../explorer/";
 }
+// The faucet URL is an API base only; the nav link always points at the
+// static faucet page (../faucet/) and is never rewritten to the API host.
 function faucetUrl() {
-  return query.get("faucet") || DEPLOY_CONFIG.faucetUrl || configValue("faucet", "zeles.faucetUrl", DEPLOY_CONFIG.faucetUrl || "http://127.0.0.1:18081");
+  return firstValidEndpoint([
+    query.get("faucet"), storedValue("zeles.faucetUrl"), DEPLOY_CONFIG.faucetUrl,
+  ]) || "http://127.0.0.1:18081";
 }
-document.getElementById("nav-faucet")?.setAttribute("href", faucetUrl() + "/");
+function configValue(param, storageKey, fallback) {
+  return query.get(param) || storedValue(storageKey) || fallback;
+}
+function expectedChainId() {
+  const chainId = query.get("chainId") || DEPLOY_CONFIG.chainId;
+  return typeof chainId === "string" && chainId ? chainId : null;
+}
 function explorerTxLink(txId) {
   let base = explorerUrl().replace(/#.*$/, "");
   if (!base.endsWith("/")) base += "/";
@@ -44,6 +124,21 @@ function explorerTxLink(txId) {
 }
 function defaultFee() {
   return sdk?.DRAFT_DEFAULT_FEE_ZEL || "0.001";
+}
+// Refuse to sign when the RPC reports a different chain than configured.
+async function assertChainId() {
+  if (!session) throw new Error("Wallet is locked. Unlock it and try again.");
+  const expected = expectedChainId();
+  if (!expected || !client) return;
+  const health = await client.health();
+  const actual = health.chain_id ?? health.chainId ?? null;
+  if (actual !== expected) {
+    throw new Error(
+      `Wrong network: the RPC node reports chain "${actual ?? "unknown"}", ` +
+      `but this wallet is configured for "${expected}". Signing was ` +
+      "cancelled. Check the RPC URL in Settings.",
+    );
+  }
 }
 
 // --- Display utils ---
@@ -57,7 +152,7 @@ function show(id) {
   void el.offsetWidth; // restart the reveal animation
   el.classList.add("reveal");
 }
-function setText(id, text) { $(id).textContent = text ?? ""; }
+function setText(id, text) { const el = $(id); if (el) el.textContent = text ?? ""; }
 function escapeHtml(text) {
   return String(text ?? "").replace(/[&<>"']/g, (c) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -86,8 +181,74 @@ function fmtZelField(obj, zelKey, baseKey) {
   if (obj && obj[zelKey] !== undefined && obj[zelKey] !== null) return String(obj[zelKey]);
   return fmtBase(obj?.[baseKey]);
 }
+// The SDK and node report some errors in Indonesian; the UI is English, so
+// translate known messages here instead of editing the SDK.
+const ERROR_TRANSLATIONS = [
+  [/^accountIndex harus bilangan bulat 0\.\.4294967295$/,
+    "Account index must be an integer between 0 and 4294967295."],
+  [/jumlah harus berupa string desimal.*/,
+    'Amount must be a decimal string, e.g. "12.5".'],
+  [/^jumlah kosong$/, "Amount is required."],
+  [/^jumlah tidak boleh bertanda$/, "Amount must not have a + or - sign."],
+  [/^jumlah tidak valid(?::\s*(.*))?$/,
+    (_m, v) => `Invalid amount${v ? `: ${v}` : ""}.`],
+  [/terlalu banyak desimal, maksimum (\d+)/,
+    "Too many decimal places (maximum $1)."],
+  [/^jumlah overflow$/, "Amount is too large."],
+  [/^alamat (from|to|validator|contract) tidak valid:\s*(.*)$/,
+    (_m, kind, addr) => `Invalid ${{ from: "sender", to: "recipient" }[kind] || kind} address: ${addr}`],
+  [/^alamat tidak valid:\s*(.*)$/, "Invalid address: $1"],
+  [/^gagal terhubung ke RPC (\S+):\s*(.*)$/s,
+    "Could not connect to the RPC node ($1): $2"],
+  [/^respons RPC bukan JSON:\s*(.*)$/s,
+    "The RPC node returned a non-JSON response: $1"],
+  [/^transaksi (\S+) belum final sebelum timeout:\s*(.*)$/s,
+    "Transaction $1 was not final before the timeout: $2"],
+  [/^transaksi masih pending$/, "Transaction is still pending."],
+  [/^gagal mengirim transaksi$/, "Failed to submit the transaction."],
+  [/^chainId wajib diisi$/, "Chain ID is required."],
+  [/^kind transaksi tidak dikenal:\s*(.*)$/, "Unknown transaction kind: $1"],
+  [/^nonce terlalu besar$/, "Nonce is too large."],
+  [/^method harus string tidak kosong$/, "Method must be a non-empty string."],
+  [/^gasLimit terlalu besar$/, "Gas limit is too large."],
+  [/^baseUrl RPC wajib diisi$/, "RPC URL is required."],
+  [/^fetch tidak tersedia di lingkungan ini$/,
+    "Network requests are not available in this environment."],
+  [/wallet tidak valid: seedHex tidak ditemukan/,
+    "Invalid wallet: signing key not found."],
+  [/wallet tidak valid: address tidak ditemukan/,
+    "Invalid wallet: address not found."],
+  [/public key harus 1312 byte ML-DSA-44, diterima (\d+) byte/,
+    "Public key must be a 1312-byte ML-DSA-44 key (received $1 bytes)."],
+  [/digest alamat harus 32 byte hex/, "Address digest must be 32 bytes of hex."],
+  [/^(\w+) harus berupa Uint8Array$/, "$1 must be a Uint8Array."],
+  [/^(\w+) harus berupa string hex$/, "$1 must be a hex string."],
+  [/^(\w+) bukan hex yang valid$/, "$1 is not valid hex."],
+  [/^(\w+) tidak boleh negatif$/, "$1 must not be negative."],
+  [/^(\w+) harus berupa bilangan bulat non-negatif$/,
+    "$1 must be a non-negative integer."],
+  [/Artefak WASM ZELES tidak ditemukan.*/s,
+    "The ZELES WASM module was not found. Please reload the page."],
+  [/Gagal memuat modul WASM ZELES.*/s,
+    "Failed to load the ZELES WASM module. Please reload the page."],
+  [/Modul kripto WASM ZELES belum dimuat.*/s,
+    "The ZELES crypto module is not loaded yet. Please reload the page."],
+  [/saldo tidak (?:cukup|mencukupi)/i, "Insufficient balance."],
+  [/nonce tidak valid/i, "Invalid nonce. Please refresh and try again."],
+  [/tanda tangan tidak valid/i, "Invalid signature."],
+  [/validator tidak ditemukan/i, "Validator not found."],
+  [/(?:contract|kontrak) tidak ditemukan/i, "Contract not found."],
+  [/^tidak dikenal$/, "Unknown error."],
+];
 function errorMessage(err) {
-  return err?.message ? String(err.message) : String(err);
+  let message = err?.message ? String(err.message) : String(err ?? "Unknown error");
+  for (const [pattern, replacement] of ERROR_TRANSLATIONS) {
+    if (pattern.test(message)) {
+      message = message.replace(pattern, replacement);
+      break;
+    }
+  }
+  return message;
 }
 async function copyText(text, feedbackId) {
   try {
@@ -96,6 +257,56 @@ async function copyText(text, feedbackId) {
   } catch {
     if (feedbackId) setText(feedbackId, "Automatic copy failed. Please copy it manually.");
   }
+  if (feedbackId) {
+    setTimeout(() => {
+      const el = $(feedbackId);
+      if (el && el.textContent.startsWith("Copied")) el.textContent = "";
+    }, 3000);
+  }
+}
+function setBusy(ids, busy) {
+  for (const id of ids) { const el = $(id); if (el) el.disabled = busy; }
+}
+// Show a form error and bring it into view (it may sit below the fold).
+function showFormError(id, message) {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = message;
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  el.focus?.({ preventScroll: true });
+}
+function parseAccountIndex(raw) {
+  const value = String(raw ?? "").trim();
+  if (!/^\d+$/.test(value) || Number(value) > MAX_ACCOUNT_INDEX) {
+    throw new Error("Account index must be an integer between 0 and 4294967295.");
+  }
+  return Number(value);
+}
+function parseZelChecked(text, label, { allowZero = false } = {}) {
+  const trimmed = String(text ?? "").trim();
+  if (!trimmed) throw new Error(`${label} is required.`);
+  let base;
+  try {
+    base = BigInt(sdk.parseZelAmount(trimmed));
+  } catch (err) {
+    throw new Error(`${label}: ${errorMessage(err)}`);
+  }
+  if (allowZero ? base < 0n : base <= 0n) {
+    throw new Error(`${label} must be greater than 0.`);
+  }
+  return { text: trimmed, base };
+}
+function ensureOutcomeSuccess(result, label) {
+  if (result?.outcome?.status === "failed") {
+    throw new Error(
+      `${label} failed on-chain: ${errorMessage(result.outcome.error || "revert")}`,
+    );
+  }
+  return result;
+}
+function txSuccessHtml(label, result) {
+  return `${label} successful. Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
+    `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
 }
 
 // --- localStorage encryption: PBKDF2-HMAC-SHA256 210k + AES-GCM-256 ---
@@ -141,7 +352,7 @@ async function saveWallet(key, saltB64, plaintextObj) {
 }
 async function decryptWithPassword(password) {
   const raw = localStorage.getItem(STORAGE_KEY);
-  if (!raw) throw new Error("no stored wallet");
+  if (!raw) throw new Error("No stored wallet found on this device.");
   const blob = JSON.parse(raw);
   const key = await deriveKey(password, b64ToBytes(blob.salt));
   let plain;
@@ -152,7 +363,7 @@ async function decryptWithPassword(password) {
       b64ToBytes(blob.ciphertext),
     );
   } catch {
-    throw new Error("incorrect password");
+    throw new Error("Incorrect password.");
   }
   return { data: JSON.parse(new TextDecoder().decode(plain)), key, saltB64: blob.salt };
 }
@@ -160,28 +371,179 @@ function hasStoredWallet() {
   return Boolean(localStorage.getItem(STORAGE_KEY));
 }
 
+// --- Swap state (declared early; loaders live further down) ---
+let swapConfig = null; // { tokens, pools, failed } from ../swap-config.json
+let poolState = null; // { pool, reserveA, reserveB, totalLp } BigInt
+let swapBalances = {}; // symbol -> formatted balance text (display + Max)
+let swapBalancesBase = {}; // symbol -> BigInt base units
+
+// --- Sensitive-state hygiene ---
+function hideExport() {
+  clearTimeout(exportHideTimer);
+  exportHideTimer = null;
+  $("export-output")?.classList.add("hidden");
+  const grid = $("export-grid");
+  if (grid) grid.innerHTML = "";
+  setText("export-passphrase-note", "");
+  const pw = $("export-password");
+  if (pw) pw.value = "";
+}
+function cancelConfirmations() {
+  pendingSend = null;
+  pendingCall = null;
+  pendingDeploy = null;
+  deployBytes = null;
+  deployFileName = "";
+  $("send-confirm")?.classList.add("hidden");
+  $("send-form")?.classList.remove("hidden");
+  $("call-confirm")?.classList.add("hidden");
+  $("deploy-confirm")?.classList.add("hidden");
+  const file = $("deploy-file");
+  if (file) file.value = "";
+}
+// Wipe every secret or per-account trace from the DOM and memory. Runs on
+// lock, auto-lock, delete, after create/import, and on account switch.
+function clearSensitiveState() {
+  invalidateLoads();
+  pendingCreatePhrase = null;
+  confirmPositions = [];
+  cancelConfirmations();
+  hideExport();
+  const seedGrid = $("seed-grid");
+  if (seedGrid) seedGrid.innerHTML = "";
+  const confirmWords = $("create-confirm-words");
+  if (confirmWords) confirmWords.innerHTML = "";
+  const noted = $("create-noted");
+  if (noted) noted.checked = false;
+  // Passwords, passphrases, seed phrases, delete confirmations.
+  for (const id of [
+    "create-password", "create-password2", "create-passphrase",
+    "import-phrase", "import-passphrase", "import-password", "import-password2",
+    "unlock-password", "delete-confirm", "delete-confirm-2",
+  ]) {
+    const el = $(id);
+    if (el) el.value = "";
+  }
+  setText("import-phrase-status", "");
+  // QR + identity + balances.
+  const canvas = $("receive-qr");
+  canvas?.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+  setText("receive-address", "");
+  setText("dash-address", "");
+  setText("dash-account-index", "");
+  setText("dash-balance", "—");
+  setText("dash-nonce", "—");
+  setText("rpc-status", "Not connected");
+  $("rpc-dot")?.classList.remove("on");
+  for (const id of [
+    "dash-bal-zel", "dash-bal-wzel", "dash-bal-wbtc", "dash-bal-zusd",
+    "swap-bal-zel", "swap-bal-wzel", "swap-bal-wbtc", "swap-bal-zusd",
+    "swap-bal-lp",
+  ]) setText(id, "—");
+  swapBalances = {};
+  swapBalancesBase = {};
+  poolState = null;
+  validatorsByAddress = new Map();
+  updateStakeWarning();
+  resetQuoteUI("0.0");
+  setText("swap-pool-info", "Loading pool…");
+  // Dashboard-adjacent panels back to skeletons / empty.
+  $("validators-body").innerHTML =
+    '<tr><td colspan="4"><span class="skeleton w60"></span><span class="skeleton w40"></span></td></tr>';
+  $("my-staking").innerHTML =
+    '<span class="skeleton w60"></span><span class="skeleton w40"></span>';
+  $("history-body").innerHTML =
+    '<tr><td colspan="6"><span class="skeleton w80"></span><span class="skeleton w60"></span><span class="skeleton w40"></span></td></tr>';
+  historyState = { loaded: 0, total: null };
+  setText("history-count", "");
+  $("btn-history-more")?.classList.add("hidden");
+  const viewOutput = $("view-output");
+  if (viewOutput) { viewOutput.textContent = ""; viewOutput.classList.add("hidden"); }
+  // Transaction forms back to defaults.
+  const formValues = {
+    "send-to": "", "send-amount": "", "send-fee": defaultFee(),
+    "stake-validator": "", "stake-amount": "", "stake-fee": defaultFee(),
+    "view-address": "", "view-method": "", "view-args": "{}",
+    "call-address": "", "call-method": "", "call-args": "{}",
+    "call-attached": "0", "call-gas": "1000000",
+    "deploy-args": "{}", "deploy-attached": "0", "deploy-gas": "5000000",
+    "swap-amount": "", "wrap-amount": "",
+    "liq-a": "", "liq-b": "", "liq-remove": "",
+  };
+  for (const [id, value] of Object.entries(formValues)) {
+    const el = $(id);
+    if (el) el.value = value;
+  }
+  setText("send-to-status", "");
+  for (const id of [
+    "create-error", "create-password-error", "import-error", "unlock-error",
+    "delete-error", "delete-error-2", "dash-error", "copy-feedback",
+    "copy-feedback-2", "send-error", "send-result", "send-confirm-error",
+    "faucet-result", "faucet-error", "swap-result", "swap-error",
+    "wrap-result", "wrap-error", "liq-result", "liq-error",
+    "stake-result", "stake-error", "view-error", "call-result",
+    "call-error", "deploy-result", "deploy-error", "history-error",
+    "account-error", "export-error", "settings-error",
+  ]) setText(id, "");
+}
+
+// --- Auth context: Swap requested without a wallet ---
+function updateAuthContext() {
+  const visible = pendingIntent === "swap" && !session;
+  const message = hasStoredWallet()
+    ? "Unlock your wallet to use Swap — you will go straight to the Swap tab."
+    : "Create or import a wallet to use Swap — you will go straight to the Swap tab.";
+  for (const el of document.querySelectorAll(".auth-context")) {
+    el.textContent = visible ? message : "";
+    el.classList.toggle("hidden", !visible);
+  }
+}
+function showAuthScreen() {
+  show(hasStoredWallet() ? "screen-unlock" : "screen-welcome");
+  updateAuthContext();
+}
+function requestSwap() {
+  if (session) { switchTab("swap"); return; }
+  pendingIntent = "swap";
+  if (location.hash !== "#swap") history.pushState(null, "", "#swap");
+  showAuthScreen();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+$("nav-swap")?.addEventListener("click", (event) => {
+  event.preventDefault();
+  requestSwap();
+});
+
 // --- Session ---
-function startSession({ phrase, passphrase, accountIndex, key, saltB64 }) {
-  const wallet = sdk.walletFromMnemonic(phrase, { passphrase, accountIndex });
-  session = { phrase, passphrase, accountIndex, wallet, key, saltB64 };
+function renderSessionIdentity() {
+  setText("dash-address", session.wallet.address);
+  setText("receive-address", session.wallet.address);
+  setText("dash-account-index", `#${session.accountIndex}`);
+  try {
+    drawQrToCanvas($("receive-qr"), session.wallet.address);
+  } catch (err) {
+    setText("faucet-error", `Failed to create QR code: ${errorMessage(err)}`);
+  }
+}
+function startSession({ phrase, passphrase, accountIndex, key, saltB64, wallet }) {
+  // Derive first: a bad phrase/index must not leave a half-open session.
+  const derived = wallet || sdk.walletFromMnemonic(phrase, { passphrase, accountIndex });
+  clearSensitiveState();
+  session = { phrase, passphrase, accountIndex, wallet: derived, key, saltB64 };
   client = new sdk.ZelesClient(rpcUrl());
-  setText("dash-address", wallet.address);
-  setText("receive-address", wallet.address);
-  setText("dash-account-index", `#${accountIndex}`);
+  renderSessionIdentity();
   $("set-account").value = accountIndex;
   $("set-rpc").value = rpcUrl();
   $("set-explorer").value = explorerUrl();
   $("set-faucet").value = faucetUrl();
-  for (const id of ["send-fee", "stake-fee"]) $(id).value = defaultFee();
-  try {
-    drawQrToCanvas($("receive-qr"), wallet.address);
-  } catch (err) {
-    setText("faucet-error", `Failed to create QR code: ${errorMessage(err)}`);
-  }
   show("screen-dashboard");
-  switchTab(location.hash === "#swap" ? "swap" : "kirim");
+  const target = pendingIntent === "swap" || location.hash === "#swap" ? "swap" : "kirim";
+  pendingIntent = null;
+  updateAuthContext();
+  switchTab(target);
   startAutoLock();
   refreshDashboard();
+  loadTokenBalances();
   loadValidators();
   loadMyStaking();
   loadHistory();
@@ -191,13 +553,14 @@ function startSession({ phrase, passphrase, accountIndex, key, saltB64 }) {
   }, REFRESH_MS);
 }
 function lockWallet(message) {
+  if (location.hash === "#swap") pendingIntent = "swap";
   session = null;
-  pendingCreatePhrase = null;
+  client = null;
   clearInterval(refreshTimer);
   clearTimeout(lockTimer);
-  $("unlock-password").value = "";
-  setText("unlock-error", message || "");
-  show(hasStoredWallet() ? "screen-unlock" : "screen-welcome");
+  clearSensitiveState();
+  showAuthScreen();
+  if (message) setText("unlock-error", message);
 }
 function startAutoLock() {
   clearTimeout(lockTimer);
@@ -210,24 +573,46 @@ for (const event of ["pointerdown", "keydown", "touchstart"]) {
   document.addEventListener(event, () => { if (session) startAutoLock(); }, { passive: true });
 }
 
+function applyZelBalance(balance) {
+  const text = balance.balance_zel ?? fmtBase(balance.balance_base_units);
+  setText("dash-balance", text);
+  setText("dash-bal-zel", text);
+  setText("swap-bal-zel", text);
+  swapBalances.ZEL = text;
+  try { swapBalancesBase.ZEL = BigInt(balance.balance_base_units); } catch { /* display only */ }
+  setText("dash-nonce", balance.nonce ?? "—");
+  updateSwapSides();
+}
 async function refreshDashboard() {
   if (!session || !client) return;
-  try {
-    const [health, balance] = await Promise.all([
-      client.health(),
-      client.balance(session.wallet.address),
-    ]);
-    $("rpc-dot").classList.add("on");
+  const token = captureLoad("dashboard");
+  const address = session.wallet.address;
+  const [healthResult, balanceResult] = await Promise.allSettled([
+    client.health(),
+    client.balance(address),
+  ]);
+  if (!loadCurrent("dashboard", token)) return;
+  if (balanceResult.status === "fulfilled") applyZelBalance(balanceResult.value);
+  if (healthResult.status === "fulfilled") {
+    const health = healthResult.value;
     const chainId = health.chain_id ?? health.chainId ?? "?";
     const height = health.latest_height ?? health.height ?? "?";
+    $("rpc-dot").classList.add("on");
     setText("rpc-status", `RPC connected · chain ${chainId} · height ${height}`);
-    setText("dash-balance", balance.balance_zel ?? fmtBase(balance.balance_base_units));
-    setText("dash-bal-zel", balance.balance_zel ?? fmtBase(balance.balance_base_units));
-    setText("dash-nonce", balance.nonce ?? "—");
-    setText("dash-error", "");
-  } catch (err) {
+    const expected = expectedChainId();
+    if (expected && chainId !== expected) {
+      setText("dash-error",
+        `Wrong network: this RPC node reports chain "${chainId}", but the ` +
+        `wallet is configured for "${expected}". Signing is disabled until ` +
+        "the RPC URL in Settings points at the right network.");
+    } else if (balanceResult.status === "fulfilled") {
+      setText("dash-error", "");
+    }
+  } else {
     $("rpc-dot").classList.remove("on");
     setText("rpc-status", "RPC not connected");
+  }
+  if (balanceResult.status === "rejected" || healthResult.status === "rejected") {
     setText("dash-error",
       "Unable to connect to the network. Check your connection, or change the " +
       "RPC URL in Settings.");
@@ -254,6 +639,7 @@ function switchTab(name) {
   } else if (name !== "swap" && location.hash === "#swap") {
     history.replaceState(null, "", location.pathname + location.search);
   }
+  if (!session) return;
   if (name === "swap") loadSwap();
   if (name === "staking") { loadValidators(); loadMyStaking(); }
   if (name === "riwayat") loadHistory();
@@ -264,9 +650,16 @@ for (const btn of document.querySelectorAll("nav.tabs button")) {
 for (const btn of document.querySelectorAll("[data-goto-tab]")) {
   btn.addEventListener("click", () => switchTab(btn.dataset.gotoTab));
 }
-// Deep link: wallet/#swap opens the Swap tab (after unlock if needed).
+// Deep link: wallet/#swap opens the Swap tab, or explains that a wallet is
+// needed first and remembers the intent through create/import/unlock.
 window.addEventListener("hashchange", () => {
-  if (session && location.hash === "#swap") switchTab("swap");
+  if (location.hash === "#swap") {
+    if (session) switchTab("swap");
+    else { pendingIntent = "swap"; showAuthScreen(); }
+  } else if (!session && pendingIntent === "swap") {
+    pendingIntent = null;
+    updateAuthContext();
+  }
 });
 
 // --- Create wallet ---
@@ -285,6 +678,10 @@ $("btn-goto-create").addEventListener("click", () => {
   }
   renderSeedGrid($("seed-grid"), pendingCreatePhrase);
   $("create-noted").checked = false;
+  for (const id of ["create-password", "create-password2", "create-passphrase"]) {
+    $(id).value = "";
+  }
+  $("create-account").value = "0";
   // 3 distinct random positions for confirmation
   const positions = new Set();
   while (positions.size < 3) positions.add(Math.floor(Math.random() * 24));
@@ -296,22 +693,25 @@ $("btn-goto-create").addEventListener("click", () => {
   $("create-step-seed").classList.remove("hidden");
   $("create-step-password").classList.add("hidden");
   setText("create-error", "");
+  setText("create-password-error", "");
   show("screen-create");
+  updateAuthContext();
 });
 $("btn-create-cancel").addEventListener("click", () => {
-  pendingCreatePhrase = null;
+  clearSensitiveState();
   show("screen-welcome");
+  updateAuthContext();
 });
 $("btn-create-next").addEventListener("click", () => {
   if (!$("create-noted").checked) {
-    setText("create-error", "First confirm that you have written down the seed phrase.");
+    showFormError("create-error", "First confirm that you have written down the seed phrase.");
     return;
   }
   const words = pendingCreatePhrase.split(/\s+/);
   for (const pos of confirmPositions) {
     const typed = $(`confirm-word-${pos}`).value.trim().toLowerCase();
     if (typed !== words[pos]) {
-      setText("create-error", `Word #${pos + 1} does not match. Check your backup.`);
+      showFormError("create-error", `Word #${pos + 1} does not match. Check your backup.`);
       return;
     }
   }
@@ -323,21 +723,24 @@ $("btn-create-back").addEventListener("click", () => {
   $("create-step-password").classList.add("hidden");
   $("create-step-seed").classList.remove("hidden");
 });
-async function finishCreateOrImport(phrase, passphrase, accountIndex, password, errorId) {
+async function finishCreateOrImport(phrase, passphrase, accountIndex, password) {
+  // Derive the wallet BEFORE saving anything: an invalid account index or
+  // phrase must never overwrite the stored wallet.
+  const wallet = sdk.walletFromMnemonic(phrase, { passphrase, accountIndex });
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const saltB64 = bytesToB64(salt);
   const key = await deriveKey(password, salt);
   await saveWallet(key, saltB64, { phrase, passphrase, accountIndex });
-  startSession({ phrase, passphrase, accountIndex, key, saltB64 });
+  startSession({ phrase, passphrase, accountIndex, key, saltB64, wallet });
 }
 function checkPasswordPair(pwId, pw2Id, errorId) {
   const pw = $(pwId).value;
   if (pw.length < 8) {
-    setText(errorId, "Password must be at least 8 characters.");
+    showFormError(errorId, "Password must be at least 8 characters.");
     return null;
   }
   if (pw !== $(pw2Id).value) {
-    setText(errorId, "Passwords do not match.");
+    showFormError(errorId, "Passwords do not match.");
     return null;
   }
   return pw;
@@ -345,23 +748,40 @@ function checkPasswordPair(pwId, pw2Id, errorId) {
 $("btn-create-finish").addEventListener("click", async () => {
   const password = checkPasswordPair("create-password", "create-password2", "create-password-error");
   if (!password) return;
-  const accountIndex = Number.parseInt($("create-account").value, 10) || 0;
+  let accountIndex;
+  try {
+    accountIndex = parseAccountIndex($("create-account").value);
+  } catch (err) {
+    showFormError("create-password-error", errorMessage(err));
+    return;
+  }
+  setBusy(["btn-create-finish", "btn-create-back"], true);
   try {
     await finishCreateOrImport(
-      pendingCreatePhrase, $("create-passphrase").value, accountIndex,
-      password, "create-password-error",
+      pendingCreatePhrase, $("create-passphrase").value, accountIndex, password,
     );
-    pendingCreatePhrase = null;
   } catch (err) {
-    setText("create-password-error", errorMessage(err));
+    showFormError("create-password-error", errorMessage(err));
+  } finally {
+    setBusy(["btn-create-finish", "btn-create-back"], false);
   }
 });
 
 // --- Import ---
-$("btn-goto-import").addEventListener("click", () => show("screen-import"));
-$("btn-import-cancel").addEventListener("click", () => show("screen-welcome"));
+function normalizePhrase(text) {
+  return String(text ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+$("btn-goto-import").addEventListener("click", () => {
+  show("screen-import");
+  updateAuthContext();
+});
+$("btn-import-cancel").addEventListener("click", () => {
+  clearSensitiveState();
+  show("screen-welcome");
+  updateAuthContext();
+});
 $("import-phrase").addEventListener("input", () => {
-  const phrase = $("import-phrase").value.trim().replace(/\s+/g, " ");
+  const phrase = normalizePhrase($("import-phrase").value);
   if (!phrase) { setText("import-phrase-status", ""); return; }
   const count = phrase.split(" ").length;
   const valid = sdk.validateMnemonic(phrase);
@@ -370,29 +790,37 @@ $("import-phrase").addEventListener("input", () => {
     : `${count} words — seed phrase is not valid yet. ZELES uses 24 words.`);
 });
 $("btn-import-finish").addEventListener("click", async () => {
-  const phrase = $("import-phrase").value.trim().replace(/\s+/g, " ").toLowerCase();
+  const phrase = normalizePhrase($("import-phrase").value);
   if (!sdk.validateMnemonic(phrase)) {
-    setText("import-error", "Invalid seed phrase. Please check the 24 words again.");
+    showFormError("import-error", "Invalid seed phrase. Please check the 24 words again.");
     return;
   }
   const password = checkPasswordPair("import-password", "import-password2", "import-error");
   if (!password) return;
-  const accountIndex = Number.parseInt($("import-account").value, 10) || 0;
+  let accountIndex;
+  try {
+    accountIndex = parseAccountIndex($("import-account").value);
+  } catch (err) {
+    showFormError("import-error", errorMessage(err));
+    return;
+  }
+  setBusy(["btn-import-finish", "btn-import-cancel"], true);
   try {
     await finishCreateOrImport(
-      phrase, $("import-passphrase").value, accountIndex, password, "import-error",
+      phrase, $("import-passphrase").value, accountIndex, password,
     );
-    $("import-phrase").value = "";
   } catch (err) {
-    setText("import-error", errorMessage(err));
+    showFormError("import-error", errorMessage(err));
+  } finally {
+    setBusy(["btn-import-finish", "btn-import-cancel"], false);
   }
 });
 
 // --- Unlock & remove ---
 $("btn-unlock").addEventListener("click", async () => {
+  setBusy(["btn-unlock", "btn-delete-wallet"], true);
   try {
     const { data, key, saltB64 } = await decryptWithPassword($("unlock-password").value);
-    $("unlock-password").value = "";
     startSession({
       phrase: data.phrase,
       passphrase: data.passphrase || "",
@@ -400,7 +828,9 @@ $("btn-unlock").addEventListener("click", async () => {
       key, saltB64,
     });
   } catch (err) {
-    setText("unlock-error", errorMessage(err));
+    showFormError("unlock-error", errorMessage(err));
+  } finally {
+    setBusy(["btn-unlock", "btn-delete-wallet"], false);
   }
 });
 $("unlock-password").addEventListener("keydown", (e) => {
@@ -408,22 +838,34 @@ $("unlock-password").addEventListener("keydown", (e) => {
 });
 function deleteWallet(confirmId, errorId) {
   if ($(confirmId).value.trim() !== "DELETE") {
-    setText(errorId, "Type DELETE exactly to confirm.");
+    showFormError(errorId, "Type DELETE exactly to confirm.");
     return;
   }
   localStorage.removeItem(STORAGE_KEY);
-  $(confirmId).value = "";
-  lockWallet("");
+  if (location.hash === "#swap") pendingIntent = "swap";
+  session = null;
+  client = null;
+  clearInterval(refreshTimer);
+  clearTimeout(lockTimer);
+  clearSensitiveState();
   show("screen-welcome");
+  updateAuthContext();
 }
 $("btn-delete-wallet").addEventListener("click", () => deleteWallet("delete-confirm", "delete-error"));
 $("btn-delete-wallet-2").addEventListener("click", () => deleteWallet("delete-confirm-2", "delete-error-2"));
 $("btn-lock").addEventListener("click", () => lockWallet(""));
-$("btn-refresh").addEventListener("click", refreshDashboard);
-$("btn-copy-address").addEventListener("click", () => copyText(session.wallet.address, "copy-feedback"));
-$("btn-copy-address-2").addEventListener("click", () => copyText(session.wallet.address, "copy-feedback"));
+$("btn-refresh").addEventListener("click", () => {
+  refreshDashboard();
+  loadTokenBalances();
+});
+$("btn-copy-address").addEventListener("click", () => {
+  if (session) copyText(session.wallet.address, "copy-feedback");
+});
+$("btn-copy-address-2").addEventListener("click", () => {
+  if (session) copyText(session.wallet.address, "copy-feedback-2");
+});
 
-// --- Send ---
+// --- Send (review snapshot = signed data) ---
 $("send-to").addEventListener("input", () => {
   const to = $("send-to").value.trim();
   if (!to) { setText("send-to-status", ""); return; }
@@ -431,12 +873,6 @@ $("send-to").addEventListener("input", () => {
     ? "Address is valid (checksum matches)."
     : "Address is not valid yet — it must be zel + 68 hex with a correct checksum.");
 });
-function parseAmountOrThrow(text, label) {
-  const trimmed = String(text).trim();
-  if (!trimmed) throw new Error(`${label} is required`);
-  if (sdk.parseZelAmount) sdk.parseZelAmount(trimmed); // validate format/decimals
-  return trimmed;
-}
 function totalZel(amountStr, feeStr) {
   try {
     const total = BigInt(sdk.parseZelAmount(amountStr)) + BigInt(sdk.parseZelAmount(feeStr));
@@ -445,17 +881,33 @@ function totalZel(amountStr, feeStr) {
     return `${amountStr} + ${feeStr} ZEL`;
   }
 }
+function cancelSendReview(notice) {
+  if (!pendingSend) return;
+  pendingSend = null;
+  $("send-confirm").classList.add("hidden");
+  $("send-form").classList.remove("hidden");
+  if (notice) setText("send-error", notice);
+}
+for (const id of ["send-to", "send-amount", "send-fee"]) {
+  $(id).addEventListener("input", () =>
+    cancelSendReview("Transaction details changed. Please review again before sending."));
+}
 $("btn-send-review").addEventListener("click", () => {
   try {
     const to = $("send-to").value.trim();
     if (!sdk.isValidAddress(to)) throw new Error("Recipient address is invalid.");
-    const amount = parseAmountOrThrow($("send-amount").value, "Amount");
-    const fee = parseAmountOrThrow($("send-fee").value, "Fee");
-    setText("confirm-from", session.wallet.address);
-    setText("confirm-to", to);
-    setText("confirm-amount", `${amount} ZEL`);
-    setText("confirm-fee", `${fee} ZEL`);
-    setText("confirm-total", totalZel(amount, fee));
+    const amount = parseZelChecked($("send-amount").value, "Amount");
+    const fee = parseZelChecked($("send-fee").value, "Fee");
+    pendingSend = {
+      from: session.wallet.address, to,
+      amount: amount.text, fee: fee.text,
+      accountIndex: session.accountIndex,
+    };
+    setText("confirm-from", pendingSend.from);
+    setText("confirm-to", pendingSend.to);
+    setText("confirm-amount", `${pendingSend.amount} ZEL`);
+    setText("confirm-fee", `${pendingSend.fee} ZEL`);
+    setText("confirm-total", totalZel(pendingSend.amount, pendingSend.fee));
     setText("send-error", "");
     setText("send-result", "");
     setText("send-confirm-error", "");
@@ -465,26 +917,35 @@ $("btn-send-review").addEventListener("click", () => {
     setText("send-error", errorMessage(err));
   }
 });
-$("btn-send-cancel").addEventListener("click", () => {
-  $("send-confirm").classList.add("hidden");
-  $("send-form").classList.remove("hidden");
-});
+$("btn-send-cancel").addEventListener("click", () => cancelSendReview(""));
 $("btn-send-confirm").addEventListener("click", async () => {
   const btn = $("btn-send-confirm");
   btn.disabled = true;
   try {
-    const result = await client.transfer(
-      session.wallet,
-      $("send-to").value.trim(),
-      $("send-amount").value.trim(),
-      { feeZelStr: $("send-fee").value.trim() },
+    if (!pendingSend) throw new Error("Please review the transaction before sending.");
+    const snapshot = pendingSend;
+    if (!session || session.wallet.address !== snapshot.from) {
+      cancelSendReview("");
+      throw new Error("The active account changed. Please review the transaction again.");
+    }
+    await assertChainId();
+    const result = ensureOutcomeSuccess(
+      await client.transfer(session.wallet, snapshot.to, snapshot.amount, {
+        feeZelStr: snapshot.fee,
+      }),
+      "Transfer",
     );
+    pendingSend = null;
+    $("send-confirm").classList.add("hidden");
+    $("send-form").classList.remove("hidden");
+    $("send-amount").value = "";
     $("send-result").innerHTML =
       `Success! Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
       `at height ${escapeHtml(result.height ?? "?")}. ` +
       `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
     setText("send-confirm-error", "");
     refreshDashboard();
+    loadTokenBalances();
     loadHistory();
   } catch (err) {
     setText("send-confirm-error", `Failed to send: ${errorMessage(err)}`);
@@ -494,6 +955,13 @@ $("btn-send-confirm").addEventListener("click", async () => {
 });
 
 // --- Faucet ---
+function formatRetryAfter(secs) {
+  const total = Math.ceil(Number(secs));
+  if (!Number.isFinite(total) || total <= 0) return "";
+  if (total < 60) return ` Try again in ${total} seconds.`;
+  if (total < 3600) return ` Try again in ${Math.ceil(total / 60)} minutes.`;
+  return ` Try again in ${Math.ceil(total / 3600)} hours.`;
+}
 $("btn-claim-faucet").addEventListener("click", async () => {
   const btn = $("btn-claim-faucet");
   btn.disabled = true;
@@ -501,38 +969,69 @@ $("btn-claim-faucet").addEventListener("click", async () => {
   setText("faucet-error", "");
   try {
     const base = faucetUrl().replace(/\/$/, "");
-    const res = await fetch(`${base}/api/claim`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ address: session.wallet.address }),
-    });
+    let res;
+    try {
+      res = await fetch(`${base}/api/claim`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ address: session.wallet.address }),
+      });
+    } catch {
+      throw new Error(
+        "Could not reach the faucet service. Check your connection, or " +
+        "verify the Faucet URL in Settings.",
+      );
+    }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const retry = data.retry_after_secs
-        ? ` Try again in ${Math.ceil(data.retry_after_secs / 60)} minutes.`
-        : "";
-      throw new Error(`${data.error || "Claim was not successful."}${retry}`);
+      // Surface the faucet's specific reason (cooldown, budget, balance cap…)
+      throw new Error(
+        `${errorMessage(data.error || `Claim was not successful (HTTP ${res.status}).`)}` +
+        formatRetryAfter(data.retry_after_secs),
+      );
     }
     $("faucet-result").innerHTML =
-      `Success. ${escapeHtml(data.amount_zel ?? "?")} ZEL received. Tx ` +
-      `<span class="mono">${escapeHtml(data.tx_id)}</span> ` +
-      `<a href="${escapeHtml(explorerTxLink(data.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
+      `Success. ${escapeHtml(data.amount_zel ?? "?")} ZEL received.` +
+      (data.tx_id
+        ? ` Tx <span class="mono">${escapeHtml(data.tx_id)}</span> ` +
+          `<a href="${escapeHtml(explorerTxLink(data.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`
+        : "");
     refreshDashboard();
+    loadTokenBalances();
     loadHistory();
   } catch (err) {
-    setText("faucet-error",
-      "The faucet service is currently unavailable. Please try again shortly.");
+    setText("faucet-error", errorMessage(err));
   } finally {
     btn.disabled = false;
   }
 });
 
 // --- Staking ---
+function updateStakeWarning() {
+  const el = $("stake-warning");
+  if (!el) return;
+  const validator = $("stake-validator")?.value.trim();
+  const info = validator ? validatorsByAddress.get(validator) : null;
+  if (info?.jailed) {
+    el.textContent =
+      "Warning: this validator is currently jailed. New delegations may " +
+      "not earn rewards until the validator is unjailed. Undelegating and " +
+      "claiming rewards are still available.";
+    el.classList.remove("hidden");
+  } else {
+    el.textContent = "";
+    el.classList.add("hidden");
+  }
+}
+$("stake-validator").addEventListener("input", updateStakeWarning);
 async function loadValidators() {
   if (!session || !client) return;
+  const token = captureLoad("validators");
   try {
     const data = await client.validators();
+    if (!loadCurrent("validators", token)) return;
     const list = data.validators || [];
+    validatorsByAddress = new Map(list.map((v) => [v.address, v]));
     $("validators-body").innerHTML = list.length ? list.map((v) => `
       <tr>
         <td class="mono" title="${escapeHtml(v.address)}"><img class="token-icon" src="icons/validator.svg" alt="">${escapeHtml(shortAddr(v.address))}</td>
@@ -544,17 +1043,24 @@ async function loadValidators() {
       </tr>`).join("")
       : '<tr><td colspan="4"><div class="empty-state"><p class="empty-title">No validators yet</p><p>Validators will appear here once the network publishes its set.</p></div></td></tr>';
     for (const btn of document.querySelectorAll("[data-validator]")) {
-      btn.addEventListener("click", () => { $("stake-validator").value = btn.dataset.validator; });
+      btn.addEventListener("click", () => {
+        $("stake-validator").value = btn.dataset.validator;
+        updateStakeWarning();
+      });
     }
+    updateStakeWarning();
   } catch (err) {
+    if (!loadCurrent("validators", token)) return;
     $("validators-body").innerHTML =
       `<tr><td colspan="4" class="error">Failed to load validators: ${escapeHtml(errorMessage(err))}</td></tr>`;
   }
 }
 async function loadMyStaking() {
   if (!session || !client) return;
+  const token = captureLoad("staking");
   try {
     const info = await client.staking(session.wallet.address);
+    if (!loadCurrent("staking", token)) return;
     const delegations = info.delegations || [];
     const unbonding = info.unbonding || [];
     const pending = fmtZelField(info, "pending_reward_zel", "pending_reward_base_units");
@@ -582,35 +1088,46 @@ async function loadMyStaking() {
     }
     $("my-staking").innerHTML = html;
   } catch (err) {
+    if (!loadCurrent("staking", token)) return;
     $("my-staking").innerHTML =
       `<p class="error">Failed to load staking positions: ${escapeHtml(errorMessage(err))}</p>`;
   }
 }
 async function stakeAction(action) {
-  const validator = $("stake-validator").value.trim();
+  const buttons = ["btn-delegate", "btn-undelegate", "btn-claim-reward"];
+  setBusy(buttons, true);
   setText("stake-result", "");
   setText("stake-error", "");
   try {
-    if (!sdk.isValidAddress(validator)) throw new Error("Select or enter a valid validator address first.");
-    const feeZelStr = parseAmountOrThrow($("stake-fee").value, "Fee");
+    const validator = $("stake-validator").value.trim();
+    if (!sdk.isValidAddress(validator)) {
+      throw new Error("Select or enter a valid validator address first.");
+    }
+    updateStakeWarning();
+    const fee = parseZelChecked($("stake-fee").value, "Fee");
+    await assertChainId();
     let result;
     if (action === "claim") {
-      result = await client.claimReward(session.wallet, validator, { feeZelStr });
+      result = await client.claimReward(session.wallet, validator, { feeZelStr: fee.text });
     } else {
-      const amount = parseAmountOrThrow($("stake-amount").value, "Amount");
+      const amount = parseZelChecked($("stake-amount").value, "Amount");
       result = action === "delegate"
-        ? await client.delegate(session.wallet, validator, amount, { feeZelStr })
-        : await client.undelegate(session.wallet, validator, amount, { feeZelStr });
+        ? await client.delegate(session.wallet, validator, amount.text, { feeZelStr: fee.text })
+        : await client.undelegate(session.wallet, validator, amount.text, { feeZelStr: fee.text });
     }
-    $("stake-result").innerHTML =
-      `Success! Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
-      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
+    ensureOutcomeSuccess(result, {
+      delegate: "Delegate", undelegate: "Undelegate", claim: "Claim reward",
+    }[action]);
+    $("stake-result").innerHTML = txSuccessHtml("Staking transaction", result);
     refreshDashboard();
+    loadTokenBalances();
     loadValidators();
     loadMyStaking();
     loadHistory();
   } catch (err) {
     setText("stake-error", `Failed: ${errorMessage(err)}`);
+  } finally {
+    setBusy(buttons, false);
   }
 }
 $("btn-delegate").addEventListener("click", () => stakeAction("delegate"));
@@ -620,17 +1137,32 @@ $("btn-claim-reward").addEventListener("click", () => stakeAction("claim"));
 // --- Contract ---
 function parseJsonArgs(id) {
   const text = $(id).value.trim() || "{}";
+  let parsed;
   try {
-    return JSON.parse(text);
+    parsed = JSON.parse(text);
   } catch {
-    throw new Error("Arguments must be valid JSON, e.g. {\"amount\": 5}.");
+    throw new Error('Arguments must be a valid JSON object, e.g. {"amount": 5}.');
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error('Arguments must be a JSON object, e.g. {"amount": 5}.');
+  }
+  return parsed;
+}
+function parseGasLimit(id) {
+  const raw = $(id).value.trim();
+  if (!/^\d+$/.test(raw) || Number(raw) <= 0 ||
+      Number(raw) > Number.MAX_SAFE_INTEGER) {
+    throw new Error("Gas limit must be a positive integer.");
+  }
+  return Number(raw);
 }
 function outcomeText(result) {
   const outcome = result?.outcome ?? result;
   return JSON.stringify(outcome, null, 2);
 }
 $("btn-view").addEventListener("click", async () => {
+  const btn = $("btn-view");
+  btn.disabled = true;
   setText("view-error", "");
   try {
     const address = $("view-address").value.trim();
@@ -644,47 +1176,76 @@ $("btn-view").addEventListener("click", async () => {
       : outcomeText(result);
     out.classList.remove("hidden");
   } catch (err) {
+    const out = $("view-output");
+    out.textContent = "";
+    out.classList.add("hidden");
     setText("view-error", `View failed: ${errorMessage(err)}`);
+  } finally {
+    btn.disabled = false;
   }
 });
+function cancelCallReview(notice) {
+  if (!pendingCall) return;
+  pendingCall = null;
+  $("call-confirm").classList.add("hidden");
+  if (notice) setText("call-error", notice);
+}
+for (const id of ["call-address", "call-method", "call-args", "call-attached", "call-gas"]) {
+  $(id).addEventListener("input", () =>
+    cancelCallReview("Call details changed. Please review again before signing."));
+}
 $("btn-call-review").addEventListener("click", () => {
   try {
     const address = $("call-address").value.trim();
     if (!sdk.isValidAddress(address)) throw new Error("Contract address is invalid.");
-    if (!$("call-method").value.trim()) throw new Error("Method is required.");
-    parseJsonArgs("call-args");
+    const method = $("call-method").value.trim();
+    if (!method) throw new Error("Method is required.");
+    const args = parseJsonArgs("call-args");
+    const attached = parseZelChecked($("call-attached").value, "ZEL attached", { allowZero: true });
+    const gasLimit = parseGasLimit("call-gas");
+    pendingCall = {
+      from: session.wallet.address, address, method, args,
+      attached: attached.text, gasLimit,
+    };
     setText("call-confirm-text",
-      `You are about to call ${$("call-method").value.trim()} at ${address} ` +
-      `with ${$("call-attached").value.trim() || "0"} ZEL attached and a gas limit of ` +
-      `${$("call-gas").value}. The gas fee is deducted from your balance; unused gas ` +
+      `You are about to call ${method} at ${address} with arguments ` +
+      `${JSON.stringify(args)}, ${attached.text} ZEL attached and a gas limit of ` +
+      `${gasLimit}. The gas fee is deducted from your balance; unused gas ` +
       "is refunded. Failed contract transactions still charge the gas fee used.");
     setText("call-error", "");
+    setText("call-result", "");
     $("call-confirm").classList.remove("hidden");
   } catch (err) {
     setText("call-error", errorMessage(err));
   }
 });
-$("btn-call-cancel").addEventListener("click", () => $("call-confirm").classList.add("hidden"));
+$("btn-call-cancel").addEventListener("click", () => cancelCallReview(""));
 $("btn-call-confirm").addEventListener("click", async () => {
   const btn = $("btn-call-confirm");
   btn.disabled = true;
   try {
-    const result = await client.callContract(
-      session.wallet,
-      $("call-address").value.trim(),
-      $("call-method").value.trim(),
-      parseJsonArgs("call-args"),
-      {
-        attachedZelStr: $("call-attached").value.trim() || "0",
-        gasLimit: Number.parseInt($("call-gas").value, 10) || undefined,
-      },
+    if (!pendingCall) throw new Error("Please review the call before signing.");
+    const snapshot = pendingCall;
+    if (!session || session.wallet.address !== snapshot.from) {
+      cancelCallReview("");
+      throw new Error("The active account changed. Please review the call again.");
+    }
+    await assertChainId();
+    const result = ensureOutcomeSuccess(
+      await client.callContract(session.wallet, snapshot.address, snapshot.method, snapshot.args, {
+        attachedZelStr: snapshot.attached,
+        gasLimit: snapshot.gasLimit,
+      }),
+      "Contract call",
     );
+    pendingCall = null;
+    $("call-confirm").classList.add("hidden");
     $("call-result").innerHTML =
-      `Call submitted! Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
-      `outcome status: ${escapeHtml(result.outcome?.status ?? "?")}. ` +
+      `Call successful! Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
       `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
     setText("call-error", "");
     refreshDashboard();
+    loadTokenBalances();
     loadHistory();
   } catch (err) {
     setText("call-error", `Call failed: ${errorMessage(err)}`);
@@ -692,54 +1253,98 @@ $("btn-call-confirm").addEventListener("click", async () => {
     btn.disabled = false;
   }
 });
-let deployBytes = null;
-let deployFileName = "";
+function cancelDeployReview(notice) {
+  if (!pendingDeploy) return;
+  pendingDeploy = null;
+  deployBytes = null;
+  deployFileName = "";
+  $("deploy-confirm").classList.add("hidden");
+  if (notice) setText("deploy-error", notice);
+}
+for (const id of ["deploy-file", "deploy-args", "deploy-attached", "deploy-gas"]) {
+  $(id).addEventListener("input", () =>
+    cancelDeployReview("Deployment details changed. Please review again before signing."));
+  $(id).addEventListener("change", () =>
+    cancelDeployReview("Deployment details changed. Please review again before signing."));
+}
 $("btn-deploy-review").addEventListener("click", async () => {
   try {
     const file = $("deploy-file").files?.[0];
     if (!file) throw new Error("Select a .wasm file first.");
-    parseJsonArgs("deploy-args");
-    deployBytes = new Uint8Array(await file.arrayBuffer());
+    if (file.size > MAX_WASM_BYTES) {
+      throw new Error(
+        `Contract code is too large: ${file.size} bytes (maximum ${MAX_WASM_BYTES} bytes).`,
+      );
+    }
+    const args = parseJsonArgs("deploy-args");
+    const attached = parseZelChecked($("deploy-attached").value, "ZEL attached", { allowZero: true });
+    const gasLimit = parseGasLimit("deploy-gas");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const isWasm = bytes.length >= 4 &&
+      bytes[0] === 0x00 && bytes[1] === 0x61 && bytes[2] === 0x73 && bytes[3] === 0x6d;
+    if (!isWasm) {
+      throw new Error("Selected file is not a WebAssembly module (missing WASM magic bytes).");
+    }
+    deployBytes = bytes;
     deployFileName = file.name;
+    pendingDeploy = {
+      from: session.wallet.address, fileName: file.name, bytes,
+      args, attached: attached.text, gasLimit,
+    };
     setText("deploy-confirm-text",
-      `You are about to deploy ${deployFileName} (${deployBytes.length} bytes) with ` +
-      `${$("deploy-attached").value.trim() || "0"} ZEL attached and a gas limit of ` +
-      `${$("deploy-gas").value}. Contract code is immutable after deployment, ` +
+      `You are about to deploy ${file.name} (${bytes.length} bytes) with init ` +
+      `arguments ${JSON.stringify(args)}, ${attached.text} ZEL attached and a gas ` +
+      `limit of ${gasLimit}. Contract code is immutable after deployment, ` +
       "and a storage deposit is locked from your balance.");
     setText("deploy-error", "");
+    setText("deploy-result", "");
     $("deploy-confirm").classList.remove("hidden");
   } catch (err) {
     setText("deploy-error", errorMessage(err));
   }
 });
-$("btn-deploy-cancel").addEventListener("click", () => $("deploy-confirm").classList.add("hidden"));
+$("btn-deploy-cancel").addEventListener("click", () => cancelDeployReview(""));
 $("btn-deploy-confirm").addEventListener("click", async () => {
   const btn = $("btn-deploy-confirm");
   btn.disabled = true;
   try {
-    if (!deployBytes) throw new Error("Select a .wasm file and review first.");
-    const result = await client.deployContract(
-      session.wallet,
-      deployBytes,
-      parseJsonArgs("deploy-args"),
-      {
-        attachedZelStr: $("deploy-attached").value.trim() || "0",
-        gasLimit: Number.parseInt($("deploy-gas").value, 10) || undefined,
-      },
+    if (!pendingDeploy) throw new Error("Select a .wasm file and review first.");
+    const snapshot = pendingDeploy;
+    if (!session || session.wallet.address !== snapshot.from) {
+      cancelDeployReview("");
+      throw new Error("The active account changed. Please review the deployment again.");
+    }
+    await assertChainId();
+    const result = ensureOutcomeSuccess(
+      await client.deployContract(session.wallet, snapshot.bytes, snapshot.args, {
+        attachedZelStr: snapshot.attached,
+        gasLimit: snapshot.gasLimit,
+      }),
+      "Deployment",
     );
     const contractAddress = result.outcome?.contract_address;
     $("deploy-result").innerHTML =
-      `Deployment submitted! Tx <span class="mono">${escapeHtml(result.tx_id)}</span>` +
+      `Deployment successful! Tx <span class="mono">${escapeHtml(result.tx_id)}</span>` +
       (contractAddress
         ? `<br>Contract address: <span class="mono">${escapeHtml(contractAddress)}</span>`
-        : ` outcome status: ${escapeHtml(result.outcome?.status ?? "?")}`) +
+        : "") +
       ` <a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
     if (contractAddress) {
       $("view-address").value = contractAddress;
       $("call-address").value = contractAddress;
     }
+    // Reset the deploy form completely after success.
+    pendingDeploy = null;
+    deployBytes = null;
+    deployFileName = "";
+    $("deploy-confirm").classList.add("hidden");
+    $("deploy-file").value = "";
+    $("deploy-args").value = "{}";
+    $("deploy-attached").value = "0";
+    $("deploy-gas").value = "5000000";
     setText("deploy-error", "");
     refreshDashboard();
+    loadTokenBalances();
     loadHistory();
   } catch (err) {
     setText("deploy-error", `Deployment failed: ${errorMessage(err)}`);
@@ -755,17 +1360,17 @@ const TOKEN_META = {
   WBTC: { symbol: "WBTC", decimals: 8, icon: "icons/wbtc.svg" },
   ZUSD: { symbol: "ZUSD", decimals: 9, icon: "icons/zusd.svg" },
 };
-let swapConfig = null; // { tokens, pools } from ../swap-config.json
-let poolState = null; // { pool, reserveA, reserveB, totalLp } BigInt
-let swapBalances = {}; // symbol -> formatted balance text (display + Max)
 
-async function loadSwapConfig() {
-  if (swapConfig) return swapConfig;
+async function loadSwapConfig(force = false) {
+  if (swapConfig && !force && !swapConfig.failed) return swapConfig;
   let fileConfig = {};
+  let fetchOk = false;
   try {
     const res = await fetch("../swap-config.json", { cache: "no-store" });
-    if (res.ok) fileConfig = await res.json();
-  } catch { /* file config is optional; manual settings still work */ }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    fileConfig = await res.json();
+    fetchOk = true;
+  } catch { /* manual settings still work; a failed config is not cached forever */ }
   const tokens = { ...TOKEN_META };
   for (const [symbol, meta] of Object.entries(fileConfig.tokens || {})) {
     tokens[symbol] = { ...tokens[symbol], ...meta, symbol };
@@ -782,7 +1387,7 @@ async function loadSwapConfig() {
   } else if (!pools.length && fileConfig.amm) {
     pools = [{ id: "ZEL/ZUSD", amm: fileConfig.amm, base: "ZEL", quote: "ZUSD" }];
   }
-  swapConfig = { tokens, pools };
+  swapConfig = { tokens, pools, failed: !fetchOk };
   return swapConfig;
 }
 
@@ -792,15 +1397,20 @@ function currentPool() {
 }
 
 function parseUnits(text, decimals, label) {
-  const trimmed = String(text).trim();
+  const trimmed = String(text ?? "").trim();
   if (!trimmed) throw new Error(`${label} is required.`);
   const match = /^(\d+)(?:\.(\d+))?$/.exec(trimmed);
   if (!match) throw new Error(`${label} must be a positive number.`);
-  const frac = (match[2] || "").padEnd(decimals, "0");
   if ((match[2] || "").length > decimals) {
     throw new Error(`${label} supports at most ${decimals} decimals.`);
   }
+  const frac = (match[2] || "").padEnd(decimals, "0");
   return BigInt(match[1]) * 10n ** BigInt(decimals) + BigInt(frac || "0");
+}
+function parsePositiveUnits(text, decimals, label) {
+  const value = parseUnits(text, decimals, label);
+  if (value <= 0n) throw new Error(`${label} must be greater than 0.`);
+  return value;
 }
 
 function fmtUnits(value, decimals) {
@@ -811,13 +1421,14 @@ function fmtUnits(value, decimals) {
   return frac ? `${whole}.${frac}` : whole;
 }
 
-function parseBaseUnits(text, label) {
-  return parseUnits(text, 9, label);
-}
-
 function slippageBps() {
-  const pct = Number.parseFloat($("swap-slippage").value);
-  if (!Number.isFinite(pct) || pct < 0 || pct > 50) {
+  const raw = $("swap-slippage").value.trim();
+  // Strict parse: plain decimal, at most 2 decimal places (basis points).
+  if (!/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(raw)) {
+    throw new Error("Slippage tolerance must be a number between 0 and 50 (max 2 decimals).");
+  }
+  const pct = Number(raw);
+  if (pct < 0 || pct > 50) {
     throw new Error("Slippage tolerance must be 0–50%.");
   }
   return BigInt(Math.round(pct * 100));
@@ -878,14 +1489,16 @@ function resetQuoteUI(receiveText) {
   setText("quote-impact", "—");
   setText("quote-min-out", "—");
   const fill = $("quote-impact-fill");
-  fill.style.width = "0%";
-  fill.className = "impact-fill";
+  if (fill) {
+    fill.style.width = "0%";
+    fill.className = "impact-fill";
+  }
 }
 
 function updateSwapEstimate() {
   const el = $("swap-estimate");
   updateSwapSides();
-  if (!poolState) {
+  if (!poolState || !swapConfig) {
     el.textContent = "Pool not loaded yet.";
     resetQuoteUI("0.0");
     return;
@@ -904,22 +1517,19 @@ function updateSwapEstimate() {
     resetQuoteUI("0.0");
     return;
   }
+  const reserveIn = aIn ? poolState.reserveA : poolState.reserveB;
+  const reserveOut = aIn ? poolState.reserveB : poolState.reserveA;
   if (amountIn <= 0n) {
     el.textContent = "The estimated amount received will appear here.";
     resetQuoteUI("0.0");
-    // Still show the live spot rate for the selected pair.
-    const reserveIn0 = aIn ? poolState.reserveA : poolState.reserveB;
-    const reserveOut0 = aIn ? poolState.reserveB : poolState.reserveA;
-    if (reserveIn0 > 0n && reserveOut0 > 0n) {
+    if (reserveIn > 0n && reserveOut > 0n) {
       const spot0 =
-        (Number(reserveOut0) / 10 ** outMeta.decimals) /
-        (Number(reserveIn0) / 10 ** inMeta.decimals);
+        (Number(reserveOut) / 10 ** outMeta.decimals) /
+        (Number(reserveIn) / 10 ** inMeta.decimals);
       setText("quote-rate", `1 ${inSymbol} ≈ ${spot0.toPrecision(6)} ${outSymbol}`);
     }
     return;
   }
-  const reserveIn = aIn ? poolState.reserveA : poolState.reserveB;
-  const reserveOut = aIn ? poolState.reserveB : poolState.reserveA;
   const out = quoteOut(amountIn, reserveIn, reserveOut);
   const spot =
     (Number(reserveOut) / 10 ** outMeta.decimals) /
@@ -936,7 +1546,6 @@ function updateSwapEstimate() {
   setText("quote-rate", `1 ${inSymbol} ≈ ${spot.toPrecision(6)} ${outSymbol}`);
   setText("quote-impact", `${impact.toFixed(2)}%`);
   const fill = $("quote-impact-fill");
-  // Visual scale: 15% impact fills the bar.
   fill.style.width = `${Math.min(100, (impact / 15) * 100).toFixed(1)}%`;
   fill.className = "impact-fill" + (impact >= 5 ? " high" : impact >= 1 ? " mid" : "");
   try {
@@ -947,84 +1556,148 @@ function updateSwapEstimate() {
   }
 }
 
-async function loadSwap() {
+function tokenBalanceRequest(config, symbol, address) {
+  const meta = config.tokens[symbol];
+  if (!meta?.address || !sdk.isValidAddress(meta.address)) {
+    return Promise.reject(new Error(`${symbol} token is not configured on this network.`));
+  }
+  return client.tokenBalance(meta.address, address);
+}
+function applyTokenBalance(symbol, result) {
+  const meta = swapConfig?.tokens[symbol] || TOKEN_META[symbol];
+  const raw = result?.return_json?.balance ?? result?.balance ?? "0";
+  const base = BigInt(raw);
+  const text = fmtUnits(base, meta.decimals);
+  swapBalances[symbol] = text;
+  swapBalancesBase[symbol] = base;
+  setText(`dash-bal-${symbol.toLowerCase()}`, text);
+  setText(`swap-bal-${symbol.toLowerCase()}`, text);
+  updateSwapSides();
+}
+function clearTokenBalance(symbol) {
+  delete swapBalances[symbol];
+  delete swapBalancesBase[symbol];
+  setText(`dash-bal-${symbol.toLowerCase()}`, "—");
+  setText(`swap-bal-${symbol.toLowerCase()}`, "—");
+  updateSwapSides();
+}
+// Dashboard token balances load on start / refresh / account switch,
+// independently of the Swap tab. One failing token never blanks the rest.
+async function loadTokenBalances() {
   if (!session || !client) return;
-  try {
-    const config = await loadSwapConfig();
-    const zelPool = config.pools.find((pool) => pool.id === "ZEL/ZUSD");
-    $("set-amm").value = zelPool?.amm || "";
+  const token = captureLoad("tokens");
+  const address = session.wallet.address;
+  const config = await loadSwapConfig();
+  if (!loadCurrent("tokens", token)) return;
+  const symbols = ["WZEL", "WBTC", "ZUSD"];
+  const results = await Promise.allSettled(
+    symbols.map((symbol) => tokenBalanceRequest(config, symbol, address)),
+  );
+  if (!loadCurrent("tokens", token)) return;
+  results.forEach((result, i) => {
+    if (result.status === "fulfilled") applyTokenBalance(symbols[i], result.value);
+    else clearTokenBalance(symbols[i]);
+  });
+}
+
+function renderPoolInfo() {
+  if (!poolState || !swapConfig) return;
+  const { pool } = poolState;
+  const baseMeta = swapConfig.tokens[pool.base];
+  const quoteMeta = swapConfig.tokens[pool.quote];
+  $("swap-pool-info").innerHTML =
+    `${tokenIcon(pool.base)}${tokenIcon(pool.quote)}Pool ${pool.id} ${shortAddr(pool.amm)} · reserves ` +
+    `${fmtUnits(poolState.reserveA, baseMeta.decimals)} ${pool.base} / ` +
+    `${fmtUnits(poolState.reserveB, quoteMeta.decimals)} ${pool.quote} · swap fee 0.3%`;
+}
+// Re-read reserves right before signing so the quote/min-out are fresh.
+async function refreshPoolState() {
+  const pool = currentPool();
+  if (!pool || !sdk.isValidAddress(pool.amm)) throw new Error("Pool not loaded yet.");
+  const poolInfo = await client.poolInfo(pool.amm);
+  const info = poolInfo.return_json;
+  if (!info) throw new Error("Pool did not respond. Please refresh and try again.");
+  poolState = {
+    pool,
+    reserveA: BigInt(info.reserve_a ?? info.reserve_zel),
+    reserveB: BigInt(info.reserve_b ?? info.reserve_token),
+    totalLp: BigInt(info.total_lp),
+  };
+  renderPoolInfo();
+  updateSwapEstimate();
+  return poolState;
+}
+
+async function loadSwap(force = false) {
+  if (!session || !client) return;
+  const token = captureLoad("swap");
+  const address = session.wallet.address;
+  const config = await loadSwapConfig(force);
+  if (!loadCurrent("swap", token)) return;
+  const zelPool = config.pools.find((pool) => pool.id === "ZEL/ZUSD");
+  if (document.activeElement !== $("set-amm")) $("set-amm").value = zelPool?.amm || "";
+  if (document.activeElement !== $("set-token")) {
     $("set-token").value = config.tokens.ZUSD.address || "";
-    // Keep the pair selector in sync with configured pools.
-    const pairSelect = $("swap-pair");
-    const selected = pairSelect.value;
-    pairSelect.innerHTML = config.pools
-      .map((pool) => `<option value="${pool.id}">${pool.base} / ${pool.quote}</option>`)
-      .join("");
-    if (config.pools.some((pool) => pool.id === selected)) pairSelect.value = selected;
-    const pool = currentPool();
-    if (!pool || !sdk.isValidAddress(pool.amm)) {
-      setText("swap-pool-info",
-        "Swap pools are not configured on this network. Enter the pool and token contract addresses in Settings.");
-      return;
-    }
-    updatePairLabels();
-    const me = session.wallet.address;
-    const tokenBalanceOf = (symbol) => {
-      const address = config.tokens[symbol]?.address;
-      return sdk.isValidAddress(address || "")
-        ? client.tokenBalance(address, me)
-        : Promise.resolve({ return_json: { balance: "0" } });
-    };
-    const [poolInfo, zelBalance, wzel, wbtc, zusd, lp] = await Promise.all([
+  }
+  const pairSelect = $("swap-pair");
+  const selected = pairSelect.value;
+  pairSelect.innerHTML = config.pools
+    .map((pool) => `<option value="${pool.id}">${pool.base} / ${pool.quote}</option>`)
+    .join("");
+  if (config.pools.some((pool) => pool.id === selected)) pairSelect.value = selected;
+  const pool = currentPool();
+  if (!pool || !sdk.isValidAddress(pool.amm)) {
+    poolState = null;
+    setText("swap-pool-info",
+      "Swap pools are not configured on this network. Enter the pool and token contract addresses in Settings.");
+    resetQuoteUI("0.0");
+    loadTokenBalances();
+    return;
+  }
+  updatePairLabels();
+  const [poolResult, zelResult, wzelResult, wbtcResult, zusdResult, lpResult] =
+    await Promise.allSettled([
       client.poolInfo(pool.amm),
-      client.balance(me),
-      tokenBalanceOf("WZEL"),
-      tokenBalanceOf("WBTC"),
-      tokenBalanceOf("ZUSD"),
-      client.viewContract(pool.amm, "lp_balance", { address: me }),
+      client.balance(address),
+      tokenBalanceRequest(config, "WZEL", address),
+      tokenBalanceRequest(config, "WBTC", address),
+      tokenBalanceRequest(config, "ZUSD", address),
+      client.viewContract(pool.amm, "lp_balance", { address }),
     ]);
-    const info = poolInfo.return_json;
-    if (!info) throw new Error("pool did not respond");
+  if (!loadCurrent("swap", token)) return;
+  const errors = [];
+  if (poolResult.status === "fulfilled" && poolResult.value.return_json) {
+    const info = poolResult.value.return_json;
     poolState = {
       pool,
       reserveA: BigInt(info.reserve_a ?? info.reserve_zel),
       reserveB: BigInt(info.reserve_b ?? info.reserve_token),
       totalLp: BigInt(info.total_lp),
     };
-    const baseMeta = config.tokens[pool.base];
-    const quoteMeta = config.tokens[pool.quote];
-    $("swap-pool-info").innerHTML =
-      `${tokenIcon(pool.base)}${tokenIcon(pool.quote)}Pool ${pool.id} ${shortAddr(pool.amm)} · reserves ` +
-      `${fmtUnits(poolState.reserveA, baseMeta.decimals)} ${pool.base} / ` +
-      `${fmtUnits(poolState.reserveB, quoteMeta.decimals)} ${pool.quote} · swap fee 0.3%`;
-    setText("swap-bal-zel", zelBalance.balance_zel ?? fmtBase(zelBalance.balance_base_units));
-    setText("swap-bal-wzel", fmtUnits(wzel.return_json?.balance ?? "0", 9));
-    setText("swap-bal-wbtc", fmtUnits(wbtc.return_json?.balance ?? "0", 8));
-    setText("swap-bal-zusd", fmtUnits(zusd.return_json?.balance ?? "0", 9));
-    setText("swap-bal-lp", fmtBase(lp.return_json?.lp_balance ?? "0"));
-    setText("dash-bal-zel", zelBalance.balance_zel ?? fmtBase(zelBalance.balance_base_units));
-    setText("dash-bal-wzel", fmtUnits(wzel.return_json?.balance ?? "0", 9));
-    setText("dash-bal-wbtc", fmtUnits(wbtc.return_json?.balance ?? "0", 8));
-    setText("dash-bal-zusd", fmtUnits(zusd.return_json?.balance ?? "0", 9));
-    swapBalances = {
-      ZEL: zelBalance.balance_zel ?? fmtBase(zelBalance.balance_base_units),
-      WZEL: fmtUnits(wzel.return_json?.balance ?? "0", 9),
-      WBTC: fmtUnits(wbtc.return_json?.balance ?? "0", 8),
-      ZUSD: fmtUnits(zusd.return_json?.balance ?? "0", 9),
-    };
-    updateSwapSides();
-    setText("swap-error", "");
-    updateSwapEstimate();
-  } catch (err) {
-    setText("swap-error", `Failed to load pool: ${errorMessage(err)}`);
+    renderPoolInfo();
+  } else {
+    poolState = null;
+    setText("swap-pool-info", "Pool could not be loaded. Balances below may still be current.");
+    errors.push(poolResult.status === "rejected"
+      ? errorMessage(poolResult.reason) : "Pool did not respond.");
   }
-}
-
-function ensureOutcomeSuccess(result, label) {
-  if (result?.outcome?.status === "failed") {
-    throw new Error(`${label} failed on-chain: ${result.outcome.error || "revert"}`);
+  if (zelResult.status === "fulfilled") applyZelBalance(zelResult.value);
+  else errors.push(errorMessage(zelResult.reason));
+  for (const [symbol, result] of [
+    ["WZEL", wzelResult], ["WBTC", wbtcResult], ["ZUSD", zusdResult],
+  ]) {
+    if (result.status === "fulfilled") applyTokenBalance(symbol, result.value);
+    else { clearTokenBalance(symbol); errors.push(errorMessage(result.reason)); }
   }
-  return result;
+  if (lpResult.status === "fulfilled") {
+    setText("swap-bal-lp", fmtBase(lpResult.value.return_json?.lp_balance ?? "0"));
+  } else {
+    setText("swap-bal-lp", "—");
+    errors.push(errorMessage(lpResult.reason));
+  }
+  updateSwapSides();
+  setText("swap-error", errors.length ? `Some swap data failed to load: ${errors[0]}` : "");
+  updateSwapEstimate();
 }
 
 async function swapDeadline() {
@@ -1032,15 +1705,11 @@ async function swapDeadline() {
   return (health.latest_height ?? 0) + 100;
 }
 
-function txSuccessHtml(label, result) {
-  return `${label} successful. Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
-    `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
-}
-
-$("btn-swap-refresh").addEventListener("click", loadSwap);
+$("btn-swap-refresh").addEventListener("click", () => loadSwap(true));
 $("swap-pair").addEventListener("change", () => {
   poolState = null;
-  updateSwapEstimate();
+  resetQuoteUI("0.0");
+  updatePairLabels();
   loadSwap();
 });
 $("btn-swap-flip").addEventListener("click", () => {
@@ -1051,9 +1720,25 @@ $("btn-swap-flip").addEventListener("click", () => {
 });
 $("btn-swap-max").addEventListener("click", () => {
   const { inSymbol } = swapSymbols();
-  const balance = swapBalances[inSymbol];
-  if (!balance || balance === "—") return;
-  $("swap-amount").value = String(balance).replace(/,/g, "");
+  const base = swapBalancesBase[inSymbol];
+  if (base === undefined) {
+    setText("swap-error", `${inSymbol} balance is not loaded yet. Refresh and try again.`);
+    return;
+  }
+  let usable = base;
+  if (inSymbol === "ZEL") {
+    // Keep enough ZEL aside for the network fee.
+    let feeReserve = 1_000_000n;
+    try { feeReserve = BigInt(sdk.parseZelAmount(defaultFee())); } catch { /* keep default */ }
+    usable = base - feeReserve;
+    if (usable <= 0n) {
+      setText("swap-error", "Balance is too low to swap after reserving the network fee.");
+      return;
+    }
+  }
+  const meta = swapConfig?.tokens[inSymbol] || TOKEN_META[inSymbol];
+  $("swap-amount").value = fmtUnits(usable, meta.decimals).replace(/,/g, "");
+  setText("swap-error", "");
   updateSwapEstimate();
 });
 for (const btn of document.querySelectorAll("[data-slippage]")) {
@@ -1069,30 +1754,35 @@ $("swap-slippage").addEventListener("input", () => {
   for (const btn of document.querySelectorAll("[data-slippage]")) {
     btn.classList.toggle("active", btn.dataset.slippage === $("swap-slippage").value.trim());
   }
+  updateSwapEstimate();
 });
 $("swap-direction").addEventListener("change", updateSwapEstimate);
 $("swap-amount").addEventListener("input", updateSwapEstimate);
-$("swap-slippage").addEventListener("input", updateSwapEstimate);
 $("btn-swap").addEventListener("click", async () => {
-  const btn = $("btn-swap");
-  btn.disabled = true;
+  const swapControls = ["btn-swap", "btn-swap-flip", "btn-swap-max",
+    "swap-pair", "swap-amount", "swap-slippage"];
+  setBusy(swapControls, true);
   setText("swap-result", "");
   setText("swap-error", "");
   try {
     if (!poolState) await loadSwap();
     if (!poolState) throw new Error("Pool not loaded yet.");
+    // Validate inputs, then re-quote against fresh reserves before signing.
+    const amountText = $("swap-amount").value.trim();
+    const bps = slippageBps();
+    await refreshPoolState();
     const { pool } = poolState;
     const aIn = $("swap-direction").value === "a-to-b";
     const inSymbol = aIn ? pool.base : pool.quote;
     const inMeta = swapConfig.tokens[inSymbol];
-    const amountText = $("swap-amount").value.trim();
-    const amountIn = parseUnits(amountText, inMeta.decimals, "Amount");
-    if (amountIn <= 0n) throw new Error("Amount must be greater than 0.");
+    const amountIn = parsePositiveUnits(amountText, inMeta.decimals, "Amount");
     const reserveIn = aIn ? poolState.reserveA : poolState.reserveB;
     const reserveOut = aIn ? poolState.reserveB : poolState.reserveA;
     const estimated = quoteOut(amountIn, reserveIn, reserveOut);
     if (estimated <= 0n) throw new Error("Amount is too small for this pool.");
-    const minOut = (estimated * (10000n - slippageBps())) / 10000n;
+    const minOut = (estimated * (10000n - bps)) / 10000n;
+    if (minOut <= 0n) throw new Error("Amount is too small for this pool after slippage.");
+    await assertChainId();
     const deadlineHeight = await swapDeadline();
     let result;
     if (inMeta.native) {
@@ -1101,6 +1791,9 @@ $("btn-swap").addEventListener("click", async () => {
         { deadlineHeight, attachedZelStr: amountText },
       );
     } else {
+      if (!sdk.isValidAddress(inMeta.address || "")) {
+        throw new Error(`${inSymbol} token is not configured on this network.`);
+      }
       setText("swap-result", `Approving the pool to pull ${inSymbol}…`);
       ensureOutcomeSuccess(
         await client.approveToken(session.wallet, inMeta.address, pool.amm, amountIn),
@@ -1118,7 +1811,7 @@ $("btn-swap").addEventListener("click", async () => {
   } catch (err) {
     setText("swap-error", `Swap failed: ${errorMessage(err)}`);
   } finally {
-    btn.disabled = false;
+    setBusy(swapControls, false);
   }
 });
 
@@ -1134,8 +1827,8 @@ async function wrapAction(wrap) {
       throw new Error("WZEL is not configured on this network.");
     }
     const amountText = $("wrap-amount").value.trim();
-    const amount = parseUnits(amountText, 9, "Amount");
-    if (amount <= 0n) throw new Error("Amount must be greater than 0.");
+    const amount = parsePositiveUnits(amountText, 9, "Amount");
+    await assertChainId();
     const result = ensureOutcomeSuccess(
       wrap
         ? await client.wrapZel(session.wallet, wzelAddress, amountText)
@@ -1163,25 +1856,35 @@ $("btn-add-liquidity").addEventListener("click", async () => {
   try {
     if (!poolState) await loadSwap();
     if (!poolState) throw new Error("Pool not loaded yet.");
+    const bps = slippageBps();
+    await refreshPoolState();
     const { pool } = poolState;
     const baseMeta = swapConfig.tokens[pool.base];
     const quoteMeta = swapConfig.tokens[pool.quote];
     const aText = $("liq-a").value.trim();
-    const aIn = parseUnits(aText, baseMeta.decimals, `${pool.base} to add`);
-    const bIn = parseUnits($("liq-b").value, quoteMeta.decimals, `${pool.quote} to add`);
+    const aIn = parsePositiveUnits(aText, baseMeta.decimals, `${pool.base} to add`);
+    const bIn = parsePositiveUnits($("liq-b").value, quoteMeta.decimals, `${pool.quote} to add`);
     let estimatedLp = 0n;
     if (poolState.totalLp > 0n && poolState.reserveA > 0n && poolState.reserveB > 0n) {
       const byA = (aIn * poolState.totalLp) / poolState.reserveA;
       const byB = (bIn * poolState.totalLp) / poolState.reserveB;
       estimatedLp = byA < byB ? byA : byB;
+      if (estimatedLp <= 0n) throw new Error("Amounts are too small for this pool.");
     }
-    const minLp = (estimatedLp * (10000n - slippageBps())) / 10000n;
+    const minLp = (estimatedLp * (10000n - bps)) / 10000n;
+    await assertChainId();
     setText("liq-result", "Approving the pool to pull tokens…");
     if (!baseMeta.native) {
+      if (!sdk.isValidAddress(baseMeta.address || "")) {
+        throw new Error(`${pool.base} token is not configured on this network.`);
+      }
       ensureOutcomeSuccess(
         await client.approveToken(session.wallet, baseMeta.address, pool.amm, aIn),
         `Approve ${pool.base}`,
       );
+    }
+    if (!sdk.isValidAddress(quoteMeta.address || "")) {
+      throw new Error(`${pool.quote} token is not configured on this network.`);
     }
     ensureOutcomeSuccess(
       await client.approveToken(session.wallet, quoteMeta.address, pool.amm, bIn),
@@ -1216,12 +1919,17 @@ $("btn-remove-liquidity").addEventListener("click", async () => {
   setText("liq-error", "");
   try {
     if (!poolState) await loadSwap();
-    if (!poolState || poolState.totalLp <= 0n) throw new Error("Pool not loaded yet.");
+    if (!poolState) throw new Error("Pool not loaded yet.");
+    const bps = slippageBps();
+    await refreshPoolState();
+    if (poolState.totalLp <= 0n) throw new Error("Pool has no liquidity yet.");
     const { pool } = poolState;
-    const lpAmount = parseBaseUnits($("liq-remove").value, "LP to withdraw");
+    const lpAmount = parsePositiveUnits($("liq-remove").value, 9, "LP to withdraw");
     const estA = (lpAmount * poolState.reserveA) / poolState.totalLp;
     const estB = (lpAmount * poolState.reserveB) / poolState.totalLp;
-    const keep = 10000n - slippageBps();
+    if (estA <= 0n && estB <= 0n) throw new Error("LP amount is too small for this pool.");
+    const keep = 10000n - bps;
+    await assertChainId();
     const result = ensureOutcomeSuccess(
       await client.removeLiquidity(
         session.wallet, pool.amm, lpAmount,
@@ -1241,7 +1949,7 @@ $("btn-remove-liquidity").addEventListener("click", async () => {
   }
 });
 
-// --- History ---
+// --- History (paginated; skeleton always cleared on error) ---
 const KIND_LABELS = {
   transfer: "Transfer",
   delegate: "Delegate",
@@ -1250,79 +1958,172 @@ const KIND_LABELS = {
   deploy_contract: "Deploy contract",
   call_contract: "Call contract",
 };
-async function loadHistory() {
+function historyRowHtml(record, me) {
+  const tx = record.tx || {};
+  const kind = KIND_LABELS[tx.kind] || tx.kind || "transfer";
+  const direction = tx.from === me && tx.to === me ? "self"
+    : tx.from === me ? "out" : "in";
+  const failed = record.outcome && record.outcome.status === "failed";
+  return `<tr>
+    <td class="num">${escapeHtml(record.height ?? "?")}</td>
+    <td><span class="type-tag">${escapeHtml(kind)}</span>${failed ? ' <span class="badge jailed">failed</span>' : ""}</td>
+    <td><span class="badge dir-${direction}">${direction}</span></td>
+    <td class="num">${escapeHtml(fmtBase(tx.amount))} ZEL</td>
+    <td class="num">${escapeHtml(fmtBase(record.outcome?.fee_charged ?? tx.fee))} ZEL</td>
+    <td><a href="${escapeHtml(explorerTxLink(record.tx_id))}" target="_blank" rel="noopener"
+      class="mono" title="${escapeHtml(record.tx_id)}">${escapeHtml(shortAddr(record.tx_id))}</a></td>
+  </tr>`;
+}
+function updateHistoryFoot() {
+  const { loaded, total } = historyState;
+  setText("history-count",
+    total === null ? "" : `Showing ${loaded} of ${total} transactions`);
+  const more = $("btn-history-more");
+  const hasMore = total !== null && loaded < total;
+  more.classList.toggle("hidden", !hasMore);
+  if (hasMore) more.textContent = `Load more (${loaded} of ${total})`;
+}
+async function loadHistory({ append = false } = {}) {
   if (!session || !client) return;
+  const token = captureLoad("history");
+  const me = session.wallet.address;
+  const offset = append ? historyState.loaded : 0;
+  if (!append) {
+    $("history-body").innerHTML =
+      '<tr><td colspan="6"><span class="skeleton w80"></span><span class="skeleton w60"></span><span class="skeleton w40"></span></td></tr>';
+  }
+  const moreBtn = $("btn-history-more");
+  moreBtn.disabled = true;
   try {
-    const data = await client.addressTxs(session.wallet.address, { limit: 50, offset: 0 });
+    const data = await client.addressTxs(me, { limit: HISTORY_PAGE_SIZE, offset });
+    if (!loadCurrent("history", token)) return;
     const txs = data.transactions || [];
-    const me = session.wallet.address;
-    $("history-body").innerHTML = txs.length ? txs.map((record) => {
-      const tx = record.tx || {};
-      const kind = KIND_LABELS[tx.kind] || tx.kind || "transfer";
-      const direction = tx.from === me && tx.to === me ? "self"
-        : tx.from === me ? "out" : "in";
-      const failed = record.outcome && record.outcome.status === "failed";
-      return `<tr>
-        <td class="num">${escapeHtml(record.height ?? "?")}</td>
-        <td><span class="type-tag">${escapeHtml(kind)}</span>${failed ? ' <span class="badge jailed">failed</span>' : ""}</td>
-        <td><span class="badge dir-${direction}">${direction}</span></td>
-        <td class="num">${escapeHtml(fmtBase(tx.amount))} ZEL</td>
-        <td class="num">${escapeHtml(fmtBase(record.outcome?.fee_charged ?? tx.fee))} ZEL</td>
-        <td><a href="${escapeHtml(explorerTxLink(record.tx_id))}" target="_blank" rel="noopener"
-          class="mono" title="${escapeHtml(record.tx_id)}">${escapeHtml(shortAddr(record.tx_id))}</a></td>
-      </tr>`;
-    }).join("")
-      : '<tr><td colspan="6"><div class="empty-state"><p class="empty-title">No transactions yet</p><p>Claim Testnet ZEL from the faucet in the Receive tab and your activity will appear here.</p></div></td></tr>';
+    const rows = txs.map((record) => historyRowHtml(record, me)).join("");
+    if (append) {
+      $("history-body").insertAdjacentHTML("beforeend", rows);
+      historyState.loaded += txs.length;
+    } else {
+      $("history-body").innerHTML = txs.length ? rows
+        : '<tr><td colspan="6"><div class="empty-state"><p class="empty-title">No transactions yet</p><p>Claim Testnet ZEL from the faucet in the Receive tab and your activity will appear here.</p></div></td></tr>';
+      historyState.loaded = txs.length;
+    }
+    historyState.total = typeof data.total === "number"
+      ? data.total : historyState.loaded;
     setText("history-error", "");
   } catch (err) {
+    if (!loadCurrent("history", token)) return;
+    if (!append) {
+      $("history-body").innerHTML =
+        '<tr><td colspan="6"><div class="empty-state"><p class="empty-title">History unavailable</p><p>Your transactions could not be loaded right now.</p></div></td></tr>';
+      historyState = { loaded: 0, total: null };
+    }
     setText("history-error", `Failed to load history: ${errorMessage(err)}`);
+  } finally {
+    if (loadCurrent("history", token)) {
+      moreBtn.disabled = false;
+      updateHistoryFoot();
+    }
   }
 }
-$("btn-history-refresh").addEventListener("click", loadHistory);
+$("btn-history-refresh").addEventListener("click", () => loadHistory());
+$("btn-history-more").addEventListener("click", () => loadHistory({ append: true }));
 
 // --- Settings ---
 $("btn-save-settings").addEventListener("click", () => {
-  localStorage.setItem("zeles.rpcUrl", $("set-rpc").value.trim());
-  localStorage.setItem("zeles.explorerUrl", $("set-explorer").value.trim());
-  localStorage.setItem("zeles.faucetUrl", $("set-faucet").value.trim());
-  localStorage.setItem("zeles.ammAddress", $("set-amm").value.trim());
-  localStorage.setItem("zeles.tokenAddress", $("set-token").value.trim());
+  const rpc = validateEndpoint($("set-rpc").value);
+  const explorer = validateEndpoint($("set-explorer").value, { allowRelative: true });
+  const faucet = validateEndpoint($("set-faucet").value);
+  const amm = $("set-amm").value.trim();
+  const token = $("set-token").value.trim();
+  const fail = (message, fieldId) => {
+    setText("settings-feedback", "");
+    showFormError("settings-error", message);
+    $(fieldId)?.focus({ preventScroll: true });
+  };
+  if (!rpc) {
+    fail("RPC URL must be an HTTPS URL (HTTP is allowed only for localhost).", "set-rpc");
+    return;
+  }
+  if (!explorer) {
+    fail("Explorer URL must be an HTTPS URL or a relative path such as ../explorer/.", "set-explorer");
+    return;
+  }
+  if (!faucet) {
+    fail("Faucet URL must be an HTTPS URL (HTTP is allowed only for localhost).", "set-faucet");
+    return;
+  }
+  if (amm && !sdk.isValidAddress(amm)) {
+    fail("Swap pool contract address is invalid.", "set-amm");
+    return;
+  }
+  if (token && !sdk.isValidAddress(token)) {
+    fail("ZUSD token contract address is invalid.", "set-token");
+    return;
+  }
+  localStorage.setItem("zeles.rpcUrl", rpc);
+  localStorage.setItem("zeles.explorerUrl", explorer);
+  localStorage.setItem("zeles.faucetUrl", faucet);
+  localStorage.setItem("zeles.ammAddress", amm);
+  localStorage.setItem("zeles.tokenAddress", token);
+  $("set-rpc").value = rpc;
+  $("set-explorer").value = explorer;
+  $("set-faucet").value = faucet;
+  // The nav Faucet link stays on the static faucet page; the saved faucet
+  // URL is only the claim API base.
   swapConfig = null;
   poolState = null;
-  client = new sdk.ZelesClient(rpcUrl());
-  setText("settings-feedback", "Settings saved.");
+  cancelConfirmations();
+  invalidateLoads();
+  if (session) client = new sdk.ZelesClient(rpcUrl());
+  setText("settings-error", "");
+  const overridden = ["rpc", "explorer", "faucet"].some((param) => query.get(param));
+  setText("settings-feedback",
+    "Settings saved. Reloading network data…" +
+    (overridden
+      ? " Note: URL parameters currently override the saved endpoints."
+      : ""));
   refreshDashboard();
+  loadTokenBalances();
+  loadValidators();
+  loadMyStaking();
+  loadHistory();
+  if (!$("tab-swap").classList.contains("hidden")) loadSwap(true);
 });
 $("btn-switch-account").addEventListener("click", async () => {
+  const btn = $("btn-switch-account");
+  btn.disabled = true;
   try {
-    const accountIndex = Number.parseInt($("set-account").value, 10);
-    if (!Number.isInteger(accountIndex) || accountIndex < 0) {
-      throw new Error("Account index must be an integer >= 0.");
-    }
-    session.accountIndex = accountIndex;
-    session.wallet = sdk.walletFromMnemonic(session.phrase, {
+    if (!session) throw new Error("Unlock the wallet first.");
+    const accountIndex = parseAccountIndex($("set-account").value);
+    // Atomic switch: derive and persist first, commit to the session last.
+    const newWallet = sdk.walletFromMnemonic(session.phrase, {
       passphrase: session.passphrase,
       accountIndex,
     });
-    // Save the new index to the encrypted copy (key is already in session memory).
     await saveWallet(session.key, session.saltB64, {
       phrase: session.phrase,
       passphrase: session.passphrase,
       accountIndex,
     });
-    setText("dash-address", session.wallet.address);
-    setText("receive-address", session.wallet.address);
-    setText("dash-account-index", `#${accountIndex}`);
-    drawQrToCanvas($("receive-qr"), session.wallet.address);
+    session = { ...session, accountIndex, wallet: newWallet };
+    clearSensitiveState();
+    renderSessionIdentity();
+    $("set-account").value = accountIndex;
     setText("account-error", "");
     refreshDashboard();
+    loadTokenBalances();
+    loadValidators();
     loadMyStaking();
     loadHistory();
   } catch (err) {
     setText("account-error", errorMessage(err));
+  } finally {
+    btn.disabled = false;
   }
 });
 $("btn-export").addEventListener("click", async () => {
+  const btn = $("btn-export");
+  btn.disabled = true;
   try {
     const { data } = await decryptWithPassword($("export-password").value);
     $("export-password").value = "";
@@ -1332,14 +2133,16 @@ $("btn-export").addEventListener("click", async () => {
       : "This wallet does not use a BIP39 passphrase.");
     $("export-output").classList.remove("hidden");
     setText("export-error", "");
+    clearTimeout(exportHideTimer);
+    exportHideTimer = setTimeout(hideExport, EXPORT_HIDE_MS);
   } catch (err) {
+    hideExport();
     setText("export-error", errorMessage(err));
+  } finally {
+    btn.disabled = false;
   }
 });
-$("btn-export-hide").addEventListener("click", () => {
-  $("export-output").classList.add("hidden");
-  $("export-grid").innerHTML = "";
-});
+$("btn-export-hide").addEventListener("click", hideExport);
 
 // --- Boot: load SDK + WASM (with retries and a bytes fallback) ---
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1383,7 +2186,7 @@ async function loadWalletCore() {
     message.textContent = "The wallet could not be loaded. Please reload this page.";
     const detail = document.createElement("small");
     detail.className = "wasm-error-detail";
-    detail.textContent = String(err?.message ?? err ?? "Unknown error");
+    detail.textContent = errorMessage(err);
     const reload = document.createElement("button");
     reload.type = "button";
     reload.className = "btn btn-primary wasm-error-reload";
@@ -1393,7 +2196,7 @@ async function loadWalletCore() {
     box.classList.remove("hidden");
     return;
   }
-  show(hasStoredWallet() ? "screen-unlock" : "screen-welcome");
+  showAuthScreen();
 })();
 
 // --- Status micro-interactions: pending pulse, final settle ---

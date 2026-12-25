@@ -19,6 +19,15 @@
           "value": "no-store"
         }
       ],
+      "source": "/endpoints.json"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        }
+      ],
       "source": "/swap-config.json"
     },
     {
@@ -30,7 +39,7 @@
         },
         {
           "key": "Cache-Control",
-          "value": "public, max-age=86400"
+          "value": "public, max-age=0, must-revalidate"
         }
       ]
     },

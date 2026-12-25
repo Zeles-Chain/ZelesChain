@@ -1,5 +1,4 @@
-<h1,h2,h3{font-family:var(--display)}
-!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -26,8 +25,8 @@
   <nav class="app-nav" aria-label="ZELES navigation">
     <a class="nav-optional" href="../">Home</a>
     <a href="./" aria-current="page">Wallet</a>
-    <a href="#swap">Swap</a>
-    <a id="nav-faucet" href="http://127.0.0.1:18081/">Faucet</a>
+    <a id="nav-swap" href="#swap">Swap</a>
+    <a id="nav-faucet" href="../faucet/">Faucet</a>
     <a class="nav-optional" href="../explorer/">Explorer</a>
     <button class="theme-btn" id="theme-btn" type="button" aria-label="Toggle color theme" title="Toggle theme">
       <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
@@ -53,6 +52,7 @@
       </ul>
     </aside>
     <div class="card auth-main">
+      <p class="auth-context hidden" role="status"></p>
       <p class="eyebrow">Welcome</p>
       <h1>Welcome to ZELES Wallet</h1>
       <p class="lede">Manage ZEL on ZELES Testnet: send and receive, swap, stake
@@ -78,6 +78,7 @@
       </ul>
     </aside>
     <div class="card auth-main">
+      <p class="auth-context hidden" role="status"></p>
       <p class="eyebrow">Create</p>
       <h1>Create new wallet</h1>
       <div id="create-step-seed">
@@ -92,7 +93,7 @@
           <button id="btn-create-next" type="button">Continue</button>
           <button id="btn-create-cancel" type="button" class="secondary">Cancel</button>
         </div>
-        <p id="create-error" class="error" role="alert"></p>
+        <p id="create-error" class="error" role="alert" tabindex="-1"></p>
       </div>
       <div id="create-step-password" class="hidden">
         <h2>Secure the wallet on this device</h2>
@@ -104,18 +105,18 @@
         <label for="create-password2">Repeat password</label>
         <input id="create-password2" type="password" autocomplete="new-password">
         <label for="create-passphrase">BIP39 passphrase (optional)</label>
-        <input id="create-passphrase" type="text" autocomplete="off">
+        <input id="create-passphrase" type="password" autocomplete="off">
         <p class="hint">A passphrase is an additional password that turns the seed
           into a completely different wallet. Leave it empty if you are not sure.
           If used, the passphrase must be remembered exactly — without it your
           address will differ and the balance will appear empty.</p>
         <label for="create-account">Account index</label>
-        <input id="create-account" type="number" min="0" step="1" value="0">
+        <input id="create-account" type="number" min="0" max="4294967295" step="1" value="0">
         <div class="btn-row">
           <button id="btn-create-finish" type="button">Save &amp; open wallet</button>
           <button id="btn-create-back" type="button" class="secondary">Back</button>
         </div>
-        <p id="create-password-error" class="error" role="alert"></p>
+        <p id="create-password-error" class="error" role="alert" tabindex="-1"></p>
       </div>
     </div>
   </section>
@@ -134,6 +135,7 @@
       </ul>
     </aside>
     <div class="card auth-main">
+      <p class="auth-context hidden" role="status"></p>
       <p class="eyebrow">Import</p>
       <h1>Import seed phrase</h1>
       <div class="warn">Make sure you import your seed phrase on a device you
@@ -143,9 +145,9 @@
         placeholder="word1 word2 word3 ..."></textarea>
       <p id="import-phrase-status" class="hint"></p>
       <label for="import-passphrase">BIP39 passphrase (optional, enter if the wallet was created with one)</label>
-      <input id="import-passphrase" type="text" autocomplete="off">
+      <input id="import-passphrase" type="password" autocomplete="off">
       <label for="import-account">Account index</label>
-      <input id="import-account" type="number" min="0" step="1" value="0">
+      <input id="import-account" type="number" min="0" max="4294967295" step="1" value="0">
       <label for="import-password">Create a password for this device (at least 8 characters)</label>
       <input id="import-password" type="password" autocomplete="new-password">
       <label for="import-password2">Repeat password</label>
@@ -154,7 +156,7 @@
         <button id="btn-import-finish" type="button">Import &amp; open wallet</button>
         <button id="btn-import-cancel" type="button" class="secondary">Cancel</button>
       </div>
-      <p id="import-error" class="error" role="alert"></p>
+      <p id="import-error" class="error" role="alert" tabindex="-1"></p>
     </div>
   </section>
 
@@ -172,6 +174,7 @@
       </ul>
     </aside>
     <div class="card auth-main">
+      <p class="auth-context hidden" role="status"></p>
       <p class="eyebrow">Locked</p>
       <h1>Wallet locked</h1>
       <p class="lede">Enter your password to unlock the wallet stored encrypted in
@@ -181,7 +184,7 @@
       <div class="auth-actions">
         <button id="btn-unlock" type="button">Unlock wallet</button>
       </div>
-      <p id="unlock-error" class="error" role="alert"></p>
+      <p id="unlock-error" class="error" role="alert" tabindex="-1"></p>
       <div class="sub-panel">
         <h3>Forgot your password?</h3>
         <p class="hint">The password cannot be recovered. Remove the wallet from this device
@@ -191,7 +194,7 @@
         <div class="btn-row">
           <button id="btn-delete-wallet" type="button" class="danger">Remove wallet</button>
         </div>
-        <p id="delete-error" class="error" role="alert"></p>
+        <p id="delete-error" class="error" role="alert" tabindex="-1"></p>
       </div>
     </div>
   </section>
@@ -202,18 +205,20 @@
       <div class="balance-panel">
         <p class="eyebrow">Account <span id="dash-account-index"></span> · Balance</p>
         <div class="balance-big"><span id="dash-balance">—</span><small>ZEL</small></div>
-        <p class="addr" id="dash-address"></p>
+        <div class="addr-pill addr-pill-dark">
+          <span class="addr mono" id="dash-address"></span>
+          <button id="btn-copy-address" type="button" class="secondary small">Copy</button>
+        </div>
         <div class="balance-actions">
-          <button id="btn-copy-address" type="button" class="secondary small">Copy address</button>
           <button id="btn-refresh" type="button" class="secondary small">Refresh</button>
           <button id="btn-lock" type="button" class="secondary small">Lock</button>
           <span id="copy-feedback" class="ok-msg" role="status"></span>
         </div>
         <div class="quick-actions" aria-label="Quick actions">
-          <button type="button" data-goto-tab="kirim">Send</button>
-          <button type="button" data-goto-tab="terima">Receive</button>
-          <button type="button" class="primary-quick" data-goto-tab="swap">Swap</button>
-          <button type="button" data-goto-tab="staking">Stake</button>
+          <button type="button" data-goto-tab="kirim"><span class="quick-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></span><span>Send</span></button>
+          <button type="button" data-goto-tab="terima"><span class="quick-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M19 12l-7 7-7-7"/></svg></span><span>Receive</span></button>
+          <button type="button" class="primary-quick" data-goto-tab="swap"><span class="quick-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h13M13 3l4 4-4 4M20 17H7M11 13l-4 4 4 4"/></svg></span><span>Swap</span></button>
+          <button type="button" data-goto-tab="staking"><span class="quick-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 4v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V7l7-4Z"/><path d="m9 12 2 2 4-4"/></svg></span><span>Stake</span></button>
         </div>
         <p class="status-line">
           <span id="rpc-dot" class="status-dot" aria-hidden="true"></span>
@@ -295,9 +300,9 @@
           <button id="btn-send-confirm" type="button" class="tx-btn">Sign &amp; send</button>
           <button id="btn-send-cancel" type="button" class="secondary">Cancel</button>
         </div>
-        <p id="send-result" class="ok-msg" role="status"></p>
         <p id="send-confirm-error" class="error" role="alert"></p>
       </div>
+      <p id="send-result" class="ok-msg" role="status"></p>
     </div>
 
     <!-- Receive -->
@@ -315,6 +320,7 @@
             <span class="mono" id="receive-address"></span>
             <button id="btn-copy-address-2" type="button" class="secondary small">Copy address</button>
           </div>
+          <p id="copy-feedback-2" class="ok-msg copy-feedback" role="status"></p>
           <div class="sub-panel">
             <h3>Claim from the Faucet</h3>
             <p class="hint">Get Testnet ZEL for this address from the faucet.</p>
@@ -487,6 +493,7 @@
         <h3>Delegate</h3>
         <label for="stake-validator">Selected validator</label>
         <input id="stake-validator" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
+        <p id="stake-warning" class="warn hidden" role="alert"></p>
         <div class="row">
           <div>
             <label for="stake-amount">Amount (ZEL)</label>
@@ -604,6 +611,10 @@
         <thead><tr><th>Height</th><th>Type</th><th>Direction</th><th>Amount</th><th>Fee</th><th>Tx</th></tr></thead>
         <tbody id="history-body"><tr><td colspan="6"><span class="skeleton w80"></span><span class="skeleton w60"></span><span class="skeleton w40"></span></td></tr></tbody>
       </table></div>
+      <div class="history-foot">
+        <span id="history-count" class="hint"></span>
+        <button id="btn-history-more" type="button" class="secondary small hidden">Load more</button>
+      </div>
       <p id="history-error" class="error" role="alert"></p>
     </div>
 
@@ -628,7 +639,9 @@
         <div class="btn-row">
           <button id="btn-save-settings" type="button">Save settings</button>
         </div>
+        <p class="hint">URLs must use HTTPS (HTTP is allowed only for localhost). Saved settings apply after URL parameters and before the network defaults.</p>
         <p id="settings-feedback" class="ok-msg" role="status"></p>
+        <p id="settings-error" class="error" role="alert" tabindex="-1"></p>
       </div>
 
       <div class="sub-panel">
@@ -636,7 +649,7 @@
         <p class="hint">One seed can have many accounts. Change the index to
           derive another address from the same seed.</p>
         <label for="set-account">Account index</label>
-        <input id="set-account" type="number" min="0" step="1">
+        <input id="set-account" type="number" min="0" max="4294967295" step="1">
         <div class="btn-row">
           <button id="btn-switch-account" type="button" class="secondary">Switch account</button>
         </div>
@@ -655,6 +668,7 @@
         <div id="export-output" class="hidden">
           <div id="export-grid" class="seed-grid"></div>
           <p class="hint" id="export-passphrase-note"></p>
+          <p class="hint">For your safety, the seed phrase hides automatically after 60 seconds.</p>
           <div class="btn-row">
             <button id="btn-export-hide" type="button" class="secondary">Hide</button>
           </div>
@@ -671,7 +685,7 @@
         <div class="btn-row">
           <button id="btn-delete-wallet-2" type="button" class="danger">Remove wallet</button>
         </div>
-        <p id="delete-error-2" class="error" role="alert"></p>
+        <p id="delete-error-2" class="error" role="alert" tabindex="-1"></p>
       </div>
     </div>
   </section>

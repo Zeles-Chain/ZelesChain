@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ZELES Faucet — Testnet</title>
 <meta name="description" content="ZELES Faucet: get Testnet ZEL for your wallet, staking, and smart contracts.">
+<meta name="theme-color" content="#0B1220">
+<link rel="icon" id="favicon" type="image/png" href="assets/zeles-logo.png">
 <script>try{var t=localStorage.getItem("zeles.theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <script src="../config.js"></script>
 <script src="../endpoints.js"></script>
@@ -338,12 +340,19 @@ header.top .app-nav a:hover{color:#fff;background:rgba(255,255,255,.1)}
 header.top .app-nav a[aria-current="page"]{background:#ff6b00;color:#fff}
 header.top .theme-btn{background:transparent;border-color:rgba(255,255,255,.2);color:#cfc9bd}
 @media(max-width:640px){header.top{border-radius:26px;margin:10px 10px 0}}
+/* cinematic consistency pass */
+.card{border-radius:28px}
+main{padding-top:clamp(30px,4.5vw,56px)}
+header.top img.logo{height:36px;border:1px solid rgba(255,255,255,.16)}
+.stat .stat-value{white-space:nowrap;overflow-wrap:normal;word-break:keep-all}
+.claim-amount .amount-big{white-space:nowrap}
+@media(max-width:720px){.card{border-radius:22px}.stat .stat-value{font-size:18px}}
 </style>
 </head>
 <body>
 <header class="top">
   <a class="brand" id="nav-home" href="../" aria-label="ZELES home">
-    <img class="logo" src="assets/zeles-logo.png" alt="ZELES CHAIN"
+    <img class="logo" id="nav-logo" src="assets/zeles-logo.png" alt="ZELES CHAIN"
       onerror="this.classList.add('hidden');document.getElementById('logo-fallback').classList.remove('hidden')">
     <span id="logo-fallback" class="logo-fallback hidden">ZELES</span>
   </a>
@@ -371,7 +380,7 @@ header.top .theme-btn{background:transparent;border-color:rgba(255,255,255,.2);c
   <div class="faucet-grid">
     <section class="card claim-panel reveal">
       <div class="claim-amount">
-        <img class="token-icon" src="icons/zel.svg" alt="" onerror="this.classList.add('hidden')">
+        <img class="token-icon" id="claim-token-icon" src="icons/zel.svg" alt="" onerror="this.classList.add('hidden')">
         <div>
           <div class="amount-big"><span id="claim-amount-value">—</span> <small>ZEL</small></div>
           <p class="amount-sub" id="claim-amount-sub">Loading faucet status…</p>
@@ -419,7 +428,7 @@ header.top .theme-btn{background:transparent;border-color:rgba(255,255,255,.2);c
 </main>
 <footer><div class="foot">
   <span class="foot-brand">ZELES CHAIN · Testnet</span>
-  <nav><a href="../">Home</a><a href="../#/docs/overview">Docs</a><a href="../explorer/">Explorer</a></nav>
+  <nav><a href="../">Home</a><a href="../#/docs/overview">Docs</a><a href="../wallet/">Wallet</a><a href="./">Faucet</a><a href="../explorer/">Explorer</a></nav>
 </div></footer>
 <script>
 (async function () {
@@ -427,19 +436,63 @@ header.top .theme-btn{background:transparent;border-color:rgba(255,255,255,.2);c
   try { await window.ZELES_ENDPOINTS_READY; } catch (e) {}
   var query = new URLSearchParams(location.search);
   var deployConfig = window.ZELES_CONFIG || {};
-  // On the static site (/faucet/) the API lives on the faucet service;
-  // when this page is served by the faucet itself the API is same-origin.
-  var apiBase = location.pathname.indexOf("/faucet") === 0
-    ? (deployConfig.faucetUrl || "").replace(/\/$/, "") : "";
+  var MAIN_SITE = "https://zeleschain.vercel.app";
+  var localHost = /^(localhost|127\.|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/
+    .test(location.hostname) || location.hostname === "";
+  var onStaticSite = location.pathname.indexOf("/faucet") === 0;
+  // Served by the faucet service itself on a tunnel host: relative nav
+  // links would 404 there, so point them at the main site. On the
+  // static site and on localhost relative links are correct.
+  var onTunnelHost = !localHost && !onStaticSite;
+  function usableApiUrl(value) {
+    if (!value || typeof value !== "string") return "";
+    var url;
+    try { url = new URL(value); } catch (e) { return ""; }
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    if (!localHost && /^(localhost|127\.|192\.168\.|10\.)/.test(url.hostname)) return "";
+    return value.replace(/\/+$/, "");
+  }
+  // On the static site (/faucet/) the API lives on the faucet service
+  // (faucetUrl is API-only); served by the faucet itself it is same-origin.
+  var apiBase = onStaticSite ? usableApiUrl(deployConfig.faucetUrl) : "";
+  if (onTunnelHost) {
+    document.querySelectorAll('a[href^="../"]').forEach(function (a) {
+      a.href = MAIN_SITE + "/" + a.getAttribute("href").slice(3);
+    });
+    var logo = document.getElementById("nav-logo");
+    if (logo) logo.src = MAIN_SITE + "/assets/zeles-logo.png";
+    var favicon = document.getElementById("favicon");
+    if (favicon) favicon.href = MAIN_SITE + "/assets/zeles-logo.png";
+    var tokenIcon = document.getElementById("claim-token-icon");
+    if (tokenIcon) tokenIcon.src = MAIN_SITE + "/faucet/icons/zel.svg";
+  }
   document.getElementById("theme-btn").addEventListener("click", function () {
     var next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next;
     try { localStorage.setItem("zeles.theme", next); } catch (e) {}
   });
-  var explorerBase = (query.get("explorer") || deployConfig.explorerUrl || "../explorer/").replace(/#.*$/, "");
-  if (!explorerBase.endsWith("/")) explorerBase += "/";
+  function safeExplorerBase(raw) {
+    // Only relative paths and http(s) URLs; never javascript:/data:/etc.
+    var fallback = onTunnelHost ? MAIN_SITE + "/explorer/" : "../explorer/";
+    if (!raw || typeof raw !== "string") return fallback;
+    var value = raw.replace(/#.*$/, "").trim();
+    if (/^(\.\.?\/|\/)/.test(value) && !/^\/\//.test(value)) {
+      var rel = value.endsWith("/") ? value : value + "/";
+      if (onTunnelHost && rel.startsWith("../")) return MAIN_SITE + "/" + rel.slice(3);
+      if (onTunnelHost && rel.startsWith("/")) return MAIN_SITE + rel;
+      return rel;
+    }
+    try {
+      var url = new URL(value);
+      if (url.protocol === "http:" || url.protocol === "https:") {
+        return value.endsWith("/") ? value : value + "/";
+      }
+    } catch (e) { /* fall through */ }
+    return fallback;
+  }
+  var explorerBase = safeExplorerBase(query.get("explorer") || deployConfig.explorerUrl);
   // Wallet/Explorer are served from the static origin (port 18080); the faucet has its own port.
-  if (location.port && location.port !== "18080") {
+  if (!onTunnelHost && location.port && location.port !== "18080") {
     var staticBase = location.protocol + "//" + location.hostname + ":18080";
     document.getElementById("nav-wallet").href = staticBase + "/wallet/";
     document.getElementById("wallet-link").href = staticBase + "/wallet/";
@@ -455,16 +508,49 @@ header.top .theme-btn{background:transparent;border-color:rgba(255,255,255,.2);c
   var captchaEnabled = false;
   var cooldownSecs = 0;
   var cooldownTimer = null;
+  var cooldownEndsAt = 0;
+  var claiming = false;
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
   }
+  function sanitizeMsg(msg) {
+    // Never show raw internal URLs/hosts from server error messages.
+    return String(msg == null ? "" : msg)
+      .replace(/https?:\/\/[^\s'")]+/g, "the service")
+      .replace(/\b(?:127\.0\.0\.1|localhost)(?::\d+)?[^\s'") ]*/g, "the service")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+  }
+  function hasField(v) { return v !== undefined && v !== null && v !== ""; }
+  function fmtAmount(v) {
+    if (!hasField(v)) return "—";
+    var parts = String(v).split(".");
+    var sign = parts[0].startsWith("-") ? "-" : "";
+    var digits = parts[0].replace(/^-/, "");
+    if (!/^\d+$/.test(digits)) return String(v);
+    var grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    return sign + grouped + (parts[1] ? "." + parts[1] : "");
+  }
   function fmtCooldown(secs) {
-    if (secs >= 3600) return Math.round(secs / 360) / 10 + " hours";
-    if (secs >= 60) return Math.round(secs / 60) + " minutes";
-    return secs + " seconds";
+    secs = Math.max(0, Math.ceil(Number(secs) || 0));
+    if (secs >= 3600) {
+      var hours = Math.round((secs / 3600) * 10) / 10;
+      return hours + (hours === 1 ? " hour" : " hours");
+    }
+    if (secs >= 60) {
+      var minutes = Math.round(secs / 60);
+      return minutes + (minutes === 1 ? " minute" : " minutes");
+    }
+    return secs + (secs === 1 ? " second" : " seconds");
+  }
+  function fetchWithTimeout(url, options, ms) {
+    var ctl = new AbortController();
+    var timer = setTimeout(function () { ctl.abort(); }, ms);
+    var opts = Object.assign({}, options || {}, { signal: ctl.signal });
+    return fetch(url, opts).finally(function () { clearTimeout(timer); });
   }
   // Presentation: visual countdown for the claim cooldown.
   function fmtClock(secs) {
@@ -475,73 +561,179 @@ header.top .theme-btn{background:transparent;border-color:rgba(255,255,255,.2);c
     function pad(n) { return (n < 10 ? "0" : "") + n; }
     return h > 0 ? h + ":" + pad(m) + ":" + pad(s) : pad(m) + ":" + pad(s);
   }
-  function startCooldown(totalSecs) {
+  function cooldownKey(address) { return "zeles.faucet.cooldown." + address; }
+  function storeCooldown(address, endsAt, totalSecs) {
+    try {
+      localStorage.setItem(cooldownKey(address),
+        JSON.stringify({ endsAt: endsAt, total: totalSecs }));
+    } catch (e) { /* private mode */ }
+  }
+  function clearStoredCooldown(address) {
+    try { localStorage.removeItem(cooldownKey(address)); } catch (e) { /* ignore */ }
+  }
+  function startCooldown(totalSecs, address) {
+    if (!totalSecs || totalSecs <= 0) return;
+    var endsAt = Date.now() + totalSecs * 1000;
+    if (address) storeCooldown(address, endsAt, totalSecs);
+    runCooldown(endsAt, totalSecs, address);
+  }
+  function runCooldown(endsAt, totalSecs, address) {
     var box = document.getElementById("cooldown-box");
     var timeEl = document.getElementById("cooldown-time");
     var fillEl = document.getElementById("cooldown-fill");
-    if (!totalSecs || totalSecs <= 0) { box.classList.add("hidden"); return; }
-    var endsAt = Date.now() + totalSecs * 1000;
+    cooldownEndsAt = endsAt;
     box.classList.remove("hidden");
     clearInterval(cooldownTimer);
     function tick() {
       var remaining = (endsAt - Date.now()) / 1000;
       if (remaining <= 0) {
         clearInterval(cooldownTimer);
+        cooldownEndsAt = 0;
         box.classList.add("hidden");
+        if (address) clearStoredCooldown(address);
+        if (!claiming) {
+          btn.disabled = false;
+          btn.textContent = "Claim ZEL";
+        }
         return;
       }
       timeEl.textContent = fmtClock(remaining);
-      fillEl.style.width = Math.min(100, (remaining / totalSecs) * 100) + "%";
+      fillEl.style.width = Math.min(100, (remaining / Math.max(totalSecs, remaining)) * 100) + "%";
+      if (!claiming) {
+        btn.disabled = true;
+        btn.textContent = "Next claim in " + fmtClock(remaining);
+      }
     }
     tick();
     cooldownTimer = setInterval(tick, 1000);
   }
+  function stopCooldown() {
+    clearInterval(cooldownTimer);
+    cooldownEndsAt = 0;
+    document.getElementById("cooldown-box").classList.add("hidden");
+    if (!claiming) {
+      btn.disabled = false;
+      btn.textContent = "Claim ZEL";
+    }
+  }
+  function checkStoredCooldown(address) {
+    if (!address || !/^zel[0-9a-f]{68}$/.test(address)) { stopCooldown(); return; }
+    var raw = null;
+    try { raw = localStorage.getItem(cooldownKey(address)); } catch (e) { /* ignore */ }
+    if (!raw) { stopCooldown(); return; }
+    try {
+      var saved = JSON.parse(raw);
+      if (saved && saved.endsAt > Date.now()) {
+        runCooldown(saved.endsAt, Number(saved.total) || (saved.endsAt - Date.now()) / 1000, address);
+        return;
+      }
+    } catch (e) { /* corrupt entry */ }
+    clearStoredCooldown(address);
+    stopCooldown();
+  }
+  var turnstileState = "idle"; // idle | loading | rendered
+  var turnstileWidgetId = null;
+  function resetTurnstile() {
+    try {
+      if (window.turnstile && turnstileWidgetId !== null) {
+        window.turnstile.reset(turnstileWidgetId);
+      } else if (window.turnstile) {
+        window.turnstile.reset();
+      }
+    } catch (e) { /* widget not ready */ }
+  }
   function loadTurnstile(siteKey) {
-    // The external script is loaded ONLY when the faucet is configured with a captcha.
+    // Render exactly once, however often status reloads. The external
+    // script is loaded ONLY when the faucet is configured with a captcha.
+    if (turnstileState !== "idle") return;
+    turnstileState = "loading";
     var script = document.createElement("script");
     script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
     script.async = true;
     script.onload = function () {
-      window.turnstile.render("#turnstile-box", { sitekey: siteKey });
+      if (turnstileState === "rendered") return;
+      turnstileWidgetId = window.turnstile.render("#turnstile-box", {
+        sitekey: siteKey,
+        "expired-callback": resetTurnstile,
+        "error-callback": resetTurnstile,
+      });
+      turnstileState = "rendered";
     };
+    script.onerror = function () { turnstileState = "idle"; };
     document.head.appendChild(script);
   }
-  function loadStatus() {
-    fetch(apiBase + "/api/status").then(function (res) {
-      return res.json().then(function (data) { return { ok: res.ok, data: data }; });
+  var statusLoading = false;
+  function loadStatus(attempt) {
+    attempt = attempt || 0;
+    if (attempt === 0) {
+      if (statusLoading) return;
+      statusLoading = true;
+    }
+    // Timeout + retry: status must not sit on skeletons when the
+    // faucet tunnel is flaky.
+    fetchWithTimeout(apiBase + "/api/status", {}, 6000).then(function (res) {
+      return res.json().catch(function () { return {}; })
+        .then(function (data) { return { ok: res.ok, status: res.status, data: data }; });
     }).then(function (r) {
-      var d = r.data;
+      if (!r.ok && (r.status === 429 || r.status >= 500) && attempt < 2) {
+        setTimeout(function () { loadStatus(attempt + 1); }, attempt === 0 ? 700 : 1600);
+        return;
+      }
+      statusLoading = false;
+      var d = (r.data && typeof r.data === "object") ? r.data : {};
       captchaEnabled = Boolean(d.captcha_enabled);
-      cooldownSecs = Number(d.cooldown_secs) || 0;
+      if (hasField(d.cooldown_secs)) cooldownSecs = Number(d.cooldown_secs) || 0;
       document.getElementById("invite-row").hidden = !d.dev_mode_enabled;
       if (captchaEnabled && d.turnstile_site_key) loadTurnstile(d.turnstile_site_key);
-      if (d.amount_zel !== undefined) {
-        document.getElementById("claim-amount-value").textContent = d.amount_zel;
+      if (hasField(d.amount_zel)) {
+        document.getElementById("claim-amount-value").textContent = fmtAmount(d.amount_zel);
         document.getElementById("claim-amount-sub").textContent =
-          "per claim · every " + fmtCooldown(d.cooldown_secs) + " per address & IP";
+          "per claim" + (hasField(d.cooldown_secs)
+            ? " · every " + fmtCooldown(d.cooldown_secs) + " per address & IP" : "");
       }
+      // Render only fields the service actually sent — a partial error
+      // payload must never show "undefined".
       var stats = "";
-      stats += "<div class='stat'><p class='stat-label'>Public claim</p>" +
-        "<div class='stat-value'>" + esc(d.amount_zel) + " <small>ZEL</small></div></div>";
-      stats += "<div class='stat'><p class='stat-label'>Cooldown</p>" +
-        "<div class='stat-value'>" + esc(fmtCooldown(d.cooldown_secs)) + "</div></div>";
-      stats += "<div class='stat'><p class='stat-label'>Remaining today</p>" +
-        "<div class='stat-value'>" + esc(d.daily_remaining_zel) + " <small>ZEL</small></div></div>";
-      if (d.balance_zel !== undefined) {
+      if (hasField(d.amount_zel)) {
+        stats += "<div class='stat'><p class='stat-label'>Public claim</p>" +
+          "<div class='stat-value'>" + esc(fmtAmount(d.amount_zel)) + " <small>ZEL</small></div></div>";
+      }
+      if (hasField(d.cooldown_secs)) {
+        stats += "<div class='stat'><p class='stat-label'>Cooldown</p>" +
+          "<div class='stat-value'>" + esc(fmtCooldown(d.cooldown_secs)) + "</div></div>";
+      }
+      if (hasField(d.daily_remaining_zel)) {
+        stats += "<div class='stat'><p class='stat-label'>Remaining today</p>" +
+          "<div class='stat-value'>" + esc(fmtAmount(d.daily_remaining_zel)) + " <small>ZEL</small></div></div>";
+      }
+      if (hasField(d.balance_zel)) {
         stats += "<div class='stat'><p class='stat-label'>Faucet balance</p>" +
-          "<div class='stat-value'>" + esc(d.balance_zel) + " <small>ZEL</small></div></div>";
+          "<div class='stat-value'>" + esc(fmtAmount(d.balance_zel)) + " <small>ZEL</small></div></div>";
       }
       var rows = "";
       if (d.chain_id) rows += "<tr><th>Chain</th><td>" + esc(d.chain_id) + "</td></tr>";
       if (d.faucet_address) rows += "<tr><th>Faucet address</th><td class='mono'>" + esc(d.faucet_address) + "</td></tr>";
-      rows += "<tr><th>Recipient balance limit</th><td>max " + esc(d.max_balance_zel) + " ZEL</td></tr>";
-      if (d.dev_mode_enabled) rows += "<tr><th>Developer claim</th><td>" + esc(d.dev_amount_zel) + " ZEL (allowlist/invite code)</td></tr>";
-      rows += "<tr><th>Captcha</th><td>" + (captchaEnabled ? "Enabled" : "Disabled") + "</td></tr>";
-      statusEl.innerHTML = (r.ok ? "" :
-        "<p class='error'>" + esc(d.error || "The faucet service is currently unavailable. Please try again shortly.") + "</p>") +
-        "<div class='stat-grid'>" + stats + "</div>" +
-        "<div class='table-scroll'><table class='kv'>" + rows + "</table></div>";
+      if (hasField(d.max_balance_zel)) {
+        rows += "<tr><th>Recipient balance limit</th><td>max " + esc(fmtAmount(d.max_balance_zel)) + " ZEL</td></tr>";
+      }
+      if (d.dev_mode_enabled && hasField(d.dev_amount_zel)) {
+        rows += "<tr><th>Developer claim</th><td>" + esc(fmtAmount(d.dev_amount_zel)) + " ZEL (allowlist/invite code)</td></tr>";
+      }
+      if (hasField(d.captcha_enabled)) {
+        rows += "<tr><th>Captcha</th><td>" + (captchaEnabled ? "Enabled" : "Disabled") + "</td></tr>";
+      }
+      var errorHtml = r.ok ? "" :
+        "<p class='error'>" + esc(sanitizeMsg(d.error) ||
+          "The faucet service is currently unavailable. Please try again shortly.") + "</p>";
+      statusEl.innerHTML = errorHtml +
+        (stats ? "<div class='stat-grid'>" + stats + "</div>" : "") +
+        (rows ? "<div class='table-scroll'><table class='kv'>" + rows + "</table></div>" : "");
     }).catch(function () {
+      if (attempt < 2) {
+        setTimeout(function () { loadStatus(attempt + 1); }, attempt === 0 ? 700 : 1600);
+        return;
+      }
+      statusLoading = false;
       statusEl.innerHTML = "<p class='error'>The faucet service is currently unavailable. Please try again shortly.</p>";
       document.getElementById("claim-amount-sub").textContent =
         "The faucet service is currently unavailable. Please try again shortly.";
@@ -556,6 +748,7 @@ header.top .theme-btn{background:transparent;border-color:rgba(255,255,255,.2);c
         : "Address must be zel + 68 lowercase hex characters.");
     hintEl.className = "hint" + (!v ? "" : valid ? " is-valid" : " is-invalid");
     addressEl.classList.toggle("is-valid", valid);
+    checkStoredCooldown(v);
   });
   document.getElementById("claim-form").addEventListener("submit", function (event) {
     event.preventDefault();
@@ -577,43 +770,61 @@ header.top .theme-btn{background:transparent;border-color:rgba(255,255,255,.2);c
       }
       payload.captcha_token = token;
     }
+    claiming = true;
     btn.disabled = true;
     btn.classList.add("is-loading");
     btn.textContent = "Claiming…";
-    fetch(apiBase + "/api/claim", {
+    fetchWithTimeout(apiBase + "/api/claim", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-    }).then(function (res) {
-      return res.json().then(function (data) { return { ok: res.ok, data: data }; });
+    }, 20000).then(function (res) {
+      return res.json().catch(function () { return {}; })
+        .then(function (data) { return { ok: res.ok, data: data }; });
     }).then(function (r) {
+      var d = (r.data && typeof r.data === "object") ? r.data : {};
       if (!r.ok) {
-        var retry = r.data.retry_after_secs
-          ? " Try again in " + fmtCooldown(r.data.retry_after_secs) + "."
+        var retry = d.retry_after_secs
+          ? " Try again in " + fmtCooldown(d.retry_after_secs) + "."
           : "";
-        errorEl.textContent = (r.data.error || "Claim was not successful. Please try again shortly.") + retry;
-        if (r.data.retry_after_secs) startCooldown(Number(r.data.retry_after_secs));
-        if (window.turnstile) window.turnstile.reset();
+        errorEl.textContent = (sanitizeMsg(d.error) ||
+          "Claim was not successful. Please try again shortly.") + retry;
+        if (d.retry_after_secs) startCooldown(Number(d.retry_after_secs), address);
+        resetTurnstile();
         return;
       }
-      resultEl.innerHTML = "Success. " + esc(r.data.amount_zel) +
-        " ZEL sent. Tx <span class='mono'>" + esc(r.data.tx_id) + "</span> " +
-        "<a href='" + esc(explorerBase + "#/tx/" + encodeURIComponent(r.data.tx_id)) +
-        "' target='_blank' rel='noopener'>View in explorer</a>";
+      resultEl.innerHTML = "Success." +
+        (hasField(d.amount_zel) ? " " + esc(fmtAmount(d.amount_zel)) + " ZEL sent." : " ZEL sent.") +
+        (d.tx_id
+          ? " Tx <span class='mono'>" + esc(d.tx_id) + "</span> " +
+            "<a href='" + esc(explorerBase + "#/tx/" + encodeURIComponent(d.tx_id)) +
+            "' target='_blank' rel='noopener'>View in explorer</a>"
+          : "");
       resultEl.classList.remove("is-final");
       void resultEl.offsetWidth;
       resultEl.classList.add("is-final");
-      startCooldown(cooldownSecs);
+      resetTurnstile();
+      if (cooldownSecs > 0) startCooldown(cooldownSecs, address);
       loadStatus();
     }).catch(function () {
       errorEl.textContent = "The faucet service is currently unavailable. Please try again shortly.";
+      resetTurnstile();
     }).finally(function () {
-      btn.disabled = false;
+      claiming = false;
       btn.classList.remove("is-loading");
-      btn.textContent = "Claim ZEL";
+      if (cooldownEndsAt > Date.now()) {
+        // Cooldown owns the button until it expires.
+        btn.disabled = true;
+        btn.textContent = "Next claim in " + fmtClock((cooldownEndsAt - Date.now()) / 1000);
+      } else {
+        btn.disabled = false;
+        btn.textContent = "Claim ZEL";
+      }
     });
   });
   loadStatus();
+  // Show a persisted cooldown right away if an address is prefilled.
+  if (addressEl.value.trim()) checkStoredCooldown(addressEl.value.trim());
 })();
 </script>
 </body>

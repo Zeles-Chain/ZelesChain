@@ -1,21 +1,34 @@
 // Endpoint discovery: the public testnet node/faucet sit behind tunnels
 // whose URLs change on restart, so the deployed env config goes stale.
 // On load, fetch the operator-published endpoints file (updated whenever
-// the tunnel changes) and merge it over the baked-in config. Falls back
-// to the baked-in config, then to the endpoints file shipped with the
-// site. Never blocks longer than the fetch timeout.
+// the tunnel changes) and the copy shipped with the site, in parallel,
+// and merge them over the baked-in config (remote wins, shipped copy
+// fills gaps, baked-in config is the last resort). Never blocks longer
+// than the fetch timeout. Local hosts keep their baked-in config so a
+// local devnet never points at the public testnet.
 (function () {
   "use strict";
   var REMOTE = "https://raw.githubusercontent.com/Zeles-Chain/ZelesChain/main/endpoints.json";
-  var localHost = /^(localhost|127\.|192\.168\.|10\.)/.test(location.hostname);
+  var localHost = /^(localhost|127\.|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname)
+    || location.hostname === "";
   function valid(u) { return typeof u === "string" && /^https:\/\/[^\s]+$/.test(u); }
   function apply(data) {
-    if (!data || !valid(data.rpcUrl)) return false;
+    if (!data || typeof data !== "object") return false;
     window.ZELES_CONFIG = window.ZELES_CONFIG || {};
-    window.ZELES_CONFIG.rpcUrl = data.rpcUrl.replace(/\/+$/, "");
-    if (valid(data.faucetUrl)) window.ZELES_CONFIG.faucetUrl = data.faucetUrl.replace(/\/+$/, "");
-    if (typeof data.chainId === "string" && data.chainId) window.ZELES_CONFIG.chainId = data.chainId;
-    return true;
+    var changed = false;
+    if (valid(data.rpcUrl)) {
+      window.ZELES_CONFIG.rpcUrl = data.rpcUrl.replace(/\/+$/, "");
+      changed = true;
+    }
+    if (valid(data.faucetUrl)) {
+      window.ZELES_CONFIG.faucetUrl = data.faucetUrl.replace(/\/+$/, "");
+      changed = true;
+    }
+    if (typeof data.chainId === "string" && data.chainId) {
+      window.ZELES_CONFIG.chainId = data.chainId;
+      changed = true;
+    }
+    return changed;
   }
   function fetchJson(url, ms) {
     var ctl = new AbortController();
@@ -26,16 +39,19 @@
   }
   window.ZELES_ENDPOINTS_READY = (async function () {
     if (localHost) return window.ZELES_CONFIG || {};
+    var base = "";
     try {
-      if (apply(await fetchJson(REMOTE + "?t=" + Date.now(), 2500))) return window.ZELES_CONFIG;
-    } catch (e) { /* fall through */ }
-    var cfg = window.ZELES_CONFIG || {};
-    if (!valid(cfg.rpcUrl)) {
-      try {
-        var base = (document.currentScript && document.currentScript.src || "").replace(/endpoints\.js.*$/, "");
-        apply(await fetchJson(base + "endpoints.json?t=" + Date.now(), 2500));
-      } catch (e) { /* baked-in config stands */ }
-    }
+      base = (document.currentScript && document.currentScript.src || "")
+        .replace(/endpoints\.js.*$/, "");
+    } catch (e) { /* fall through with relative base */ }
+    var stamp = "?t=" + Date.now();
+    var results = await Promise.allSettled([
+      fetchJson(REMOTE + stamp, 2500),
+      fetchJson(base + "endpoints.json" + stamp, 2500),
+    ]);
+    // Shipped copy first, operator-published remote overrides it.
+    if (results[1].status === "fulfilled") apply(results[1].value);
+    if (results[0].status === "fulfilled") apply(results[0].value);
     return window.ZELES_CONFIG || {};
   })();
 })();

@@ -1,11 +1,12 @@
-<h1,h2,h3{font-family:var(--display)}
-!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ZELES Explorer — Testnet</title>
 <meta name="description" content="ZELES Explorer for ZELES Testnet: blocks, transactions, addresses, validators, and contracts.">
+<meta name="theme-color" content="#0B1220">
+<link rel="icon" type="image/png" href="../assets/zeles-logo.png">
 <script>try{var t=localStorage.getItem("zeles.theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <script src="../config.js"></script>
 <script src="../endpoints.js"></script>
@@ -29,7 +30,7 @@
       <a href="../">Home</a>
       <a href="../wallet/">Wallet</a>
       <a href="../wallet/#swap">Swap</a>
-      <a id="nav-faucet" href="http://127.0.0.1:18081/">Faucet</a>
+      <a id="nav-faucet" href="../faucet/">Faucet</a>
       <a href="#/" aria-current="page">Explorer</a>
       <a href="#/validators">Validators</a>
       <button class="theme-btn" id="theme-btn" type="button" aria-label="Toggle color theme" title="Toggle theme">
@@ -69,6 +70,7 @@
   <span class="foot-tag">Post-Quantum. Proof-of-Stake. Built to Last.</span>
   <nav><a href="../">Home</a><a href="../#/docs/overview">Docs</a>
     <a href="../wallet/">Wallet</a><a href="../wallet/#swap">Swap</a>
+    <a href="../faucet/">Faucet</a>
     <a href="#/validators">Validators</a></nav>
 </div></footer>
 <script type="module" src="app.js"></script>

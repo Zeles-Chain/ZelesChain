@@ -319,3 +319,22 @@ header.top .app-nav a:hover{color:#fff;background:rgba(255,255,255,.1)}
 header.top .app-nav a[aria-current="page"]{background:#ff6b00;color:#fff;box-shadow:none}
 header.top .theme-btn{background:transparent;border-color:rgba(255,255,255,.2);color:#cfc9bd}
 @media(max-width:640px){header.top{border-radius:26px;margin:10px 10px 0}.top-inner{padding:0 16px}}
+
+/* cinematic consistency pass: large-radius cards, orange accent,
+   roomier spacing to match Home/Wallet */
+.card,.stat-strip{border-radius:28px}
+.search-band{padding:56px 0 34px}
+main{padding-top:14px}
+header.top img.logo{height:34px;padding:5px 10px;border:1px solid rgba(255,255,255,.16)}
+.badge.pending{background:var(--warn-bg);color:var(--warn-text);
+  border-color:color-mix(in srgb,var(--warn-border) 70%,transparent)}
+.retry-btn{border:none;background:var(--accent-deep);color:#fff;border-radius:999px;
+  padding:10px 22px;font:700 14px var(--sans);cursor:pointer;
+  transition:background .16s ease,transform .16s ease}
+.retry-btn:hover{background:var(--accent-hover);transform:translateY(-1px)}
+.stat .value{white-space:nowrap}
+footer{margin-top:8px}
+@media (max-width:760px){
+  .card,.stat-strip{border-radius:22px}
+  .search-band{padding:36px 0 24px}
+}

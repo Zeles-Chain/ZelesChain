@@ -4,17 +4,33 @@
 const query = new URLSearchParams(location.search);
 await window.ZELES_ENDPOINTS_READY?.catch(() => {});
 const DEPLOY_CONFIG = window.ZELES_CONFIG || {};
-const RPC_URL = (query.get("rpc") || DEPLOY_CONFIG.rpcUrl || localStorage.getItem("zeles.rpcUrl") || "http://127.0.0.1:26657").replace(/\/$/, "");
+const LOCAL_HOST = /^(localhost|127\.|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/
+  .test(location.hostname) || location.hostname === "";
+function storageGet(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function usableRpcUrl(value) {
+  if (!value || typeof value !== "string") return null;
+  let url;
+  try { url = new URL(value); } catch { return null; }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  // A localhost RPC baked into a public deployment can never answer.
+  if (!LOCAL_HOST && /^(localhost|127\.|192\.168\.|10\.)/.test(url.hostname)) return null;
+  return value.replace(/\/+$/, "");
+}
+const RPC_URL = usableRpcUrl(query.get("rpc"))
+  || usableRpcUrl(DEPLOY_CONFIG.rpcUrl)
+  || usableRpcUrl(storageGet("zeles.rpcUrl"))
+  || (LOCAL_HOST ? "http://127.0.0.1:26657" : "");
 const REFRESH_MS = 5_000;
 const PAGE_SIZE = 20;
 
 const app = document.getElementById("app");
+// The Faucet nav always points at the static faucet page on this site.
+// DEPLOY_CONFIG.faucetUrl is the faucet API origin (a tunnel) and must
+// never be used as a page link.
 const faucetNav = document.getElementById("nav-faucet");
-if (faucetNav) {
-  faucetNav.href = DEPLOY_CONFIG.faucetUrl
-    ? `${DEPLOY_CONFIG.faucetUrl.replace(/\/$/, "")}/`
-    : (location.hostname ? `${location.protocol}//${location.hostname}:18081/` : faucetNav.href);
-}
+if (faucetNav) faucetNav.href = "../faucet/";
 document.getElementById("theme-btn")?.addEventListener("click", () => {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = next;
@@ -22,6 +38,10 @@ document.getElementById("theme-btn")?.addEventListener("click", () => {
 });
 
 let refreshTimer = null;
+let routeToken = 0;
+let homeInFlight = false;
+let homeQueuedToken = null;
+const isCurrent = (token) => token === routeToken;
 let sdkIsValidAddress = null;
 import("../sdk/index.js")
   .then((sdk) => { if (typeof sdk.isValidAddress === "function") sdkIsValidAddress = sdk.isValidAddress; })
@@ -64,15 +84,22 @@ function txLink(txId) {
   return `<a href="#/tx/${esc(txId)}" class="mono" title="${esc(txId)}">${esc(short(txId))}</a>${copyBtn(txId)}`;
 }
 function groupThousands(intPart) {
-  return intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const sign = String(intPart).startsWith("-") ? "-" : "";
+  const digits = String(intPart).replace(/^-/, "");
+  return sign + digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+function bigIntOr0(value) {
+  try { return BigInt(value ?? 0); } catch { return 0n; }
 }
 function fmtBase(value) {
   if (value === undefined || value === null || value === "") return "—";
   try {
     const v = BigInt(value);
-    const whole = groupThousands((v / 1_000_000_000n).toString());
-    const frac = (v % 1_000_000_000n).toString().padStart(9, "0").replace(/0+$/, "");
-    return frac ? `${whole}.${frac}` : whole;
+    const sign = v < 0n ? "-" : "";
+    const abs = v < 0n ? -v : v;
+    const whole = groupThousands((abs / 1_000_000_000n).toString());
+    const frac = (abs % 1_000_000_000n).toString().padStart(9, "0").replace(/0+$/, "");
+    return sign + (frac ? `${whole}.${frac}` : whole);
   } catch {
     return String(value);
   }
@@ -96,12 +123,21 @@ function fmtTime(unixSecs) {
 }
 function relTime(unixSecs) {
   if (!unixSecs) return "—";
-  const secs = Math.max(0, Math.floor(Date.now() / 1000) - Number(unixSecs));
-  if (secs < 5) return "just now";
-  if (secs < 60) return `${secs}s ago`;
-  if (secs < 3600) return `${Math.floor(secs / 60)}m ago`;
-  if (secs < 86400) return `${Math.floor(secs / 3600)}h ago`;
-  return `${Math.floor(secs / 86400)}d ago`;
+  const diff = Math.floor(Date.now() / 1000) - Number(unixSecs);
+  if (!Number.isFinite(diff)) return "—";
+  if (diff < 0) {
+    // Future timestamp (e.g. unbonding release): say when, not "just now".
+    const secs = -diff;
+    if (secs < 60) return `in ${secs}s`;
+    if (secs < 3600) return `in ${Math.ceil(secs / 60)}m`;
+    if (secs < 86400) return `in ${Math.ceil(secs / 3600)}h`;
+    return `in ${Math.ceil(secs / 86400)}d`;
+  }
+  if (diff < 5) return "just now";
+  if (diff < 60) return `${diff}s ago`;
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  return `${Math.floor(diff / 86400)}d ago`;
 }
 function ageCell(unixSecs) {
   if (!unixSecs) return "—";
@@ -135,16 +171,33 @@ const ICONS = {
 };
 
 // ---------- RPC ----------
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function rpcGet(path) {
-  let res;
-  try {
-    res = await fetch(`${RPC_URL}${path}`);
-  } catch {
-    throw new Error("Unable to connect to the network. Please try again shortly.");
+  if (!RPC_URL) {
+    throw new Error("Network endpoint is unavailable right now. Please retry in a moment.");
   }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Network request failed. Please try again shortly.");
-  return data;
+  // The tunnel RPC is flaky: time out each attempt at 10s and retry
+  // transient failures (network, timeout, 429, 5xx) with backoff.
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await sleep(attempt === 1 ? 700 : 1600);
+    let res;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 10_000);
+    try {
+      res = await fetch(`${RPC_URL}${path}`, { signal: ctl.signal });
+    } catch {
+      lastError = new Error("Unable to connect to the network. Please try again shortly.");
+      continue;
+    } finally {
+      clearTimeout(timer);
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) return data;
+    lastError = new Error(data.error || "Network request failed. Please try again shortly.");
+    if (res.status !== 429 && res.status < 500) throw lastError;
+  }
+  throw lastError || new Error("Network request failed. Please try again shortly.");
 }
 async function rpcGetOptional(path) {
   try { return await rpcGet(path); } catch { return null; }
@@ -178,17 +231,23 @@ function errorCard(title, err) {
   return `<section class="card error-card reveal">${ICONS.alert}
     <h1 style="font-size:24px">${esc(title)}</h1>
     <p class="error" style="margin:0">${esc(err.message || err)}</p>
-    <p style="margin-top:18px"><a class="view-all" href="#/">Back to explorer home <span class="arr">→</span></a></p></section>`;
+    <p style="margin-top:18px;display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+      <button type="button" class="retry-btn" data-retry>Retry</button>
+      <a class="view-all" href="#/">Back to explorer home <span class="arr">→</span></a></p></section>`;
 }
 function emptyState(title, note = "") {
   return `<div class="empty">${ICONS.empty}<div class="empty-title">${esc(title)}</div>
     ${note ? `<div>${esc(note)}</div>` : ""}</div>`;
 }
-function outcomeBadge(outcome) {
-  if (!outcome) return '<span class="badge success">Final</span>';
-  return outcome.status === "failed"
-    ? '<span class="badge failed">Failed</span>'
-    : '<span class="badge success">Success</span>';
+function outcomeBadge(outcome, { inBlock = false } = {}) {
+  if (!outcome) {
+    return inBlock
+      ? '<span class="badge pending">Unknown</span>'
+      : '<span class="badge pending">Pending</span>';
+  }
+  if (outcome.status === "failed") return '<span class="badge failed">Failed</span>';
+  if (outcome.status === "pending") return '<span class="badge pending">Pending</span>';
+  return '<span class="badge success">Success</span>';
 }
 function txTable(records, { showHeight = true, highlightNew = false } = {}) {
   if (!records.length) return emptyState("No transactions yet.");
@@ -207,7 +266,7 @@ function txTable(records, { showHeight = true, highlightNew = false } = {}) {
         <td>${addrLink(tx.to)}</td>
         <td class="r num">${esc(fmtBase(tx.amount))} ZEL</td>
         <td class="r num">${esc(fmtBase(outcome?.fee_charged ?? tx.fee))} ZEL</td>
-        <td>${outcomeBadge(outcome)}</td>
+        <td>${outcomeBadge(outcome, { inBlock: record.height !== undefined && record.height !== null })}</td>
       </tr>`;
     }).join("")}</tbody></table></div>`;
 }
@@ -234,8 +293,8 @@ function validatorsTable(validators) {
     try { total += BigInt(v.total_stake_base_units ?? 0); } catch { /* ignore */ }
   }
   const sorted = [...validators].sort((a, b) => {
-    const x = BigInt(a.total_stake_base_units ?? 0);
-    const y = BigInt(b.total_stake_base_units ?? 0);
+    const x = bigIntOr0(a.total_stake_base_units);
+    const y = bigIntOr0(b.total_stake_base_units);
     return x === y ? 0 : x > y ? -1 : 1;
   });
   return `<div class="table-scroll"><table>
@@ -265,9 +324,11 @@ function validatorsTable(validators) {
 function pager({ offset, hasMore, base, total = null, count = PAGE_SIZE }) {
   const from = offset + 1;
   const to = offset + count;
-  const range = total !== null
-    ? `Showing ${fmtInt(from)}–${fmtInt(Math.min(to, total))} of ${fmtInt(total)}`
-    : `Showing ${fmtInt(from)}–${fmtInt(to)}`;
+  const range = count === 0
+    ? (total !== null ? `Showing 0 of ${fmtInt(total)}` : "Showing 0")
+    : total !== null
+      ? `Showing ${fmtInt(from)}–${fmtInt(Math.min(to, total))} of ${fmtInt(total)}`
+      : `Showing ${fmtInt(from)}–${fmtInt(to)}`;
   return `<div class="pager">
     <span class="hint num" style="margin:0">${esc(range)}</span>
     <span class="spacer"></span>
@@ -317,7 +378,9 @@ async function loadNetwork() {
   ]);
   return { ...health, validators: validators?.validators };
 }
-async function renderHome() {
+async function renderHome(token = routeToken) {
+  if (homeInFlight) { homeQueuedToken = token; return; }
+  homeInFlight = true;
   try {
     const [network, blocksData, txsData, validatorsData, swapConfig] = await Promise.all([
       loadNetwork(),
@@ -326,8 +389,9 @@ async function renderHome() {
       rpcGetOptional("/validators"),
       loadSwapConfig(),
     ]);
+    if (!isCurrent(token)) return;
     const validators = validatorsData?.validators || network.validators || [];
-    validatorCache = validators;
+    if (Array.isArray(validatorsData?.validators)) validatorCache = validators;
     const active = network.validators_active
       ?? validators.filter((v) => !v.jailed).length;
     const totalValidators = network.validators_total ?? validators.length;
@@ -382,20 +446,35 @@ async function renderHome() {
     prevHeight = height;
     homeMounted = true;
   } catch (err) {
-    if (!homeMounted) app.innerHTML = errorCard("Failed to load network", err);
+    if (isCurrent(token) && !homeMounted) {
+      app.innerHTML = errorCard("Failed to load network", err);
+    }
+  } finally {
+    homeInFlight = false;
+    if (homeQueuedToken !== null && isCurrent(homeQueuedToken)) {
+      const queued = homeQueuedToken;
+      homeQueuedToken = null;
+      renderHome(queued);
+    } else {
+      homeQueuedToken = null;
+    }
   }
 }
 
 // ---------- list pages ----------
-async function renderBlocks(offset) {
+async function renderBlocks(offset, token = routeToken) {
   try {
     const network = await loadNetwork();
     const latest = Number(network.latest_height ?? network.height ?? 0);
+    if (Number.isFinite(latest) && latest >= 0) {
+      offset = Math.min(offset, Math.floor(latest / PAGE_SIZE) * PAGE_SIZE);
+    }
     const before = offset > 0 ? Math.max(0, latest - offset + 1) : null;
     const data = await rpcGet(`/blocks?limit=${PAGE_SIZE}${before !== null ? `&before=${before}` : ""}`);
     const blocks = data.blocks || [];
     const hasMore = blocks.length === PAGE_SIZE
       && Number(blocks[blocks.length - 1]?.height ?? 0) > 0;
+    if (!isCurrent(token)) return;
     app.innerHTML = `
     <div class="page-head reveal">${crumbs([{ label: "Explorer", href: "#/" }, { label: "Blocks" }])}
       <h1>Blocks</h1>
@@ -407,13 +486,14 @@ async function renderBlocks(offset) {
     <section class="card flush reveal reveal-1">${blockTable(blocks)}
       ${pager({ offset, hasMore, base: "#/blocks", count: blocks.length })}</section>`;
   } catch (err) {
-    app.innerHTML = errorCard("Failed to load blocks", err);
+    if (isCurrent(token)) app.innerHTML = errorCard("Failed to load blocks", err);
   }
 }
-async function renderTxs(offset) {
+async function renderTxs(offset, token = routeToken) {
   try {
     const data = await rpcGet(`/txs?limit=${PAGE_SIZE}&offset=${offset}`);
     const txs = data.transactions || [];
+    if (!isCurrent(token)) return;
     app.innerHTML = `
     <div class="page-head reveal">${crumbs([{ label: "Explorer", href: "#/" }, { label: "Transactions" }])}
       <h1>Transactions</h1>
@@ -423,14 +503,21 @@ async function renderTxs(offset) {
     <section class="card flush reveal reveal-1">${txTable(txs)}
       ${pager({ offset, hasMore: Boolean(data.has_more), base: "#/txs", count: txs.length })}</section>`;
   } catch (err) {
-    app.innerHTML = errorCard("Failed to load transactions", err);
+    if (isCurrent(token)) app.innerHTML = errorCard("Failed to load transactions", err);
   }
 }
 
 // ---------- block detail ----------
-async function renderBlock(height) {
+async function renderBlock(height, token = routeToken) {
   try {
-    const block = await rpcGet(`/block/${encodeURIComponent(height)}`);
+    const [block, network] = await Promise.all([
+      rpcGet(`/block/${encodeURIComponent(height)}`),
+      rpcGetOptional("/network"),
+    ]);
+    const latestHeight = Number(network?.latest_height ?? network?.height);
+    const hasNext = Number.isFinite(latestHeight)
+      ? Number(block.height) < latestHeight
+      : true;
     let records = block.tx_records || [];
     if (!records.length && Array.isArray(block.transactions)) {
       records = block.transactions.map((tx, i) => ({
@@ -438,6 +525,7 @@ async function renderBlock(height) {
       }));
     }
     const ts = block.timestamp_unix ?? block.timestamp;
+    if (!isCurrent(token)) return;
     app.innerHTML = `
     <div class="page-head reveal">
       ${crumbs([{ label: "Explorer", href: "#/" }, { label: "Blocks", href: "#/blocks" },
@@ -468,7 +556,9 @@ async function renderBlock(height) {
         ? `<a href="#/block/${Number(block.height) - 1}">← Block ${esc(fmtInt(Number(block.height) - 1))}</a>`
         : '<span class="pager-off" aria-disabled="true">← Previous block</span>'}
       <span class="spacer"></span>
-      <a href="#/block/${Number(block.height) + 1}">Block ${esc(fmtInt(Number(block.height) + 1))} →</a>
+      ${hasNext
+        ? `<a href="#/block/${Number(block.height) + 1}">Block ${esc(fmtInt(Number(block.height) + 1))} →</a>`
+        : ""}
     </div></section>
     <section class="card flush reveal reveal-2" style="margin-top:18px">
       <div class="card-head"><h2>${ICONS.tx}Transactions</h2>
@@ -477,7 +567,7 @@ async function renderBlock(height) {
         : emptyState("No transactions in this block.")}
     </section>`;
   } catch (err) {
-    app.innerHTML = errorCard(`Block ${height} not found`, err);
+    if (isCurrent(token)) app.innerHTML = errorCard(`Block ${height} not found`, err);
   }
 }
 
@@ -495,17 +585,18 @@ function hexToTextMaybe(hex) {
     return null;
   }
 }
-async function renderTx(txId) {
+async function renderTx(txId, token = routeToken) {
   try {
     const record = await rpcGet(`/tx/${encodeURIComponent(txId)}`);
     const tx = record.tx || {};
     const outcome = record.outcome || null;
     const returnText = outcome?.return_value ? hexToTextMaybe(outcome.return_value) : null;
+    if (!isCurrent(token)) return;
     app.innerHTML = `
     <div class="page-head reveal">
       ${crumbs([{ label: "Explorer", href: "#/" }, { label: "Transactions", href: "#/txs" },
         { label: "Transaction" }])}
-      <h1>Transaction ${outcomeBadge(outcome)}</h1>
+      <h1>Transaction ${outcomeBadge(outcome, { inBlock: record.height !== undefined && record.height !== null })}</h1>
       <p class="id">${esc(record.tx_id || txId)} ${copyBtn(record.tx_id || txId)}</p>
       <div class="meta-row">
         <span class="meta-chip">Type <strong>${esc(kindLabel(tx))}</strong></span>
@@ -514,7 +605,7 @@ async function renderTx(txId) {
         <span class="meta-chip">Amount <strong class="num">${esc(fmtBase(tx.amount))} ZEL</strong></span>
       </div></div>
     <section class="card flush reveal reveal-1"><div class="table-scroll"><table class="kv">
-      <tr><th>Status</th><td>${outcomeBadge(outcome)}${outcome?.status ? ` <span class="hint">${esc(outcome.status)}</span>` : ""}</td></tr>
+      <tr><th>Status</th><td>${outcomeBadge(outcome, { inBlock: record.height !== undefined && record.height !== null })}${outcome?.status ? ` <span class="hint">${esc(outcome.status)}</span>` : ""}</td></tr>
       <tr><th>Block</th><td>${record.height !== undefined
         ? `<a class="num" href="#/block/${esc(record.height)}">${esc(fmtInt(record.height))}</a>` : "—"}</td></tr>
       <tr><th>Block hash</th><td class="mono">${record.height !== undefined && record.block_hash
@@ -554,7 +645,7 @@ async function renderTx(txId) {
       </details>
     </section>`;
   } catch (err) {
-    app.innerHTML = errorCard("Transaction not found", err);
+    if (isCurrent(token)) app.innerHTML = errorCard("Transaction not found", err);
   }
 }
 
@@ -581,7 +672,7 @@ function stakingSection(stakingInfo) {
       </tr>`).join("")}</tbody></table></div>` : ""}
   </section>`;
 }
-async function renderAddress(address, offset) {
+async function renderAddress(address, offset, token = routeToken) {
   try {
     const [info, staking, contract, txsData] = await Promise.all([
       rpcGetOptional(`/address/${encodeURIComponent(address)}`),
@@ -597,6 +688,7 @@ async function renderAddress(address, offset) {
     const records = txsData?.transactions || [];
     const total = txsData?.total ?? records.length;
     const hasMore = offset + records.length < total;
+    if (!isCurrent(token)) return;
     app.innerHTML = `
     <div class="page-head reveal">
       ${crumbs([{ label: "Explorer", href: "#/" }, { label: isContract ? "Contract" : "Address" }])}
@@ -633,17 +725,18 @@ async function renderAddress(address, offset) {
       ${pager({ offset, hasMore, base: `#/address/${address}`, total, count: records.length })}
     </section>`;
   } catch (err) {
-    app.innerHTML = errorCard("Address not found", err);
+    if (isCurrent(token)) app.innerHTML = errorCard("Address not found", err);
   }
 }
 
 // ---------- validators ----------
-async function renderValidators() {
+async function renderValidators(token = routeToken) {
   try {
     const data = await rpcGet("/validators");
     const validators = data.validators || [];
-    validatorCache = validators;
+    if (Array.isArray(data.validators)) validatorCache = validators;
     const active = validators.filter((v) => !v.jailed).length;
+    if (!isCurrent(token)) return;
     let totalStake = 0n;
     for (const v of validators) {
       try { totalStake += BigInt(v.total_stake_base_units ?? 0); } catch { /* ignore */ }
@@ -660,10 +753,10 @@ async function renderValidators() {
       </div></div>
     <section class="card flush reveal reveal-1">${validatorsTable(validators)}</section>`;
   } catch (err) {
-    app.innerHTML = errorCard("Failed to load validators", err);
+    if (isCurrent(token)) app.innerHTML = errorCard("Failed to load validators", err);
   }
 }
-async function renderValidator(address) {
+async function renderValidator(address, token = routeToken) {
   try {
     const [data, staking, info, txsData] = await Promise.all([
       rpcGetOptional("/validators"),
@@ -672,7 +765,7 @@ async function renderValidator(address) {
       rpcGetOptional(`/address/${encodeURIComponent(address)}/txs?limit=${PAGE_SIZE}&offset=0`),
     ]);
     const validators = data?.validators || [];
-    validatorCache = validators;
+    if (Array.isArray(data?.validators)) validatorCache = validators;
     const v = validators.find((item) => item.address === address);
     if (!v && !staking?.is_validator) throw new Error("Validator not found.");
     let total = 0n;
@@ -685,6 +778,7 @@ async function renderValidator(address) {
     } catch { /* ignore */ }
     const jailed = v?.jailed ?? staking?.jailed;
     const records = txsData?.transactions || [];
+    if (!isCurrent(token)) return;
     app.innerHTML = `
     <div class="page-head reveal">
       ${crumbs([{ label: "Explorer", href: "#/" }, { label: "Validators", href: "#/validators" },
@@ -722,7 +816,7 @@ async function renderValidator(address) {
       ${records.length ? txTable(records) : emptyState("No transactions for this validator yet.")}
     </section>`;
   } catch (err) {
-    app.innerHTML = errorCard("Validator not found", err);
+    if (isCurrent(token)) app.innerHTML = errorCard("Validator not found", err);
   }
 }
 
@@ -732,47 +826,59 @@ function stopRefresh() {
   refreshTimer = null;
 }
 function markNav(parts) {
+  // Exactly one highlighted item: Validators on validator routes,
+  // Explorer everywhere else in the explorer.
+  const want = (parts[0] === "validators" || parts[0] === "validator")
+    ? "#/validators" : "#/";
   document.querySelectorAll(".app-nav a").forEach((a) => {
-    const isValidators = a.getAttribute("href") === "#/validators";
-    const isExplorer = a.getAttribute("href") === "#/";
-    const current = (parts[0] === "validators" || parts[0] === "validator")
-      ? isValidators : isExplorer;
-    if (current) a.setAttribute("aria-current", "page");
+    if (a.getAttribute("href") === want) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
 }
+function safeDecode(value) {
+  try { return decodeURIComponent(value); } catch { return value; }
+}
+function parseOffset(raw) {
+  const n = Number.parseInt(raw, 10);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  // Snap to a page boundary and clamp to a sane bound.
+  return Math.min(Math.floor(n / PAGE_SIZE) * PAGE_SIZE, 1_000_000);
+}
 function route() {
   stopRefresh();
+  const token = ++routeToken;
   const hash = location.hash.replace(/^#/, "") || "/";
   const [path, queryString] = hash.split("?");
-  const parts = path.split("/").filter(Boolean);
+  const parts = path.split("/").filter(Boolean).map(safeDecode);
   const params = new URLSearchParams(queryString || "");
-  const offset = Math.max(0, Number.parseInt(params.get("offset"), 10) || 0);
+  const offset = parseOffset(params.get("offset"));
   markNav(parts);
   if (parts.length === 0) {
     if (!homeMounted) skeleton(4);
-    renderHome();
+    renderHome(token);
     refreshTimer = setInterval(() => {
-      if (!document.hidden && (location.hash === "" || location.hash === "#/")) renderHome();
+      if (!document.hidden && (location.hash === "" || location.hash === "#/")) {
+        renderHome(token);
+      }
     }, REFRESH_MS);
   } else {
     homeMounted = false;
     homeSignature = null;
     skeleton();
     if (parts[0] === "blocks") {
-      renderBlocks(offset);
+      renderBlocks(offset, token);
     } else if (parts[0] === "txs") {
-      renderTxs(offset);
+      renderTxs(offset, token);
     } else if (parts[0] === "block" && parts[1] !== undefined) {
-      renderBlock(parts[1]);
+      renderBlock(parts[1], token);
     } else if (parts[0] === "tx" && parts[1]) {
-      renderTx(parts[1]);
+      renderTx(parts[1], token);
     } else if (parts[0] === "address" && parts[1]) {
-      renderAddress(decodeURIComponent(parts[1]), offset);
+      renderAddress(parts[1], offset, token);
     } else if (parts[0] === "validators") {
-      renderValidators();
+      renderValidators(token);
     } else if (parts[0] === "validator" && parts[1]) {
-      renderValidator(decodeURIComponent(parts[1]));
+      renderValidator(parts[1], token);
     } else {
       app.innerHTML = errorCard("Page not recognized", new Error("Please check the link you opened."));
     }
@@ -811,9 +917,10 @@ searchForm.addEventListener("submit", async (event) => {
       // Validators get their profile page; everyone else the address page.
       if (!validatorCache) {
         const data = await rpcGetOptional("/validators");
-        validatorCache = data?.validators || [];
+        // Cache only a real response; a failure retries on next search.
+        if (Array.isArray(data?.validators)) validatorCache = data.validators;
       }
-      location.hash = validatorCache.some((v) => v.address === input)
+      location.hash = (validatorCache || []).some((v) => v.address === input)
         ? `#/validator/${input}` : `#/address/${input}`;
     }
   } else {
@@ -822,17 +929,29 @@ searchForm.addEventListener("submit", async (event) => {
 });
 
 document.addEventListener("click", async (event) => {
+  if (event.target.closest("[data-retry]")) {
+    // Re-run discovery too when no usable endpoint was found.
+    if (!RPC_URL) location.reload();
+    else route();
+    return;
+  }
   const btn = event.target.closest("[data-copy]");
   if (!btn) return;
+  if (!btn.dataset.label) btn.dataset.label = btn.textContent;
+  clearTimeout(btn._copyTimer);
+  const reset = () => {
+    btn.textContent = btn.dataset.label;
+    btn.classList.remove("copied");
+  };
   try {
     await navigator.clipboard.writeText(btn.dataset.copy);
-    const old = btn.textContent;
     btn.textContent = "Copied";
     btn.classList.add("copied");
-    setTimeout(() => { btn.textContent = old; btn.classList.remove("copied"); }, 1200);
   } catch {
     btn.textContent = "Copy failed";
+    btn.classList.remove("copied");
   }
+  btn._copyTimer = setTimeout(reset, 1200);
 });
 
 route();
