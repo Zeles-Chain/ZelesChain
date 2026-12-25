@@ -414,6 +414,20 @@ const server = createServer(async (req, res) => {
       res.end(indexHtml);
       return;
     }
+    if (req.method === "GET" && url.pathname === "/assets/zeles-logo.png") {
+      try {
+        const png = readFileSync(join(here, "..", "..", "assets", "branding", "zeles-logo.png"));
+        res.writeHead(200, {
+          "Content-Type": "image/png",
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "public, max-age=86400",
+        });
+        res.end(png);
+      } catch {
+        sendJson(res, 404, { error: "Not found." });
+      }
+      return;
+    }
     if (req.method === "GET" && /^\/icons\/(zel|faucet)\.svg$/.test(url.pathname)) {
       try {
         const svg = readFileSync(join(here, "public", url.pathname), "utf8");
