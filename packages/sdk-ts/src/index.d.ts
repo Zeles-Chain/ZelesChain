@@ -259,4 +259,44 @@ export declare class ZelesClient {
     argsObj?: unknown,
     options?: ContractSendOptions,
   ): Promise<SubmitResult>;
+  poolInfo(amm: string): Promise<any>;
+  quoteSwap(amm: string, zelIn: boolean, amountBaseUnits: string | bigint): Promise<any>;
+  tokenBalance(token: string, address: string): Promise<any>;
+  approveToken(
+    wallet: Wallet,
+    token: string,
+    spender: string,
+    amountBaseUnits: string | bigint,
+    options?: ContractSendOptions,
+  ): Promise<SubmitResult>;
+  swapZelForToken(
+    wallet: Wallet,
+    amm: string,
+    zelInStr: string,
+    minOutBaseUnits: string | bigint,
+    options?: ContractSendOptions & { deadlineHeight?: number },
+  ): Promise<SubmitResult>;
+  swapTokenForZel(
+    wallet: Wallet,
+    amm: string,
+    tokenInBaseUnits: string | bigint,
+    minOutBaseUnits: string | bigint,
+    options?: ContractSendOptions & { deadlineHeight?: number },
+  ): Promise<SubmitResult>;
+  addLiquidity(
+    wallet: Wallet,
+    amm: string,
+    zelInStr: string,
+    tokenInBaseUnits: string | bigint,
+    minLpBaseUnits: string | bigint,
+    options?: ContractSendOptions & { deadlineHeight?: number },
+  ): Promise<SubmitResult>;
+  removeLiquidity(
+    wallet: Wallet,
+    amm: string,
+    lpBaseUnits: string | bigint,
+    minZelBaseUnits: string | bigint,
+    minTokenBaseUnits: string | bigint,
+    options?: ContractSendOptions & { deadlineHeight?: number },
+  ): Promise<SubmitResult>;
 }

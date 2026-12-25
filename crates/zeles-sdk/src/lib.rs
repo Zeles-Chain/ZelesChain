@@ -193,20 +193,31 @@ impl Client {
         amount_base_units: u128,
         fee_base_units: u128,
     ) -> Result<SubmitResult> {
-        let health = self.health()?;
-        let account = self.balance(keypair.address())?;
-        let mut tx = TransferTx::unsigned(
-            health.chain_id,
-            keypair.address(),
-            to,
-            amount_base_units,
-            fee_base_units,
-            account.nonce,
-        );
-        keypair
-            .sign_transfer(&mut tx)
-            .map_err(|error| SdkError(error.to_string()))?;
-        self.submit_and_wait(&tx)
+        // Retry nonce: node RPC dapat tertinggal satu block dari node
+        // tempat transaksi sebelumnya final.
+        for attempt in 0..5 {
+            let health = self.health()?;
+            let account = self.balance(keypair.address())?;
+            let mut tx = TransferTx::unsigned(
+                health.chain_id,
+                keypair.address(),
+                to,
+                amount_base_units,
+                fee_base_units,
+                account.nonce,
+            );
+            keypair
+                .sign_transfer(&mut tx)
+                .map_err(|error| SdkError(error.to_string()))?;
+            match self.submit_and_wait(&tx) {
+                Ok(result) => return Ok(result),
+                Err(error) if attempt < 4 && error.0.contains("nonce") => {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!("loop retry nonce selalu return")
     }
 
     /// Menunggu transaksi final (mode consensus) dengan polling `GET /tx`.
@@ -258,21 +269,30 @@ impl Client {
         amount_base_units: u128,
         fee_base_units: u128,
     ) -> Result<SubmitResult> {
-        let health = self.health()?;
-        let account = self.balance(keypair.address())?;
-        let mut tx = TransferTx::unsigned_kind(
-            kind,
-            health.chain_id,
-            keypair.address(),
-            to,
-            amount_base_units,
-            fee_base_units,
-            account.nonce,
-        );
-        keypair
-            .sign_tx(&mut tx)
-            .map_err(|error| SdkError(error.to_string()))?;
-        self.submit_and_wait(&tx)
+        for attempt in 0..5 {
+            let health = self.health()?;
+            let account = self.balance(keypair.address())?;
+            let mut tx = TransferTx::unsigned_kind(
+                kind,
+                health.chain_id,
+                keypair.address(),
+                to,
+                amount_base_units,
+                fee_base_units,
+                account.nonce,
+            );
+            keypair
+                .sign_tx(&mut tx)
+                .map_err(|error| SdkError(error.to_string()))?;
+            match self.submit_and_wait(&tx) {
+                Ok(result) => return Ok(result),
+                Err(error) if attempt < 4 && error.0.contains("nonce") => {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!("loop retry nonce selalu return")
     }
 
     /// Delegate stake ke validator.
@@ -437,6 +457,180 @@ impl Client {
         })
         .to_string();
         self.request("POST", &format!("/contract/{address}/view"), Some(&body))
+    }
+
+    // ---- Swap AMM (Fase 5) ----
+
+    /// Info pool AMM (`pool_info` view): reserve, total LP, token.
+    pub fn pool_info(&self, amm: &str) -> Result<serde_json::Value> {
+        self.view_contract(amm, "pool_info", b"{}")
+    }
+
+    /// Quote swap: `zel_in` true untuk ZEL→token, false token→ZEL.
+    /// Jumlah dalam base unit.
+    pub fn quote_swap(
+        &self,
+        amm: &str,
+        zel_in: bool,
+        amount_base_units: u128,
+    ) -> Result<serde_json::Value> {
+        let method = if zel_in {
+            "quote_zel_in"
+        } else {
+            "quote_token_in"
+        };
+        let args = serde_json::json!({ "amount": amount_base_units.to_string() }).to_string();
+        self.view_contract(amm, method, args.as_bytes())
+    }
+
+    /// Saldo token ZRC-20 satu alamat (view `balance_of`).
+    pub fn token_balance(&self, token: &str, address: &str) -> Result<serde_json::Value> {
+        let args = serde_json::json!({ "address": address }).to_string();
+        self.view_contract(token, "balance_of", args.as_bytes())
+    }
+
+    /// Approve spender (mis. pool AMM) menarik token ZRC-20.
+    pub fn approve_token(
+        &self,
+        keypair: &KeypairZeles,
+        token: &str,
+        spender: &str,
+        amount_base_units: u128,
+        gas_limit: u64,
+        max_fee_base_units: u128,
+    ) -> Result<SubmitResult> {
+        let args = serde_json::json!({
+            "spender": spender,
+            "amount": amount_base_units.to_string(),
+        })
+        .to_string();
+        self.call_contract(
+            keypair,
+            token,
+            "approve",
+            args.as_bytes(),
+            0,
+            gas_limit,
+            max_fee_base_units,
+        )
+    }
+
+    /// Swap ZEL (dilampirkan) menjadi token pool.
+    #[allow(clippy::too_many_arguments)]
+    pub fn swap_zel_for_token(
+        &self,
+        keypair: &KeypairZeles,
+        amm: &str,
+        zel_in_base_units: u128,
+        min_out_base_units: u128,
+        deadline_height: u64,
+        gas_limit: u64,
+        max_fee_base_units: u128,
+    ) -> Result<SubmitResult> {
+        let args = serde_json::json!({
+            "min_out": min_out_base_units.to_string(),
+            "deadline_height": deadline_height,
+        })
+        .to_string();
+        self.call_contract(
+            keypair,
+            amm,
+            "swap_zel_for_token",
+            args.as_bytes(),
+            zel_in_base_units,
+            gas_limit,
+            max_fee_base_units,
+        )
+    }
+
+    /// Swap token menjadi ZEL. Wajib `approve_token` ke pool lebih dulu.
+    #[allow(clippy::too_many_arguments)]
+    pub fn swap_token_for_zel(
+        &self,
+        keypair: &KeypairZeles,
+        amm: &str,
+        token_in_base_units: u128,
+        min_out_base_units: u128,
+        deadline_height: u64,
+        gas_limit: u64,
+        max_fee_base_units: u128,
+    ) -> Result<SubmitResult> {
+        let args = serde_json::json!({
+            "token_amount": token_in_base_units.to_string(),
+            "min_out": min_out_base_units.to_string(),
+            "deadline_height": deadline_height,
+        })
+        .to_string();
+        self.call_contract(
+            keypair,
+            amm,
+            "swap_token_for_zel",
+            args.as_bytes(),
+            0,
+            gas_limit,
+            max_fee_base_units,
+        )
+    }
+
+    /// Tambah likuiditas: lampirkan ZEL + token (wajib approve dulu).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_liquidity(
+        &self,
+        keypair: &KeypairZeles,
+        amm: &str,
+        zel_in_base_units: u128,
+        token_in_base_units: u128,
+        min_lp_base_units: u128,
+        deadline_height: u64,
+        gas_limit: u64,
+        max_fee_base_units: u128,
+    ) -> Result<SubmitResult> {
+        let args = serde_json::json!({
+            "token_amount": token_in_base_units.to_string(),
+            "min_lp": min_lp_base_units.to_string(),
+            "deadline_height": deadline_height,
+        })
+        .to_string();
+        self.call_contract(
+            keypair,
+            amm,
+            "add_liquidity",
+            args.as_bytes(),
+            zel_in_base_units,
+            gas_limit,
+            max_fee_base_units,
+        )
+    }
+
+    /// Tarik likuiditas sebesar LP yang dimiliki.
+    #[allow(clippy::too_many_arguments)]
+    pub fn remove_liquidity(
+        &self,
+        keypair: &KeypairZeles,
+        amm: &str,
+        lp_base_units: u128,
+        min_zel_base_units: u128,
+        min_token_base_units: u128,
+        deadline_height: u64,
+        gas_limit: u64,
+        max_fee_base_units: u128,
+    ) -> Result<SubmitResult> {
+        let args = serde_json::json!({
+            "lp_amount": lp_base_units.to_string(),
+            "min_zel": min_zel_base_units.to_string(),
+            "min_token": min_token_base_units.to_string(),
+            "deadline_height": deadline_height,
+        })
+        .to_string();
+        self.call_contract(
+            keypair,
+            amm,
+            "remove_liquidity",
+            args.as_bytes(),
+            0,
+            gas_limit,
+            max_fee_base_units,
+        )
     }
 
     /// `POST /evidence` bukti double-sign.

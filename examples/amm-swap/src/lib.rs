@@ -1,0 +1,473 @@
+//! AMM swap ZELES: pool ZEL (native) ⇄ token ZRC-20, constant product.
+//!
+//! Init args JSON: `{"token":"zel..."}` (alamat contract ZRC-20, contoh
+//! ZUSD). Method:
+//! - `pool_info` (view): token, reserve, total LP, fee.
+//! - `quote_zel_in` / `quote_token_in` (view): `{"amount":"..."}` →
+//!   estimasi output setelah fee 0,3%.
+//! - `lp_balance` (view): `{"address":"zel..."}` (default pemanggil).
+//! - `add_liquidity`: lampirkan ZEL + args
+//!   `{"token_amount":"...","min_lp":"...","deadline_height":N}`.
+//!   Pemanggil wajib `approve` contract ini di token lebih dulu.
+//! - `remove_liquidity`: `{"lp_amount":"...","min_zel":"...",
+//!   "min_token":"...","deadline_height":N}`.
+//! - `swap_zel_for_token`: lampirkan ZEL + `{"min_out":"...",
+//!   "deadline_height":N}`.
+//! - `swap_token_for_zel`: `{"token_amount":"...","min_out":"...",
+//!   "deadline_height":N}` (wajib approve lebih dulu).
+//!
+//! Jumlah adalah string u128 base unit. Fee swap 0,3% tinggal di pool
+//! untuk penyedia likuiditas. Pembulatan selalu menguntungkan pool.
+//! Token fee-on-transfer/rebasing tidak didukung: jumlah yang ditarik
+//! diasumsikan diterima penuh (standar ZRC-20 ZELES).
+//!
+//! Keamanan: reserve/LP diperbarui sebelum panggilan eksternal
+//! (checks-effects-interactions), ada kunci reentrancy lokal, dan
+//! runtime melarang memanggil contract yang sedang di call stack.
+//! Kegagalan panggilan token me-revert seluruh transaksi.
+
+use zeles_contract as z;
+
+pub const FEE_BPS: u128 = 30;
+const MINIMUM_LIQUIDITY: u128 = 1_000;
+
+// ---------- matematika 256-bit minimal (amount sampai ~1e18) ----------
+
+/// Perkalian u128×u128 → [u64;4] little-endian.
+fn mul256(a: u128, b: u128) -> [u64; 4] {
+    let a = [a as u64, (a >> 64) as u64];
+    let b = [b as u64, (b >> 64) as u64];
+    let mut out = [0u64; 4];
+    for (i, &ai) in a.iter().enumerate() {
+        let mut carry: u128 = 0;
+        for (j, &bj) in b.iter().enumerate() {
+            let cur = out[i + j] as u128 + ai as u128 * bj as u128 + carry;
+            out[i + j] = cur as u64;
+            carry = cur >> 64;
+        }
+        out[i + 2] = (out[i + 2] as u128 + carry) as u64;
+    }
+    out
+}
+
+fn cmp256(a: &[u64; 4], b: &[u64; 4]) -> core::cmp::Ordering {
+    for i in (0..4).rev() {
+        match a[i].cmp(&b[i]) {
+            core::cmp::Ordering::Equal => continue,
+            other => return other,
+        }
+    }
+    core::cmp::Ordering::Equal
+}
+
+/// floor(a*b/c) dengan intermediate 256-bit; None bila c=0 atau hasil
+/// tidak muat u128.
+pub fn mul_div(a: u128, b: u128, c: u128) -> Option<u128> {
+    if c == 0 {
+        return None;
+    }
+    let product = mul256(a, b);
+    // Pembagian panjang bitwise 256/128.
+    let mut quotient = [0u64; 4];
+    let mut remainder: u128 = 0;
+    for i in (0..256).rev() {
+        let bit = (product[i / 64] >> (i % 64)) & 1;
+        let overflow = remainder >> 127;
+        remainder = (remainder << 1) | bit as u128;
+        if overflow == 1 || remainder >= c {
+            remainder = remainder.wrapping_sub(c);
+            quotient[i / 64] |= 1 << (i % 64);
+        }
+    }
+    if quotient[2] != 0 || quotient[3] != 0 {
+        return None;
+    }
+    Some(quotient[0] as u128 | ((quotient[1] as u128) << 64))
+}
+
+/// floor(sqrt(a*b)) dengan intermediate 256-bit.
+pub fn sqrt_mul(a: u128, b: u128) -> u128 {
+    let product = mul256(a, b);
+    let (mut lo, mut hi) = (0u128, u128::MAX);
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        if cmp256(&mul256(mid, mid), &product) != core::cmp::Ordering::Greater {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    lo
+}
+
+/// Output constant-product setelah fee 0,3%; pembulatan ke bawah
+/// (menguntungkan pool).
+pub fn quote_out(amount_in: u128, reserve_in: u128, reserve_out: u128) -> Option<u128> {
+    if amount_in == 0 || reserve_in == 0 || reserve_out == 0 {
+        return None;
+    }
+    let in_with_fee = amount_in.checked_mul(10_000 - FEE_BPS)?;
+    let denominator = reserve_in.checked_mul(10_000)?.checked_add(in_with_fee)?;
+    mul_div(in_with_fee, reserve_out, denominator)
+}
+
+// ---------- helper args/storage ----------
+
+fn parse_args(bytes: &[u8]) -> Result<serde_json::Value, String> {
+    if bytes.is_empty() {
+        return Ok(serde_json::json!({}));
+    }
+    serde_json::from_slice(bytes).map_err(|e| format!("args JSON tidak valid: {e}"))
+}
+
+fn amount_arg(args: &serde_json::Value, field: &str) -> Result<u128, String> {
+    match args.get(field) {
+        Some(serde_json::Value::String(text)) => text
+            .parse::<u128>()
+            .map_err(|_| format!("{field} bukan jumlah u128 yang valid")),
+        Some(serde_json::Value::Number(number)) => number
+            .as_u64()
+            .map(u128::from)
+            .ok_or_else(|| format!("{field} bukan jumlah yang valid")),
+        _ => Err(format!("{field} wajib diisi sebagai string jumlah")),
+    }
+}
+
+fn optional_amount(args: &serde_json::Value, field: &str) -> u128 {
+    amount_arg(args, field).unwrap_or(0)
+}
+
+fn check_deadline(args: &serde_json::Value) -> Result<(), String> {
+    let deadline = args
+        .get("deadline_height")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    if deadline != 0 && z::block_height() > deadline {
+        return Err(format!(
+            "transaksi kedaluwarsa: height {} melewati deadline {deadline}",
+            z::block_height()
+        ));
+    }
+    Ok(())
+}
+
+fn token() -> String {
+    z::storage_get_string(b"token").unwrap_or_default()
+}
+fn reserve_zel() -> u128 {
+    z::storage_get_u128(b"reserve_zel")
+}
+fn reserve_token() -> u128 {
+    z::storage_get_u128(b"reserve_token")
+}
+fn total_lp() -> u128 {
+    z::storage_get_u128(b"total_lp")
+}
+fn lp_key(address: &str) -> Vec<u8> {
+    format!("lp:{address}").into_bytes()
+}
+fn lp_balance_of(address: &str) -> u128 {
+    z::storage_get_u128(&lp_key(address))
+}
+
+fn enter() -> Result<(), String> {
+    if z::storage_get_u64(b"locked") != 0 {
+        return Err("pool sedang terkunci (reentrancy)".into());
+    }
+    z::storage_set_u64(b"locked", 1);
+    Ok(())
+}
+fn exit() {
+    z::storage_set_u64(b"locked", 0);
+}
+
+/// Menarik token dari pengguna lewat allowance ZRC-20.
+fn pull_token(from: &str, amount: u128) -> Result<(), String> {
+    let args = format!(
+        "{{\"from\":\"{from}\",\"to\":\"{}\",\"amount\":\"{amount}\"}}",
+        z::contract_address()
+    );
+    z::call_contract_json(&token(), "transfer_from", &args, 0)
+        .map_err(|e| format!("menarik token gagal (sudah approve pool?): {e}"))?;
+    Ok(())
+}
+
+fn push_token(to: &str, amount: u128) -> Result<(), String> {
+    let args = format!("{{\"to\":\"{to}\",\"amount\":\"{amount}\"}}");
+    z::call_contract_json(&token(), "transfer", &args, 0)
+        .map_err(|e| format!("mengirim token gagal: {e}"))?;
+    Ok(())
+}
+
+fn pool_json() -> String {
+    format!(
+        "{{\"token\":\"{}\",\"token_symbol\":\"{}\",\"reserve_zel\":\"{}\",\"reserve_token\":\"{}\",\"total_lp\":\"{}\",\"fee_bps\":{}}}",
+        token(),
+        z::storage_get_string(b"token_symbol").unwrap_or_default(),
+        reserve_zel(),
+        reserve_token(),
+        total_lp(),
+        FEE_BPS
+    )
+}
+
+// ---------- entry points ----------
+
+fn init() -> Result<(), String> {
+    let args = parse_args(&z::input())?;
+    let token_addr = args
+        .get("token")
+        .and_then(|v| v.as_str())
+        .ok_or("token wajib diisi")?
+        .to_string();
+    if token_addr.len() != 71 || !token_addr.starts_with("zel") {
+        return Err(format!("alamat token tidak valid: {token_addr}"));
+    }
+    // Pastikan token benar contract ZRC-20 yang menjawab metadata.
+    let metadata = z::call_contract_json(&token_addr, "metadata", "{}", 0)
+        .map_err(|e| format!("token tidak menjawab metadata ZRC-20: {e}"))?;
+    let symbol = serde_json::from_str::<serde_json::Value>(&metadata)
+        .ok()
+        .and_then(|v| v.get("symbol").and_then(|s| s.as_str()).map(String::from))
+        .unwrap_or_else(|| "TOKEN".to_string());
+    z::storage_set_string(b"token", &token_addr);
+    z::storage_set_string(b"token_symbol", &symbol);
+    z::storage_set_string(b"owner", &z::caller());
+    z::event_json(&format!(
+        "{{\"event\":\"PoolCreated\",\"token\":\"{token_addr}\",\"symbol\":\"{symbol}\"}}"
+    ));
+    z::result_json(&pool_json());
+    Ok(())
+}
+
+fn add_liquidity(args: &serde_json::Value) -> Result<(), String> {
+    check_deadline(args)?;
+    let zel_in = z::attached_value();
+    let token_in = amount_arg(args, "token_amount")?;
+    if zel_in == 0 || token_in == 0 {
+        return Err("likuiditas ZEL dan token harus lebih dari 0".into());
+    }
+    let (rz, rt, total) = (reserve_zel(), reserve_token(), total_lp());
+    let lp_minted = if total == 0 {
+        let lp = sqrt_mul(zel_in, token_in);
+        if lp <= MINIMUM_LIQUIDITY {
+            return Err("likuiditas awal terlalu kecil".into());
+        }
+        // MINIMUM_LIQUIDITY terkunci selamanya agar pool tidak pernah
+        // kosong total dan harga awal tidak mudah dimanipulasi.
+        z::storage_set_u128(&lp_key("locked"), MINIMUM_LIQUIDITY);
+        lp - MINIMUM_LIQUIDITY
+    } else {
+        let by_zel = mul_div(zel_in, total, rz).ok_or("perhitungan LP overflow")?;
+        let by_token = mul_div(token_in, total, rt).ok_or("perhitungan LP overflow")?;
+        by_zel.min(by_token)
+    };
+    if lp_minted == 0 {
+        return Err("likuiditas terlalu kecil untuk mencetak LP".into());
+    }
+    let min_lp = optional_amount(args, "min_lp");
+    if lp_minted < min_lp {
+        return Err(format!(
+            "LP diterima {lp_minted} di bawah minimum {min_lp} (slippage)"
+        ));
+    }
+    let caller = z::caller();
+    // Effects sebelum interaksi eksternal.
+    z::storage_set_u128(b"reserve_zel", rz + zel_in);
+    z::storage_set_u128(b"reserve_token", rt + token_in);
+    z::storage_set_u128(
+        b"total_lp",
+        total + lp_minted + if total == 0 { MINIMUM_LIQUIDITY } else { 0 },
+    );
+    z::storage_set_u128(&lp_key(&caller), lp_balance_of(&caller) + lp_minted);
+    pull_token(&caller, token_in)?;
+    z::event_json(&format!(
+        "{{\"event\":\"AddLiquidity\",\"provider\":\"{caller}\",\"zel\":\"{zel_in}\",\"token\":\"{token_in}\",\"lp\":\"{lp_minted}\"}}"
+    ));
+    z::result_json(&format!(
+        "{{\"lp_minted\":\"{lp_minted}\",\"pool\":{}}}",
+        pool_json()
+    ));
+    Ok(())
+}
+
+fn remove_liquidity(args: &serde_json::Value) -> Result<(), String> {
+    check_deadline(args)?;
+    let lp_amount = amount_arg(args, "lp_amount")?;
+    let caller = z::caller();
+    if lp_amount == 0 || lp_balance_of(&caller) < lp_amount {
+        return Err("saldo LP tidak cukup".into());
+    }
+    let (rz, rt, total) = (reserve_zel(), reserve_token(), total_lp());
+    let zel_out = mul_div(lp_amount, rz, total).ok_or("perhitungan LP overflow")?;
+    let token_out = mul_div(lp_amount, rt, total).ok_or("perhitungan LP overflow")?;
+    if zel_out < optional_amount(args, "min_zel") || token_out < optional_amount(args, "min_token")
+    {
+        return Err("hasil di bawah minimum (slippage)".into());
+    }
+    if zel_out == 0 || token_out == 0 {
+        return Err("likuiditas yang ditarik terlalu kecil".into());
+    }
+    z::storage_set_u128(&lp_key(&caller), lp_balance_of(&caller) - lp_amount);
+    z::storage_set_u128(b"total_lp", total - lp_amount);
+    z::storage_set_u128(b"reserve_zel", rz - zel_out);
+    z::storage_set_u128(b"reserve_token", rt - token_out);
+    if !z::transfer(&caller, zel_out) {
+        return Err("transfer ZEL dari pool gagal".into());
+    }
+    push_token(&caller, token_out)?;
+    z::event_json(&format!(
+        "{{\"event\":\"RemoveLiquidity\",\"provider\":\"{caller}\",\"zel\":\"{zel_out}\",\"token\":\"{token_out}\",\"lp\":\"{lp_amount}\"}}"
+    ));
+    z::result_json(&format!(
+        "{{\"zel_out\":\"{zel_out}\",\"token_out\":\"{token_out}\",\"pool\":{}}}",
+        pool_json()
+    ));
+    Ok(())
+}
+
+fn swap_zel_for_token(args: &serde_json::Value) -> Result<(), String> {
+    check_deadline(args)?;
+    let zel_in = z::attached_value();
+    let (rz, rt) = (reserve_zel(), reserve_token());
+    let token_out = quote_out(zel_in, rz, rt).ok_or("pool belum punya likuiditas")?;
+    if token_out == 0 || token_out >= rt {
+        return Err("jumlah swap terlalu kecil atau melebihi reserve".into());
+    }
+    if token_out < optional_amount(args, "min_out") {
+        return Err(format!("output {token_out} di bawah minimum (slippage)"));
+    }
+    let caller = z::caller();
+    z::storage_set_u128(b"reserve_zel", rz + zel_in);
+    z::storage_set_u128(b"reserve_token", rt - token_out);
+    push_token(&caller, token_out)?;
+    z::event_json(&format!(
+        "{{\"event\":\"Swap\",\"trader\":\"{caller}\",\"zel_in\":\"{zel_in}\",\"token_out\":\"{token_out}\"}}"
+    ));
+    z::result_json(&format!(
+        "{{\"token_out\":\"{token_out}\",\"pool\":{}}}",
+        pool_json()
+    ));
+    Ok(())
+}
+
+fn swap_token_for_zel(args: &serde_json::Value) -> Result<(), String> {
+    check_deadline(args)?;
+    let token_in = amount_arg(args, "token_amount")?;
+    let (rz, rt) = (reserve_zel(), reserve_token());
+    let zel_out = quote_out(token_in, rt, rz).ok_or("pool belum punya likuiditas")?;
+    if zel_out == 0 || zel_out >= rz {
+        return Err("jumlah swap terlalu kecil atau melebihi reserve".into());
+    }
+    if zel_out < optional_amount(args, "min_out") {
+        return Err(format!("output {zel_out} di bawah minimum (slippage)"));
+    }
+    let caller = z::caller();
+    z::storage_set_u128(b"reserve_token", rt + token_in);
+    z::storage_set_u128(b"reserve_zel", rz - zel_out);
+    pull_token(&caller, token_in)?;
+    if !z::transfer(&caller, zel_out) {
+        return Err("transfer ZEL dari pool gagal".into());
+    }
+    z::event_json(&format!(
+        "{{\"event\":\"Swap\",\"trader\":\"{caller}\",\"token_in\":\"{token_in}\",\"zel_out\":\"{zel_out}\"}}"
+    ));
+    z::result_json(&format!(
+        "{{\"zel_out\":\"{zel_out}\",\"pool\":{}}}",
+        pool_json()
+    ));
+    Ok(())
+}
+
+fn call() -> Result<(), String> {
+    let (method, args_bytes) = z::method_and_args();
+    let args = parse_args(&args_bytes)?;
+    match method.as_str() {
+        "pool_info" => {
+            z::result_json(&pool_json());
+            Ok(())
+        }
+        "quote_zel_in" => {
+            let amount = amount_arg(&args, "amount")?;
+            let out = quote_out(amount, reserve_zel(), reserve_token()).unwrap_or(0);
+            z::result_json(&format!(
+                "{{\"amount_in\":\"{amount}\",\"amount_out\":\"{out}\"}}"
+            ));
+            Ok(())
+        }
+        "quote_token_in" => {
+            let amount = amount_arg(&args, "amount")?;
+            let out = quote_out(amount, reserve_token(), reserve_zel()).unwrap_or(0);
+            z::result_json(&format!(
+                "{{\"amount_in\":\"{amount}\",\"amount_out\":\"{out}\"}}"
+            ));
+            Ok(())
+        }
+        "lp_balance" => {
+            let address = args
+                .get("address")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+                .unwrap_or_else(z::caller);
+            z::result_json(&format!(
+                "{{\"address\":\"{address}\",\"lp_balance\":\"{}\"}}",
+                lp_balance_of(&address)
+            ));
+            Ok(())
+        }
+        "add_liquidity" | "remove_liquidity" | "swap_zel_for_token" | "swap_token_for_zel" => {
+            enter()?;
+            let result = match method.as_str() {
+                "add_liquidity" => add_liquidity(&args),
+                "remove_liquidity" => remove_liquidity(&args),
+                "swap_zel_for_token" => swap_zel_for_token(&args),
+                _ => swap_token_for_zel(&args),
+            };
+            // Bila result Err, transaksi revert dan kunci ikut rollback.
+            exit();
+            result
+        }
+        other => Err(format!("method tidak dikenal: {other}")),
+    }
+}
+
+z::export_contract!(init = init, call = call);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mul_div_handles_large_amounts() {
+        // 1 miliar ZEL dalam base unit = 1e18; produknya melewati u128.
+        assert_eq!(
+            mul_div(1_000_000_000_000_000_000, 997, 1000),
+            Some(997_000_000_000_000_000)
+        );
+        assert_eq!(mul_div(u128::MAX, 2, 2), Some(u128::MAX));
+        assert_eq!(mul_div(7, 3, 2), Some(10));
+        assert_eq!(mul_div(1, 1, 0), None);
+    }
+
+    #[test]
+    fn sqrt_mul_is_floor() {
+        assert_eq!(sqrt_mul(100_000, 100_000), 100_000);
+        assert_eq!(sqrt_mul(2, 2), 2);
+        assert_eq!(sqrt_mul(3, 3), 3);
+        assert_eq!(
+            sqrt_mul(1_000_000_000_000_000_000, 1_000_000_000_000_000_000),
+            1_000_000_000_000_000_000
+        );
+    }
+
+    #[test]
+    fn quote_charges_fee_and_favors_pool() {
+        // Pool 1000/1000, masuk 100: output < 100 karena fee + price impact.
+        let out = quote_out(100, 1000, 1000).unwrap();
+        assert_eq!(out, 90);
+        // k tidak menurun setelah swap.
+        assert!((1000 + 100) * (1000 - out) >= 1000 * 1000);
+        assert_eq!(quote_out(0, 1000, 1000), None);
+        assert_eq!(quote_out(100, 0, 1000), None);
+    }
+}

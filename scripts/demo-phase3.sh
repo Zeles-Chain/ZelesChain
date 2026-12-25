@@ -79,7 +79,7 @@ start_validator() {
   ./target/debug/zeles-node run --data-dir "${WORK}/data${index}" \
     --listen "127.0.0.1:$((RPC_BASE + index))" \
     --p2p-listen "$(p2p "${index}")" --peers "${peers}" \
-    --validator-key "${WORK}/v${index}.sk" \
+    --validator-key "${WORK}/v${index}.sk" --allowed-peers "${ADDR_FULL}" \
     --block-time-ms 700 --round-timeout-ms 5000 \
     >"${WORK}/node${index}.log" 2>&1 &
   PIDS+=($!)
@@ -108,6 +108,7 @@ for i in 1 2 3 4; do
 done
 ADDR_USER="$(./target/debug/zeles key new "${WORK}/user.sk" | awk '/^Alamat:/ {print $2}')"
 ADDR_OTHER="$(./target/debug/zeles key new "${WORK}/other.sk" | awk '/^Alamat:/ {print $2}')"
+ADDR_FULL="$(./target/debug/zeles key new "${WORK}/full.sk" | awk '/^Alamat:/ {print $2}')"
 echo "user:  ${ADDR_USER}"
 echo "other: ${ADDR_OTHER}"
 
@@ -279,7 +280,7 @@ echo "== Full node baru sync, state contract ikut =="
   --genesis "${WORK}/genesis.json" >/dev/null
 ./target/debug/zeles-node run --data-dir "${WORK}/data5" \
   --listen "127.0.0.1:$((RPC_BASE + 5))" \
-  --p2p-listen "$(p2p 5)" --peers "$(p2p 1),$(p2p 2)" \
+  --p2p-listen "$(p2p 5)" --peers "$(p2p 1),$(p2p 2)" --node-key "${WORK}/full.sk" \
   --block-time-ms 700 --round-timeout-ms 5000 \
   >"${WORK}/node5.log" 2>&1 &
 PIDS+=($!)

@@ -74,6 +74,11 @@
       <input id="address" type="text" autocomplete="off" spellcheck="false"
              placeholder="zel…" required>
       <p id="address-hint" class="hint"></p>
+      <div id="invite-row" hidden>
+        <label for="invite-code">Kode undangan developer (opsional)</label>
+        <input id="invite-code" type="text" autocomplete="off" spellcheck="false"
+               placeholder="Isi bila Anda punya kode undangan">
+      </div>
       <div id="turnstile-box"></div>
       <button id="claim-btn" type="submit">Klaim ZEL</button>
     </form>
@@ -135,6 +140,7 @@
     }).then(function (r) {
       var d = r.data;
       captchaEnabled = Boolean(d.captcha_enabled);
+      document.getElementById("invite-row").hidden = !d.dev_mode_enabled;
       if (captchaEnabled && d.turnstile_site_key) loadTurnstile(d.turnstile_site_key);
       var rows = "";
       if (d.chain_id) rows += "<tr><th>Chain</th><td>" + esc(d.chain_id) + "</td></tr>";
@@ -144,6 +150,7 @@
         esc(fmtCooldown(d.cooldown_secs)) + " (per alamat &amp; IP)</td></tr>";
       rows += "<tr><th>Batas saldo penerima</th><td>maks " + esc(d.max_balance_zel) + " ZEL</td></tr>";
       rows += "<tr><th>Sisa budget hari ini</th><td>" + esc(d.daily_remaining_zel) + " ZEL</td></tr>";
+      if (d.dev_mode_enabled) rows += "<tr><th>Klaim developer</th><td>" + esc(d.dev_amount_zel) + " ZEL (allowlist/kode undangan)</td></tr>";
       rows += "<tr><th>Captcha</th><td>" + (captchaEnabled ? "Aktif" : "Nonaktif") + "</td></tr>";
       statusEl.innerHTML = (r.ok ? "" :
         "<p class='error'>" + esc(d.error || "Layanan faucet sedang tidak tersedia. Coba lagi sebentar.") + "</p>") +
@@ -169,6 +176,8 @@
       return;
     }
     var payload = { address: address };
+    var inviteCode = document.getElementById("invite-code").value.trim();
+    if (inviteCode) payload.invite_code = inviteCode;
     if (captchaEnabled) {
       var token = window.turnstile && window.turnstile.getResponse();
       if (!token) {

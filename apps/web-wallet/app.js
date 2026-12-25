@@ -231,9 +231,10 @@ function switchTab(name) {
   for (const btn of document.querySelectorAll("nav.tabs button")) {
     btn.setAttribute("aria-selected", btn.dataset.tab === name ? "true" : "false");
   }
-  for (const tab of ["kirim", "terima", "staking", "contract", "riwayat", "pengaturan"]) {
+  for (const tab of ["kirim", "terima", "swap", "staking", "contract", "riwayat", "pengaturan"]) {
     $(`tab-${tab}`).classList.toggle("hidden", tab !== name);
   }
+  if (name === "swap") loadSwap();
   if (name === "staking") { loadValidators(); loadMyStaking(); }
   if (name === "riwayat") loadHistory();
 }
@@ -720,6 +721,255 @@ $("btn-deploy-confirm").addEventListener("click", async () => {
   }
 });
 
+// --- Swap (AMM ZEL ⇄ ZUSD) ---
+let swapConfig = null; // { amm, token, symbol } dari ../swap-config.json
+let poolState = null; // { reserveZel, reserveToken, totalLp, symbol } BigInt
+
+async function loadSwapConfig() {
+  if (swapConfig) return swapConfig;
+  let fileConfig = {};
+  try {
+    const res = await fetch("../swap-config.json", { cache: "no-store" });
+    if (res.ok) fileConfig = await res.json();
+  } catch { /* konfigurasi file opsional; pengaturan manual tetap bisa */ }
+  swapConfig = {
+    amm: configValue("amm", "zeles.ammAddress", fileConfig.amm || ""),
+    token: configValue("token", "zeles.tokenAddress", fileConfig.token || ""),
+    symbol: fileConfig.symbol || "ZUSD",
+  };
+  return swapConfig;
+}
+
+function parseBaseUnits(text, label) {
+  const trimmed = String(text).trim();
+  if (!trimmed) throw new Error(`${label} wajib diisi.`);
+  return BigInt(sdk.parseZelAmount(trimmed)); // 9 desimal untuk ZEL dan ZUSD
+}
+
+function slippageBps() {
+  const pct = Number.parseFloat($("swap-slippage").value);
+  if (!Number.isFinite(pct) || pct < 0 || pct > 50) {
+    throw new Error("Toleransi slippage harus 0–50%.");
+  }
+  return BigInt(Math.round(pct * 100));
+}
+
+function quoteOut(amountIn, reserveIn, reserveOut) {
+  if (amountIn <= 0n || reserveIn <= 0n || reserveOut <= 0n) return 0n;
+  const inWithFee = amountIn * 9970n;
+  return (inWithFee * reserveOut) / (reserveIn * 10000n + inWithFee);
+}
+
+function updateSwapEstimate() {
+  const el = $("swap-estimate");
+  if (!poolState) {
+    el.textContent = "Pool belum termuat.";
+    return;
+  }
+  let amountIn;
+  try {
+    amountIn = parseBaseUnits($("swap-amount").value || "0", "Jumlah");
+  } catch {
+    el.textContent = "Isi jumlah yang valid untuk melihat estimasi.";
+    return;
+  }
+  if (amountIn <= 0n) {
+    el.textContent = "Estimasi terima akan tampil di sini.";
+    return;
+  }
+  const zelIn = $("swap-direction").value === "zel-to-token";
+  const reserveIn = zelIn ? poolState.reserveZel : poolState.reserveToken;
+  const reserveOut = zelIn ? poolState.reserveToken : poolState.reserveZel;
+  const out = quoteOut(amountIn, reserveIn, reserveOut);
+  const spot = Number(reserveOut) / Number(reserveIn);
+  const effective = Number(out) / Number(amountIn);
+  const impact = spot > 0 ? Math.max(0, (1 - effective / spot) * 100) : 0;
+  const inSymbol = zelIn ? "ZEL" : poolState.symbol;
+  const outSymbol = zelIn ? poolState.symbol : "ZEL";
+  el.textContent =
+    `Estimasi terima: ${fmtBase(out)} ${outSymbol} · ` +
+    `harga 1 ${inSymbol} ≈ ${spot.toPrecision(6)} ${outSymbol} · ` +
+    `price impact ${impact.toFixed(2)}% · fee pool 0,3%`;
+}
+
+async function loadSwap() {
+  if (!session || !client) return;
+  try {
+    const config = await loadSwapConfig();
+    $("set-amm").value = config.amm;
+    $("set-token").value = config.token;
+    if (!sdk.isValidAddress(config.amm) || !sdk.isValidAddress(config.token)) {
+      setText("swap-pool-info",
+        "Pool Swap belum terkonfigurasi di jaringan ini. Isi alamat contract pool dan token di Pengaturan.");
+      return;
+    }
+    const [pool, zelBalance, tokenBalance, lp] = await Promise.all([
+      client.poolInfo(config.amm),
+      client.balance(session.wallet.address),
+      client.tokenBalance(config.token, session.wallet.address),
+      client.viewContract(config.amm, "lp_balance", { address: session.wallet.address }),
+    ]);
+    const info = pool.return_json;
+    if (!info) throw new Error("pool tidak menjawab");
+    poolState = {
+      reserveZel: BigInt(info.reserve_zel),
+      reserveToken: BigInt(info.reserve_token),
+      totalLp: BigInt(info.total_lp),
+      symbol: info.token_symbol || config.symbol,
+    };
+    setText("swap-token-symbol", poolState.symbol);
+    setText("swap-pool-info",
+      `Pool ${shortAddr(config.amm)} · reserve ${fmtBase(poolState.reserveZel)} ZEL / ` +
+      `${fmtBase(poolState.reserveToken)} ${poolState.symbol} · fee swap 0,3%`);
+    setText("swap-bal-zel", zelBalance.balance_zel ?? fmtBase(zelBalance.balance_base_units));
+    setText("swap-bal-token", fmtBase(tokenBalance.return_json?.balance ?? "0"));
+    setText("swap-bal-lp", fmtBase(lp.return_json?.lp_balance ?? "0"));
+    setText("swap-error", "");
+    updateSwapEstimate();
+  } catch (err) {
+    setText("swap-error", `Gagal memuat pool: ${errorMessage(err)}`);
+  }
+}
+
+function ensureOutcomeSuccess(result, label) {
+  if (result?.outcome?.status === "failed") {
+    throw new Error(`${label} gagal di chain: ${result.outcome.error || "revert"}`);
+  }
+  return result;
+}
+
+async function swapDeadline() {
+  const health = await client.health();
+  return (health.latest_height ?? 0) + 100;
+}
+
+$("btn-swap-refresh").addEventListener("click", loadSwap);
+$("swap-direction").addEventListener("change", updateSwapEstimate);
+$("swap-amount").addEventListener("input", updateSwapEstimate);
+$("swap-slippage").addEventListener("input", updateSwapEstimate);
+$("btn-swap").addEventListener("click", async () => {
+  const btn = $("btn-swap");
+  btn.disabled = true;
+  setText("swap-result", "");
+  setText("swap-error", "");
+  try {
+    if (!poolState) await loadSwap();
+    if (!poolState) throw new Error("Pool belum termuat.");
+    const config = await loadSwapConfig();
+    const zelIn = $("swap-direction").value === "zel-to-token";
+    const amountIn = parseBaseUnits($("swap-amount").value, "Jumlah");
+    if (amountIn <= 0n) throw new Error("Jumlah harus lebih dari 0.");
+    const reserveIn = zelIn ? poolState.reserveZel : poolState.reserveToken;
+    const reserveOut = zelIn ? poolState.reserveToken : poolState.reserveZel;
+    const estimated = quoteOut(amountIn, reserveIn, reserveOut);
+    if (estimated <= 0n) throw new Error("Jumlah terlalu kecil untuk pool ini.");
+    const minOut = (estimated * (10000n - slippageBps())) / 10000n;
+    const deadlineHeight = await swapDeadline();
+    let result;
+    if (zelIn) {
+      result = await client.swapZelForToken(
+        session.wallet, config.amm, $("swap-amount").value.trim(), minOut,
+        { deadlineHeight },
+      );
+    } else {
+      setText("swap-result", "Menyetujui pool menarik token…");
+      ensureOutcomeSuccess(
+        await client.approveToken(session.wallet, config.token, config.amm, amountIn),
+        "Approve",
+      );
+      result = await client.swapTokenForZel(
+        session.wallet, config.amm, amountIn, minOut, { deadlineHeight },
+      );
+    }
+    ensureOutcomeSuccess(result, "Swap");
+    $("swap-result").innerHTML =
+      `Swap berhasil. Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
+      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">Lihat di explorer</a>`;
+    refreshDashboard();
+    loadHistory();
+    await loadSwap();
+  } catch (err) {
+    setText("swap-error", `Swap gagal: ${errorMessage(err)}`);
+  } finally {
+    btn.disabled = false;
+  }
+});
+$("btn-add-liquidity").addEventListener("click", async () => {
+  const btn = $("btn-add-liquidity");
+  btn.disabled = true;
+  setText("liq-result", "");
+  setText("liq-error", "");
+  try {
+    if (!poolState) await loadSwap();
+    if (!poolState) throw new Error("Pool belum termuat.");
+    const config = await loadSwapConfig();
+    const zelIn = parseBaseUnits($("liq-zel").value, "ZEL ditambahkan");
+    const tokenIn = parseBaseUnits($("liq-token").value, "Token ditambahkan");
+    let estimatedLp = 0n;
+    if (poolState.totalLp > 0n && poolState.reserveZel > 0n && poolState.reserveToken > 0n) {
+      const byZel = (zelIn * poolState.totalLp) / poolState.reserveZel;
+      const byToken = (tokenIn * poolState.totalLp) / poolState.reserveToken;
+      estimatedLp = byZel < byToken ? byZel : byToken;
+    }
+    const minLp = (estimatedLp * (10000n - slippageBps())) / 10000n;
+    setText("liq-result", "Menyetujui pool menarik token…");
+    ensureOutcomeSuccess(
+      await client.approveToken(session.wallet, config.token, config.amm, tokenIn),
+      "Approve",
+    );
+    const result = ensureOutcomeSuccess(
+      await client.addLiquidity(
+        session.wallet, config.amm, $("liq-zel").value.trim(), tokenIn, minLp,
+        { deadlineHeight: await swapDeadline() },
+      ),
+      "Tambah likuiditas",
+    );
+    $("liq-result").innerHTML =
+      `Likuiditas ditambahkan. Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
+      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">Lihat di explorer</a>`;
+    refreshDashboard();
+    loadHistory();
+    await loadSwap();
+  } catch (err) {
+    setText("liq-error", `Tambah likuiditas gagal: ${errorMessage(err)}`);
+  } finally {
+    btn.disabled = false;
+  }
+});
+$("btn-remove-liquidity").addEventListener("click", async () => {
+  const btn = $("btn-remove-liquidity");
+  btn.disabled = true;
+  setText("liq-result", "");
+  setText("liq-error", "");
+  try {
+    if (!poolState) await loadSwap();
+    if (!poolState || poolState.totalLp <= 0n) throw new Error("Pool belum termuat.");
+    const config = await loadSwapConfig();
+    const lpAmount = parseBaseUnits($("liq-remove").value, "LP ditarik");
+    const estZel = (lpAmount * poolState.reserveZel) / poolState.totalLp;
+    const estToken = (lpAmount * poolState.reserveToken) / poolState.totalLp;
+    const keep = 10000n - slippageBps();
+    const result = ensureOutcomeSuccess(
+      await client.removeLiquidity(
+        session.wallet, config.amm, lpAmount,
+        (estZel * keep) / 10000n, (estToken * keep) / 10000n,
+        { deadlineHeight: await swapDeadline() },
+      ),
+      "Tarik likuiditas",
+    );
+    $("liq-result").innerHTML =
+      `Likuiditas ditarik. Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
+      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">Lihat di explorer</a>`;
+    refreshDashboard();
+    loadHistory();
+    await loadSwap();
+  } catch (err) {
+    setText("liq-error", `Tarik likuiditas gagal: ${errorMessage(err)}`);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 // --- Riwayat ---
 const KIND_LABELS = {
   transfer: "Transfer",
@@ -764,6 +1014,10 @@ $("btn-save-settings").addEventListener("click", () => {
   localStorage.setItem("zeles.rpcUrl", $("set-rpc").value.trim());
   localStorage.setItem("zeles.explorerUrl", $("set-explorer").value.trim());
   localStorage.setItem("zeles.faucetUrl", $("set-faucet").value.trim());
+  localStorage.setItem("zeles.ammAddress", $("set-amm").value.trim());
+  localStorage.setItem("zeles.tokenAddress", $("set-token").value.trim());
+  swapConfig = null;
+  poolState = null;
   client = new sdk.ZelesClient(rpcUrl());
   setText("settings-feedback", "Pengaturan tersimpan.");
   refreshDashboard();

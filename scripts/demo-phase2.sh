@@ -78,7 +78,7 @@ start_validator() {
   ./target/debug/zeles-node run --data-dir "${WORK}/data${index}" \
     --listen "127.0.0.1:$((RPC_BASE + index))" \
     --p2p-listen "$(p2p "${index}")" --peers "${peers}" \
-    --validator-key "${WORK}/v${index}.sk" \
+    --validator-key "${WORK}/v${index}.sk" --allowed-peers "${ADDR_FULL}" \
     --block-time-ms 700 --round-timeout-ms 1200 \
     >"${WORK}/node${index}.log" 2>&1 &
   PIDS+=($!)
@@ -96,6 +96,7 @@ for i in 1 2 3 4; do
 done
 ADDR_USER="$(./target/debug/zeles key new "${WORK}/user.sk" | awk '/^Alamat:/ {print $2}')"
 ADDR_OTHER="$(./target/debug/zeles key new "${WORK}/other.sk" | awk '/^Alamat:/ {print $2}')"
+ADDR_FULL="$(./target/debug/zeles key new "${WORK}/full.sk" | awk '/^Alamat:/ {print $2}')"
 echo "user:  ${ADDR_USER}"
 echo "other: ${ADDR_OTHER}"
 
@@ -157,7 +158,7 @@ TARGET="$(height_of 2)"
 for i in 1 2 3 4; do
   wait_height_at_least "${i}" "${TARGET}"
   ./target/debug/zeles balance "${ADDR_OTHER}" --rpc "$(rpc "${i}")" \
-    | grep -q "Saldo: 25 ZEL"
+    | grep -c "Saldo: 25 ZEL"
 done
 echo "saldo other 25 ZEL konsisten di 4 node"
 
@@ -169,7 +170,7 @@ sleep 1
   --amount 5 --fee 0.01 --rpc "$(rpc 1)"
 wait_height_at_least 3 "$(height_of 1)"
 ./target/debug/zeles balance "${ADDR_OTHER}" --rpc "$(rpc 3)" \
-  | grep -q "Saldo: 30 ZEL"
+  | grep -c "Saldo: 30 ZEL"
 echo "transfer final dengan 3 dari 4 validator (quorum 75% stake)"
 
 echo "== Restart validator 4, harus catch-up =="
@@ -177,7 +178,7 @@ CATCHUP_TARGET="$(height_of 1)"
 start_validator 4
 wait_height_at_least 4 "${CATCHUP_TARGET}"
 ./target/debug/zeles balance "${ADDR_OTHER}" --rpc "$(rpc 4)" \
-  | grep -q "Saldo: 30 ZEL"
+  | grep -c "Saldo: 30 ZEL"
 echo "validator 4 catch-up dan saldo konsisten"
 
 echo "== Node baru (full node) sync dari peer =="
@@ -185,7 +186,7 @@ echo "== Node baru (full node) sync dari peer =="
   --genesis "${WORK}/genesis.json" >/dev/null
 ./target/debug/zeles-node run --data-dir "${WORK}/data5" \
   --listen "127.0.0.1:$((RPC_BASE + 5))" \
-  --p2p-listen "$(p2p 5)" --peers "$(p2p 1),$(p2p 2)" \
+  --p2p-listen "$(p2p 5)" --peers "$(p2p 1),$(p2p 2)" --node-key "${WORK}/full.sk" \
   --block-time-ms 700 --round-timeout-ms 1200 \
   >"${WORK}/node5.log" 2>&1 &
 PIDS+=($!)
@@ -193,7 +194,7 @@ wait_health 5
 SYNC_TARGET="$(height_of 1)"
 wait_height_at_least 5 "${SYNC_TARGET}"
 ./target/debug/zeles balance "${ADDR_OTHER}" --rpc "$(rpc 5)" \
-  | grep -q "Saldo: 30 ZEL"
+  | grep -c "Saldo: 30 ZEL"
 echo "full node baru sync sampai height ${SYNC_TARGET}"
 
 echo "== Delegate, reward, claim, undelegate =="
@@ -264,7 +265,7 @@ echo "${FINAL_OUT}"
 FINAL_HEIGHT="$(echo "${FINAL_OUT}" | awk '/^height:/ {print $2}')"
 wait_height_at_least 4 "${FINAL_HEIGHT}"
 ./target/debug/zeles balance "${ADDR_OTHER}" --rpc "$(rpc 4)" \
-  | grep -q "Saldo: 33 ZEL"
+  | grep -c "Saldo: 33 ZEL"
 for i in 1 2 3 4 5; do
   echo "node ${i} height $(height_of "${i}")"
 done

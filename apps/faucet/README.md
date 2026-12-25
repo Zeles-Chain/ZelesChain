@@ -3,8 +3,8 @@
 Faucet ZELES CHAIN untuk **ZELES Testnet** (`zeles-testnet-1`):
 membagikan ZEL Testnet untuk pengembangan.
 
-Status: **Fase 4 — dibangun** (backend Node tanpa dependensi + halaman klaim
-statis mandiri).
+Status: **Fase 5 — dibangun** (backend Node tanpa dependensi + halaman klaim
+statis mandiri, mode developer allowlist/kode undangan).
 
 ## Menjalankan
 
@@ -39,13 +39,24 @@ request berikutnya (tidak perlu restart setelah SDK dibangun).
 | `TURNSTILE_SECRET_KEY` | *(kosong)* | Bila diisi, captcha Cloudflare Turnstile diverifikasi server-side |
 | `TURNSTILE_SITE_KEY` | *(kosong)* | Site key untuk widget di halaman klaim |
 | `FAUCET_STATE_FILE` | di samping key file | JSON cooldown/budget persisten |
-| `FAUCET_DEV_AMOUNT_ZEL` | `100` | **Hanya konfigurasi rencana** — mode developer terverifikasi belum aktif (belum ada OAuth GitHub), klaim publik tetap `FAUCET_AMOUNT_ZEL` |
+| `FAUCET_DEV_AMOUNT_ZEL` | `100` | ZEL per klaim developer |
+| `FAUCET_DEV_ADDRESSES` | *(kosong)* | Daftar alamat `zel...` dipisah koma yang berhak klaim developer |
+| `FAUCET_INVITE_CODES` | *(kosong)* | Daftar kode undangan dipisah koma untuk klaim developer |
+| `FAUCET_DEV_MAX_BALANCE_ZEL` | `500` | Batas saldo penerima untuk klaim developer |
 | `ZELES_SDK_WASM` | *(cari otomatis)* | Path file `.wasm` SDK bila pencarian otomatis gagal |
 
 Tanpa `TURNSTILE_SECRET_KEY`, captcha berstatus **Nonaktif**
-(`captcha_enabled: false` pada `/api/status`). Aktifkan Turnstile sebelum
-faucet diakses publik. Halaman klaim hanya memuat script eksternal
-Turnstile bila site key dikonfigurasi.
+(`captcha_enabled: false` pada `/api/status`). Untuk mengaktifkan:
+buat widget Turnstile di Cloudflare, lalu pasang kedua env
+`TURNSTILE_SITE_KEY` (tampil di halaman) dan `TURNSTILE_SECRET_KEY`
+(verifikasi server-side, timeout 5 detik). Halaman klaim hanya memuat
+script eksternal Turnstile bila site key dikonfigurasi.
+
+Mode developer aktif bila `FAUCET_DEV_ADDRESSES` dan/atau
+`FAUCET_INVITE_CODES` diisi (`dev_mode_enabled: true` pada status).
+Alamat allowlist atau pemegang kode undangan menerima
+`FAUCET_DEV_AMOUNT_ZEL`; cooldown dan budget harian tetap berlaku.
+Kode undangan dibandingkan lewat hash SHA-256 tahan timing.
 
 ## API
 
@@ -53,8 +64,8 @@ Turnstile bila site key dikonfigurasi.
   `{chain_id, faucet_address, balance_zel, amount_zel, cooldown_secs,
   max_balance_zel, captcha_enabled, turnstile_site_key, daily_remaining_zel,
   dev_amount_zel, dev_mode_enabled}` atau `503 {error, ...}` bila RPC/SDK mati.
-- `POST /api/claim` body `{address, captcha_token?}` →
-  `{tx_id, amount_zel, height}` atau `{error, retry_after_secs?}` dengan
+- `POST /api/claim` body `{address, captcha_token?, invite_code?}` →
+  `{tx_id, amount_zel, tier, height}` atau `{error, retry_after_secs?}` dengan
   status: `400` alamat invalid/checksum/captcha/saldo penerima terlalu besar,
   `429` cooldown/budget habis/rate limit, `503` layanan faucet tidak tersedia.
 
@@ -78,11 +89,13 @@ default `../explorer/`).
 ## File
 
 - `server.mjs` — backend Node tanpa dependensi.
+- `claim-policy.mjs` — kebijakan tingkat klaim murni + test (`node --test apps/faucet/claim-policy.test.mjs`).
 - `public/index.html` — halaman klaim mandiri (CSS/JS inline, tema ZELES).
 
 ## Batasan jujur
 
-- Mode developer terverifikasi (100 ZEL) belum aktif: belum ada OAuth.
+- Mode developer memakai allowlist/kode undangan operator, bukan OAuth;
+  jaga kode undangan seperti kata sandi bersama lingkaran Anda.
 - Captcha Turnstile butuh kunci Cloudflare asli untuk diuji end-to-end;
   tanpa kunci, captcha nonaktif dan dinyatakan apa adanya.
 - Belum ada alert saldo menipis atau metrik; pantau `/api/status`.

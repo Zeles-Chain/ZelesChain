@@ -13,11 +13,12 @@ token native-nya adalah ZELES (ZEL) dengan supply fixed 1.000.000.000 dari
 genesis tanpa mint lagi. Alamat ZELES berawalan `zel` diikuti 68 karakter
 hex.
 
-> **Status: Fase 4 selesai — siap dites lokal satu perintah: 4 validator,
-> web wallet seed phrase 24 kata, faucet, explorer, dan SDK TypeScript
-> dengan core kripto Rust WASM.** Ini devnet lokal menuju public testnet,
-> belum mainnet, belum diaudit, dan belum aman untuk jaringan publik.
-> Token devnet/testnet tidak bernilai dan jaringan dapat di-reset.
+> **Status: Fase 5 selesai — jaringan lingkaran kecil siap dites satu
+> perintah: 4 validator dengan P2P terautentikasi dan terenkripsi, web
+> wallet seed phrase 24 kata dengan tab Swap ZEL/ZUSD, faucet, explorer,
+> dan SDK Rust + TypeScript.** Belum mainnet dan belum diaudit; untuk
+> saat ini dipakai pemilik bersama beberapa orang, dan arsitekturnya
+> disiapkan untuk dikembangkan lebih luas nanti.
 
 ## Ringkasan desain
 
@@ -36,7 +37,7 @@ crates/            Core Rust: types, crypto, consensus, state, runtime,
                    network, rpc, sdk, contract, wasm, node, dan CLI zeles
 packages/sdk-ts/   SDK TypeScript @zeles/sdk (kripto Rust via WASM)
 apps/              Web wallet, faucet, dan explorer
-examples/          Contoh smart contract Rust: counter, token ZRC-20, escrow
+examples/          Contoh smart contract Rust: counter, token ZRC-20, escrow, AMM swap, NFT ZRC-721
 docs/              Arsitektur, roadmap, keputusan, dan branding
 assets/branding/   Logo dan aset branding
 ```
@@ -52,8 +53,8 @@ rustup target add wasm32-unknown-unknown
 ```
 
 Perintah itu membangun node, CLI, core kripto WASM, dan contoh contract,
-membuat genesis devnet (4 validator + faucet + akun demo, supply tepat
-1 miliar ZEL), lalu menjalankan semuanya. Buka:
+membuat genesis (4 validator + faucet + akun genesis, supply tepat
+1 miliar ZEL), men-seed pool Swap ZEL/ZUSD, lalu menjalankan semuanya. Buka:
 
 - Halaman awal: <http://127.0.0.1:18080/>
 - Web wallet: <http://127.0.0.1:18080/wallet/>
@@ -65,11 +66,11 @@ Langkah test manual:
 
 1. Di web wallet, **buat wallet baru**: catat 24 kata, konfirmasi, set
    password. Jangan pakai seed phrase yang sama dengan aset asli.
-2. **Klaim faucet** 10 ZEL devnet dari wallet (cooldown lokal 60 detik;
-   parameter testnet publik draft 24 jam).
-3. **Kirim** sebagian ZEL ke alamat lain (mis. alamat demo yang tercetak
-   di terminal), cek layar konfirmasi fee, lalu buka link transaksinya di
-   explorer.
+2. **Klaim faucet** 10 ZEL dari wallet (cooldown lokal 60 detik).
+3. **Kirim** sebagian ZEL ke alamat lain, cek layar konfirmasi fee, lalu
+   buka link transaksinya di explorer.
+   Di tab **Swap**, tukar ZEL ⇄ ZUSD di pool AMM atau sediakan
+   likuiditas.
 4. Di menu **Staking**, delegate sebagian ZEL ke validator, lihat posisi
    dan pending reward, lalu undelegate (unbonding devnet dipercepat 60
    detik; draft testnet 14 hari).
@@ -126,7 +127,12 @@ wallet; SDK TypeScript penuh dengan ML-DSA-44 dari core Rust yang
 dikompilasi ke WASM; RPC frontend (`/network`, `/blocks`,
 `/address/{alamat}`, riwayat transaksi, CORS, rate limit dasar); web
 wallet statis terenkripsi lokal; faucet backend kecil; explorer statis;
-dan paket test lokal `scripts/devnet.sh`. Lihat `docs/roadmap.md` untuk tahapan dan kriteria selesai
+dan paket test lokal `scripts/devnet.sh`. Fase 5 menambahkan
+cross-contract call terbatas anti-reentrancy, AMM swap ZEL/ZUSD dengan
+tab Swap di wallet, P2P terautentikasi ML-DSA dan terenkripsi sesi
+dengan allowlist, RPC hardening, faucet mode developer
+allowlist/kode undangan, contoh NFT ZRC-721, standar ZRC-1155, dan
+panduan validator lingkaran kecil (`docs/validator-guide.md`). Lihat `docs/roadmap.md` untuk tahapan dan kriteria selesai
 tiap fase, serta `docs/decisions.md` untuk pemisahan keputusan terkunci dan
 parameter draft.
 
@@ -211,9 +217,24 @@ PBKDF2-HMAC-SHA256 210.000 iterasi) dan menandatangani lokal; seed tidak
 pernah dikirim ke server. SDK TypeScript di `packages/sdk-ts` memakai
 core Rust yang sama lewat WASM (`npm run build:wasm`), bukan implementasi
 kripto JavaScript terpisah. Faucet lokal ada di `apps/faucet` (captcha
-Turnstile opsional via env, nonaktif di lokal; mode developer
-terverifikasi belum aktif tanpa OAuth). Detail keamanan dan batasan ada
+Turnstile opsional via env, nonaktif secara default; mode developer
+allowlist alamat/kode undangan). Detail keamanan dan batasan ada
 di README tiap app dan `docs/architecture.md`.
+
+## Fase 5: Swap, P2P aman, dan lingkaran kecil
+
+```bash
+./scripts/demo-phase5.sh
+```
+
+Demo membuktikan di 4 validator: peer tak dikenal ditolak allowlist,
+deploy ZUSD + AMM, likuiditas awal, swap dua arah dengan approve +
+`transfer_from` lewat cross-contract call, slippage mustahil ditolak,
+tarik likuiditas, mint + transfer NFT ZRC-721, restart validator, dan
+full node allowlist sync dengan state pool utuh. Panduan menjalankan
+validator bersama lingkaran Anda ada di `docs/validator-guide.md`;
+desain cross-contract call, AMM, dan standar token ada di
+`docs/contracts.md`.
 
 ## Lisensi
 

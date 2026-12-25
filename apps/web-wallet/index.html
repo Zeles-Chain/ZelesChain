@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ZELES Wallet — Testnet</title>
-<meta name="description" content="ZELES Wallet untuk ZELES Testnet: kelola ZEL, staking, dan smart contract WASM dengan tanda tangan ML-DSA-44.">
+<meta name="description" content="ZELES Wallet untuk ZELES Testnet: kelola ZEL, swap, staking, dan smart contract WASM dengan tanda tangan ML-DSA-44.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -28,7 +28,7 @@
   <!-- Sambutan / pilihan awal -->
   <section id="screen-welcome" class="card hidden">
     <h1>Selamat datang di ZELES Wallet</h1>
-    <p>Kelola ZEL di ZELES Testnet: kirim dan terima, staking ke validator,
+    <p>Kelola ZEL di ZELES Testnet: kirim dan terima, swap, staking ke validator,
        dan berinteraksi dengan smart contract WASM. Transaksi ditandatangani
        di perangkat ini dengan ML-DSA-44 (post-quantum); seed phrase tidak
        pernah dikirim ke server.</p>
@@ -133,6 +133,7 @@
     <nav class="tabs" role="tablist" aria-label="Menu wallet">
       <button type="button" role="tab" data-tab="kirim" aria-selected="true">Kirim</button>
       <button type="button" role="tab" data-tab="terima" aria-selected="false">Terima</button>
+      <button type="button" role="tab" data-tab="swap" aria-selected="false">Swap</button>
       <button type="button" role="tab" data-tab="staking" aria-selected="false">Staking</button>
       <button type="button" role="tab" data-tab="contract" aria-selected="false">Contract</button>
       <button type="button" role="tab" data-tab="riwayat" aria-selected="false">Riwayat</button>
@@ -188,6 +189,60 @@
       <button id="btn-claim-faucet" type="button">Klaim dari faucet</button>
       <p id="faucet-result" class="ok-msg" role="status"></p>
       <p id="faucet-error" class="error" role="alert"></p>
+    </div>
+
+
+    <!-- Swap -->
+    <div id="tab-swap" class="card hidden" role="tabpanel">
+      <h2>Swap ZEL ⇄ ZUSD</h2>
+      <p class="hint" id="swap-pool-info">Memuat pool…</p>
+      <p class="hint">Saldo Anda: <span id="swap-bal-zel">—</span> ZEL ·
+        <span id="swap-bal-token">—</span> <span id="swap-token-symbol">ZUSD</span> ·
+        LP <span id="swap-bal-lp">—</span></p>
+      <div class="row">
+        <div>
+          <label for="swap-direction">Arah</label>
+          <select id="swap-direction">
+            <option value="zel-to-token">ZEL → ZUSD</option>
+            <option value="token-to-zel">ZUSD → ZEL</option>
+          </select>
+        </div>
+        <div>
+          <label for="swap-amount">Jumlah masuk</label>
+          <input id="swap-amount" type="text" inputmode="decimal" placeholder="1">
+        </div>
+        <div>
+          <label for="swap-slippage">Toleransi slippage (%)</label>
+          <input id="swap-slippage" type="text" inputmode="decimal" value="0.5">
+        </div>
+      </div>
+      <p id="swap-estimate" class="hint">Estimasi terima akan tampil di sini.</p>
+      <button id="btn-swap" type="button">Swap</button>
+      <button id="btn-swap-refresh" type="button" class="secondary">Refresh pool</button>
+      <p id="swap-result" class="ok-msg" role="status"></p>
+      <p id="swap-error" class="error" role="alert"></p>
+
+      <h3>Likuiditas</h3>
+      <p class="hint">Tambahkan ZEL dan ZUSD ke pool untuk menerima token LP,
+        atau tarik kembali bagian Anda. Fee swap 0,3% tinggal di pool.</p>
+      <div class="row">
+        <div>
+          <label for="liq-zel">ZEL ditambahkan</label>
+          <input id="liq-zel" type="text" inputmode="decimal" placeholder="10">
+        </div>
+        <div>
+          <label for="liq-token">ZUSD ditambahkan</label>
+          <input id="liq-token" type="text" inputmode="decimal" placeholder="10">
+        </div>
+        <div>
+          <label for="liq-remove">LP ditarik</label>
+          <input id="liq-remove" type="text" inputmode="decimal" placeholder="1">
+        </div>
+      </div>
+      <button id="btn-add-liquidity" type="button">Tambah likuiditas</button>
+      <button id="btn-remove-liquidity" type="button" class="secondary">Tarik likuiditas</button>
+      <p id="liq-result" class="ok-msg" role="status"></p>
+      <p id="liq-error" class="error" role="alert"></p>
     </div>
 
     <!-- Staking -->
@@ -306,6 +361,10 @@
       <input id="set-explorer" type="text" autocomplete="off">
       <label for="set-faucet">URL faucet</label>
       <input id="set-faucet" type="url" autocomplete="off">
+      <label for="set-amm">Alamat contract pool Swap (AMM)</label>
+      <input id="set-amm" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
+      <label for="set-token">Alamat contract token ZUSD</label>
+      <input id="set-token" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
       <button id="btn-save-settings" type="button">Simpan pengaturan</button>
       <p id="settings-feedback" class="ok-msg" role="status"></p>
 

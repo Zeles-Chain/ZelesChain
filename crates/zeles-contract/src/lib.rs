@@ -16,8 +16,10 @@
 //!   --manifest-path examples/hello-counter/Cargo.toml
 //! ```
 //!
-//! Cross-contract call sengaja belum ada di env v1 (anti-reentrancy);
-//! contract hanya dapat mentransfer ZEL keluar lewat [`transfer`].
+//! Fase 5: cross-contract call terbatas lewat [`call_contract`]
+//! (kedalaman maksimum 4, reentrancy ke contract di call stack dilarang
+//! runtime, kegagalan subcall rollback atomik dan dikembalikan sebagai
+//! `Err`). Contract juga dapat mentransfer ZEL keluar lewat [`transfer`].
 
 /// Nama chain yang dilayani crate ini.
 pub const CHAIN_NAME: &str = "ZELES CHAIN";
@@ -59,6 +61,16 @@ extern "C" {
     fn host_event(ptr: i32, len: i32);
     #[link_name = "transfer"]
     fn host_transfer(to_ptr: i32, to_len: i32, amount_ptr: i32) -> i32;
+    #[link_name = "call_contract"]
+    fn host_call_contract(
+        addr_ptr: i32,
+        addr_len: i32,
+        method_ptr: i32,
+        method_len: i32,
+        args_ptr: i32,
+        args_len: i32,
+        attached_ptr: i32,
+    ) -> i32;
     #[link_name = "sha3_256"]
     fn host_sha3_256(ptr: i32, len: i32, out_ptr: i32);
     #[link_name = "verify_ml_dsa"]
@@ -108,6 +120,17 @@ mod host_stub {
     stub!(host_log(ptr: i32, len: i32));
     stub!(host_event(ptr: i32, len: i32));
     stub!(host_transfer(to_ptr: i32, to_len: i32, amount_ptr: i32) -> i32);
+    stub!(
+        host_call_contract(
+            addr_ptr: i32,
+            addr_len: i32,
+            method_ptr: i32,
+            method_len: i32,
+            args_ptr: i32,
+            args_len: i32,
+            attached_ptr: i32,
+        ) -> i32
+    );
     stub!(host_sha3_256(ptr: i32, len: i32, out_ptr: i32));
     stub!(
         host_verify_ml_dsa(
@@ -274,6 +297,74 @@ pub fn event_json(json: &str) {
 pub fn transfer(to: &str, amount_base_units: u128) -> bool {
     let amount = amount_base_units.to_le_bytes();
     unsafe { host_transfer(ptr(to.as_bytes()), to.len() as i32, amount.as_ptr() as i32) == 0 }
+}
+
+fn read_register(len: usize) -> Vec<u8> {
+    let mut buffer = vec![0u8; len];
+    if !buffer.is_empty() {
+        unsafe { host_register_read(buffer.as_mut_ptr() as i32) };
+    }
+    buffer
+}
+
+/// Memanggil contract lain (cross-contract call Fase 5).
+///
+/// `caller` di contract tujuan adalah alamat contract ini, jadi pola
+/// ZRC-20 `approve` + `transfer_from` bekerja: pengguna approve contract
+/// ini, lalu contract ini menarik token pengguna. `attached` ZEL (base
+/// unit) berpindah dari saldo contract ini ke contract tujuan sebelum
+/// eksekusi. Gas yang diteruskan 63/64 sisa fuel; gas subcall terpotong
+/// dari budget pemanggil.
+///
+/// Kegagalan subcall (revert, trap, out-of-gas, reentrancy, kedalaman
+/// maksimum, contract tidak ditemukan) me-rollback atomik seluruh
+/// perubahan subcall dan dikembalikan sebagai `Err(pesan)`; pemanggil
+/// dapat melanjutkan atau ikut revert. Sukses mengembalikan return
+/// value contract tujuan.
+pub fn call_contract(
+    address: &str,
+    method: &str,
+    args: &[u8],
+    attached: u128,
+) -> Result<Vec<u8>, String> {
+    let amount = attached.to_le_bytes();
+    let status = unsafe {
+        host_call_contract(
+            ptr(address.as_bytes()),
+            address.len() as i32,
+            ptr(method.as_bytes()),
+            method.len() as i32,
+            ptr(args),
+            args.len() as i32,
+            amount.as_ptr() as i32,
+        )
+    };
+    if status < 0 {
+        // Register berisi pesan error; panjangnya tidak dikembalikan host,
+        // jadi baca lewat storage_get trik tidak tersedia — pesan error
+        // dibaca dengan batas tetap dan dipotong di NUL pertama.
+        let bytes = read_register(512);
+        let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+        let message = String::from_utf8_lossy(&bytes[..end]).into_owned();
+        return Err(if message.is_empty() {
+            "subcall gagal".to_string()
+        } else {
+            message
+        });
+    }
+    Ok(read_register(status as usize))
+}
+
+/// Seperti [`call_contract`] dengan args dan hasil JSON (konvensi contoh
+/// resmi ZELES).
+pub fn call_contract_json(
+    address: &str,
+    method: &str,
+    args_json: &str,
+    attached: u128,
+) -> Result<String, String> {
+    let bytes = call_contract(address, method, args_json.as_bytes(), attached)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Hash SHA3-256 lewat host (precompile).

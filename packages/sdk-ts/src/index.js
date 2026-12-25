@@ -1087,4 +1087,94 @@ export class ZelesClient {
       gasLimit,
     }));
   }
+  // ---- Swap AMM (Fase 5) ----
+
+  /** Info pool AMM: reserve ZEL/token, total LP, alamat token. */
+  poolInfo(amm) {
+    return this.viewContract(amm, "pool_info", {});
+  }
+
+  /** Quote swap; amountBaseUnits string/BigInt base unit. */
+  quoteSwap(amm, zelIn, amountBaseUnits) {
+    return this.viewContract(amm, zelIn ? "quote_zel_in" : "quote_token_in", {
+      amount: String(amountBaseUnits),
+    });
+  }
+
+  /** Saldo token ZRC-20 satu alamat. */
+  tokenBalance(token, address) {
+    return this.viewContract(token, "balance_of", { address });
+  }
+
+  /** Approve spender (mis. pool AMM) menarik token ZRC-20. */
+  approveToken(wallet, token, spender, amountBaseUnits, options = {}) {
+    return this.callContract(
+      wallet,
+      token,
+      "approve",
+      { spender, amount: String(amountBaseUnits) },
+      { gasLimit: 2_000_000, ...options },
+    );
+  }
+
+  /** Swap ZEL menjadi token pool. minOutBaseUnits = proteksi slippage. */
+  swapZelForToken(wallet, amm, zelInStr, minOutBaseUnits, options = {}) {
+    const { deadlineHeight = 0, ...rest } = options ?? {};
+    return this.callContract(
+      wallet,
+      amm,
+      "swap_zel_for_token",
+      { min_out: String(minOutBaseUnits), deadline_height: deadlineHeight },
+      { attachedZelStr: zelInStr, gasLimit: 5_000_000, ...rest },
+    );
+  }
+
+  /** Swap token menjadi ZEL. Wajib approveToken ke pool lebih dulu. */
+  swapTokenForZel(wallet, amm, tokenInBaseUnits, minOutBaseUnits, options = {}) {
+    const { deadlineHeight = 0, ...rest } = options ?? {};
+    return this.callContract(
+      wallet,
+      amm,
+      "swap_token_for_zel",
+      {
+        token_amount: String(tokenInBaseUnits),
+        min_out: String(minOutBaseUnits),
+        deadline_height: deadlineHeight,
+      },
+      { gasLimit: 5_000_000, ...rest },
+    );
+  }
+
+  /** Tambah likuiditas ZEL + token (wajib approveToken dulu). */
+  addLiquidity(wallet, amm, zelInStr, tokenInBaseUnits, minLpBaseUnits, options = {}) {
+    const { deadlineHeight = 0, ...rest } = options ?? {};
+    return this.callContract(
+      wallet,
+      amm,
+      "add_liquidity",
+      {
+        token_amount: String(tokenInBaseUnits),
+        min_lp: String(minLpBaseUnits),
+        deadline_height: deadlineHeight,
+      },
+      { attachedZelStr: zelInStr, gasLimit: 5_000_000, ...rest },
+    );
+  }
+
+  /** Tarik likuiditas sebesar LP yang dimiliki. */
+  removeLiquidity(wallet, amm, lpBaseUnits, minZelBaseUnits, minTokenBaseUnits, options = {}) {
+    const { deadlineHeight = 0, ...rest } = options ?? {};
+    return this.callContract(
+      wallet,
+      amm,
+      "remove_liquidity",
+      {
+        lp_amount: String(lpBaseUnits),
+        min_zel: String(minZelBaseUnits),
+        min_token: String(minTokenBaseUnits),
+        deadline_height: deadlineHeight,
+      },
+      { gasLimit: 5_000_000, ...rest },
+    );
+  }
 }

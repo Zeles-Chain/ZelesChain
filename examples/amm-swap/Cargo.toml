@@ -1,0 +1,21 @@
+[package]
+name = "amm-swap"
+version = "0.1.0"
+edition = "2021"
+description = "Contoh smart contract ZELES: AMM swap ZEL dan token ZRC-20 (Fase 5)."
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+zeles-contract = { path = "../../crates/zeles-contract" }
+serde_json = "1.0"
+
+[profile.release]
+panic = "abort"
+lto = true
+opt-level = "s"
+strip = true
+
+[workspace]

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Bukti end-to-end Fase 4 terhadap devnet lokal yang sedang berjalan
+// Bukti end-to-end Fase 4+5 terhadap devnet lokal yang sedang berjalan
 // (./scripts/devnet.sh). Memakai SDK TypeScript + core WASM yang sama
 // dengan web wallet: buat wallet dari seed phrase, klaim faucet,
 // transfer final, riwayat, deploy/call/view counter, cek frontend.
@@ -111,4 +111,27 @@ const staking = await client.staking(wallet.address);
 assert.ok(staking.delegations.length >= 1);
 console.log(`staking tercatat: ${staking.delegations.length} delegasi, pending reward ${staking.pending_reward_zel} ZEL`);
 
-console.log("E2E FASE 4 LULUS");
+// Swap ZEL ⇄ ZUSD lewat pool yang di-seed devnet.sh.
+const swapConfigResponse = await fetch(`${STATIC}/swap-config.json`);
+assert.equal(swapConfigResponse.status, 200, "swap-config.json harus tersaji");
+const swapConfig = await swapConfigResponse.json();
+assert.ok(swapConfig.amm && swapConfig.token, JSON.stringify(swapConfig));
+const pool = await client.poolInfo(swapConfig.amm);
+assert.ok(BigInt(pool.return_json.reserve_zel) > 0n, JSON.stringify(pool));
+console.log(`pool Swap: AMM ${swapConfig.amm} reserve ${pool.return_json.reserve_zel} ZEL base / ${pool.return_json.reserve_token} ZUSD base`);
+const quote = await client.quoteSwap(swapConfig.amm, true, parseZelAmount("1"));
+assert.ok(BigInt(quote.return_json.amount_out) > 0n, JSON.stringify(quote));
+console.log(`quote 1 ZEL -> ${quote.return_json.amount_out} base ZUSD`);
+const swap = await client.swapZelForToken(wallet, swapConfig.amm, "1", "0");
+assert.equal(swap.outcome?.status, "success", JSON.stringify(swap));
+const zusd = await client.tokenBalance(swapConfig.token, wallet.address);
+assert.ok(BigInt(zusd.return_json.balance) > 0n, JSON.stringify(zusd));
+console.log(`swap 1 ZEL final: saldo ZUSD ${zusd.return_json.balance} base`);
+const halfZusd = BigInt(zusd.return_json.balance) / 2n;
+const approve = await client.approveToken(wallet, swapConfig.token, swapConfig.amm, halfZusd);
+assert.equal(approve.outcome?.status, "success", JSON.stringify(approve));
+const swapBack = await client.swapTokenForZel(wallet, swapConfig.amm, halfZusd, "0");
+assert.equal(swapBack.outcome?.status, "success", JSON.stringify(swapBack));
+console.log(`swap balik ${halfZusd} base ZUSD -> ZEL final: tx=${swapBack.tx_id}`);
+
+console.log("E2E FASE 4+5 LULUS");

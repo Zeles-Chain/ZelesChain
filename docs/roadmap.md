@@ -1,7 +1,9 @@
 # Roadmap ZELES CHAIN
 
-Target terdekat: **public testnet** yang stabil. Mainnet tidak dijanjikan
-tanggalnya sebelum audit dan validator nyata siap.
+Target saat ini: **jaringan lingkaran kecil** yang lengkap dan enak
+dipakai pemilik bersama beberapa orang, dengan arsitektur yang siap
+dikembangkan lebih luas nanti. Mainnet tidak dijanjikan tanggalnya
+sebelum audit dan validator nyata siap.
 
 ## Fase 0 — Spesifikasi dan fondasi repo
 
@@ -84,20 +86,33 @@ Captcha faucet (Turnstile) hanya hook konfigurasi dan nonaktif di lokal;
 mode developer terverifikasi belum aktif tanpa OAuth. RPC rate limit dan
 indeks riwayat alamat masih kelas devnet; P2P belum terenkripsi.
 
-## Fase 5 — Public testnet
+## Fase 5 — Lingkaran kecil lengkap ✅ selesai
 
-7–13 validator kurasi di server nyata, monitoring, load test, dan bug
-bounty. Jaringan testnet dapat di-reset untuk perbaikan protokol dan token
-testnet tidak bernilai.
+Swap asli (AMM WASM ZEL ⇄ ZUSD + tab Swap di wallet), cross-contract
+call terbatas anti-reentrancy, P2P terautentikasi ML-DSA dan
+terenkripsi sesi dengan allowlist + peer exchange terbatas, RPC
+hardening (token bucket, batas body/koneksi, header keamanan, CORS
+terkendali), faucet Turnstile siap pakai + mode developer
+allowlist/kode undangan, standar ZRC-721 (contoh NFT) dan ZRC-1155
+(dokumentasi), serta panduan validator lingkaran kecil.
 
-Selesai bila: jaringan berjalan stabil berminggu-minggu dengan pengguna
-luar.
+Bukti selesai: `scripts/demo-phase5.sh` menjalankan 4 validator,
+menolak peer tak dikenal, deploy ZUSD + AMM, likuiditas awal, swap dua
+arah, slippage mustahil ditolak, tarik likuiditas, mint + transfer
+NFT, restart validator, dan full node allowlist sync dengan state
+pool utuh. `./scripts/devnet.sh` men-seed pool Swap otomatis dan
+wallet membuka tab Swap dengan pool tersebut.
 
-## Fase 6 — Incentivized testnet dan audit
+Batasan Fase 5: belum diaudit, belum NAT traversal, contoh ZRC-1155
+belum ada, parameter gas/fee tetap draft. Cocok untuk lingkaran
+kecil yang saling mengenal, bukan paparan publik apa adanya.
 
-25–50 validator, penilaian uptime dan respons insiden, audit keamanan core
-dan wallet, governance, serta persiapan genesis mainnet dengan alokasi yang
-terkunci on-chain.
+## Fase 6 — Pengembangan lebih luas (bila diputuskan)
+
+Validator komunitas lebih banyak, monitoring dan load test, audit
+keamanan core dan wallet, governance, contoh ZRC-1155, verifikasi
+source contract, storage trie/pruning, serta persiapan genesis
+jaringan yang lebih besar dengan alokasi yang terkunci on-chain.
 
 ## Fase 7 — Mainnet bertahap
 

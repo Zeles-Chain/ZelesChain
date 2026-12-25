@@ -35,6 +35,10 @@ Konfigurasi runtime (query mengalahkan localStorage mengalahkan default):
 - Terima: alamat + QR + klaim faucet (`POST {faucet}/api/claim`).
 - Staking: daftar validator, delegate/undelegate/claim reward, posisi saya
   (delegasi, pending reward, unbonding).
+- Swap: tukar ZEL ⇄ ZUSD di pool AMM (estimasi, harga, price impact,
+  toleransi slippage), tambah/tarik likuiditas, saldo ZEL/ZUSD/LP.
+  Alamat pool dan token dibaca dari `../swap-config.json` (di-seed
+  `scripts/devnet.sh`) dan dapat ditimpa di Pengaturan.
 - Contract: view read-only, call dengan konfirmasi, deploy dari file `.wasm`
   dan menampilkan alamat contract hasil deploy.
 - Riwayat transaksi dari RPC dengan link explorer.
@@ -73,4 +77,5 @@ Konfigurasi runtime (query mengalahkan localStorage mengalahkan default):
 - QR diverifikasi dengan decoder roundtrip buatan sendiri (format BCH +
   sindrom Reed-Solomon + parse byte-mode), belum diuji dengan aplikasi
   kamera/decoder eksternal.
-- Belum ada: token ZRC-20/NFT di UI, watch-only, connect dApp, extension.
+- Tab Swap menampilkan saldo ZUSD dan LP; belum ada: manajemen token
+  ZRC-20/NFT umum di UI, watch-only, connect dApp, extension.

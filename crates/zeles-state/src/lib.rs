@@ -733,16 +733,23 @@ impl State {
         if let Some(proposer) = proposer {
             let height = self.latest_height()? + 1;
             let set_before = snapshot.active_validator_set();
+            // Satu height lambat (banyak round) hanya dihitung satu
+            // missed per validator; kalau tidak, gangguan jaringan sesaat
+            // bisa menjail semua validator dan menghentikan chain.
+            let mut missed_once = std::collections::BTreeSet::new();
             for missed_round in 0..round {
                 if let Some(missed) = set_before.proposer_for(&self.chain_id, height, missed_round)
                 {
                     if missed != proposer {
-                        if let Some(validator) = snapshot.validators.get_mut(&missed) {
-                            validator.missed_blocks += 1;
-                            if validator.missed_blocks >= snapshot.params.downtime_jail_threshold {
-                                validator.jailed = true;
-                            }
-                        }
+                        missed_once.insert(missed);
+                    }
+                }
+            }
+            for missed in missed_once {
+                if let Some(validator) = snapshot.validators.get_mut(&missed) {
+                    validator.missed_blocks += 1;
+                    if validator.missed_blocks >= snapshot.params.downtime_jail_threshold {
+                        validator.jailed = true;
                     }
                 }
             }
@@ -1120,7 +1127,7 @@ impl State {
             .iter()
             .filter_map(|(k, v)| Some((hex_decode(k)?, hex_decode(v)?)))
             .collect();
-        let outcome = zeles_runtime::execute(
+        let outcome = zeles_runtime::execute_with_world(
             &code,
             EntryPoint::Call,
             &input,
@@ -1134,6 +1141,7 @@ impl State {
             },
             storage,
             gas_limit.min(DRAFT_MAX_GAS_PER_TX),
+            contract_world(&self.snapshot),
         );
         Ok(TxOutcome {
             status: if outcome.success { "success" } else { "failed" }.to_string(),
@@ -1146,6 +1154,36 @@ impl State {
             error: outcome.error,
         })
     }
+}
+
+/// Membangun dunia contract untuk runtime dari snapshot: kode, storage
+/// ter-decode, dan saldo akun setiap contract. Dipakai eksekusi transaksi
+/// dan view agar cross-contract call Fase 5 mencapai contract lain.
+fn contract_world(
+    snapshot: &Snapshot,
+) -> std::collections::BTreeMap<String, zeles_runtime::ContractWorldEntry> {
+    snapshot
+        .contracts
+        .values()
+        .filter_map(|contract| {
+            Some((
+                contract.address.clone(),
+                zeles_runtime::ContractWorldEntry {
+                    code: contract.code_bytes()?,
+                    storage: contract
+                        .storage
+                        .iter()
+                        .filter_map(|(k, v)| Some((hex_decode(k)?, hex_decode(v)?)))
+                        .collect(),
+                    balance: snapshot
+                        .accounts
+                        .get(&contract.address)
+                        .map(|account| account.balance)
+                        .unwrap_or(0),
+                },
+            ))
+        })
+        .collect()
 }
 
 /// Input call contract: byte method + 0x00 + byte args. Konvensi contoh
@@ -1550,7 +1588,8 @@ fn apply_contract_tx(
         .get(&contract_addr)
         .map(|account| account.balance)
         .unwrap_or(0);
-    let outcome = zeles_runtime::execute(
+    let world = contract_world(snapshot);
+    let outcome = zeles_runtime::execute_with_world(
         &code,
         entry,
         &input,
@@ -1564,6 +1603,7 @@ fn apply_contract_tx(
         },
         storage,
         tx.gas_limit,
+        world,
     );
     let fee_charged =
         DRAFT_CONTRACT_BASE_FEE_BASE_UNITS + outcome.gas_used as u128 * DRAFT_GAS_PRICE_BASE_UNITS;
@@ -1594,17 +1634,24 @@ fn apply_contract_tx(
         });
     }
 
-    // Sukses: simpan storage, terapkan transfer keluar, refund sisa fee.
-    if let Some(contract) = snapshot.contracts.get_mut(&contract_addr) {
-        contract.storage = outcome
-            .storage
-            .iter()
-            .map(|(k, v)| (hex_encode(k), hex_encode(v)))
-            .collect();
+    // Sukses: terapkan dunia contract (storage + saldo semua contract
+    // yang disentuh, termasuk subcall), kredit transfer eksternal
+    // (saldo pengirim sudah terpotong di dunia), lalu refund sisa fee.
+    for (address, entry) in &outcome.world {
+        if let Some(contract) = snapshot.contracts.get_mut(address) {
+            contract.storage = entry
+                .storage
+                .iter()
+                .map(|(k, v)| (hex_encode(k), hex_encode(v)))
+                .collect();
+            snapshot
+                .accounts
+                .entry(address.clone())
+                .or_default()
+                .balance = entry.balance;
+        }
     }
     for (to, amount) in &outcome.transfers {
-        let contract_account = snapshot.accounts.entry(contract_addr.clone()).or_default();
-        contract_account.balance -= amount;
         let recipient = snapshot.accounts.entry(to.clone()).or_default();
         recipient.balance = recipient.balance.checked_add(*amount).ok_or_else(|| {
             StateError::Invalid("saldo penerima transfer contract overflow".into())
@@ -2118,10 +2165,9 @@ mod tests {
     #[test]
     fn downtime_jails_after_threshold() {
         let mut fixture = phase2_state("downtime");
-        // Turunkan threshold lewat genesis tidak bisa setelah init; pakai
-        // round besar: proposer round 0..N-1 yang bukan proposer final
-        // dihitung missed. Dengan threshold default 10 dan round 40,
-        // setidaknya satu validator melewati threshold.
+        // Satu height lambat hanya satu missed per validator; dengan
+        // threshold 1, proposer round sebelumnya yang absen kena jail.
+        fixture.state.snapshot.params.downtime_jail_threshold = 1;
         apply_candidate(&mut fixture, vec![], vec![], 40, 1_900_000_000);
         let jailed = fixture
             .state

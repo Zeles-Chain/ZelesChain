@@ -1,6 +1,6 @@
-# Smart Contract ZELES (Fase 3)
+# Smart Contract ZELES
 
-Status: **devnet lokal, belum diaudit, bukan public testnet/mainnet.**
+Status: **jaringan lingkaran kecil, belum diaudit, bukan mainnet.**
 Contract adalah WASM saja (tanpa EVM), Rust adalah bahasa utama, dan
 contract bersifat **immutable** sejak deploy: tidak ada jalur upgrade
 diam-diam di protokol. Upgrade hanya lewat deploy contract baru dan
@@ -45,20 +45,40 @@ jaringan, clock acak, atau randomness. Alamat diteruskan sebagai string
 | `storage_remove(key_ptr, key_len) -> i32` | | 1 bila key sebelumnya ada |
 | `log(ptr, len)` / `event(ptr, len)` | | Masuk outcome transaksi; event konvensi JSON |
 | `transfer(to_ptr, to_len, amount_ptr) -> i32` | | Transfer ZEL keluar; 0 sukses, -1 gagal. Penerima tidak menjalankan kode |
+| `call_contract(addr, method, args, attached_ptr) -> i32` | | Cross-contract call Fase 5 (lihat bawah); sukses = panjang return value di register, gagal = -1 dan register berisi pesan error |
 | `sha3_256(ptr, len, out_ptr)` | | Precompile hash |
 | `verify_ml_dsa(pk, msg, sig) -> i32` | | Precompile verifikasi ML-DSA-44 (context ZELES) |
 | `panic(ptr, len)` | | Trap dengan pesan; state di-rollback |
 
-**Cross-contract call sengaja belum ada di env v1.** Tidak ada host
-function untuk memanggil contract lain, sehingga reentrancy tidak
-mungkin. Batas kedalaman dan proteksi reentrancy akan dirancang sebelum
-fitur itu dibuka; sampai saat itu contract tidak dapat memanggil contract
-lain secara diam-diam.
+## Cross-contract call (Fase 5)
+
+`call_contract` memanggil method contract lain dengan args JSON dan
+attached ZEL opsional. Aturan runtime:
+
+- `caller` di contract tujuan adalah alamat contract pemanggil,
+  sehingga pola ZRC-20 `approve` + `transfer_from` bekerja (dipakai
+  AMM untuk menarik token pengguna).
+- **Reentrancy mustahil**: contract yang sedang berada di call stack
+  tidak dapat dipanggil lagi, termasuk memanggil diri sendiri.
+- Kedalaman call stack maksimum 4 (termasuk contract terluar).
+- Gas yang diteruskan 63/64 sisa fuel pemanggil; gas subcall terpotong
+  dari budget pemanggil, biaya dasar subcall 5.000 gas + 1/byte.
+- Kegagalan subcall (revert, trap, out-of-gas) me-rollback atomik
+  seluruh perubahan subcall — storage, saldo, transfer, log/event —
+  dan dikembalikan sebagai error ke pemanggil, yang dapat melanjutkan
+  atau ikut revert. Kegagalan transaksi terluar tetap me-rollback
+  semuanya.
+- View call meneruskan read-only ke semua subcall dan melarang
+  attached value, storage write, dan transfer keluar di seluruh pohon
+  panggilan.
 
 Pustaka Rust `zeles-contract` membungkus API ini dengan helper storage
 bertipe (`u64`/`u128`/string), `caller()`, `attached_value()`,
-`event_json()`, `transfer()`, revert rapi lewat `Err(...)`, dan makro
-`export_contract!`.
+`event_json()`, `transfer()`, `call_contract()` /
+`call_contract_json()`, revert rapi lewat `Err(...)`, dan makro
+`export_contract!`. Penulis contract tetap wajib pola
+checks-effects-interactions: perbarui state sendiri sebelum panggilan
+eksternal.
 
 ## Transaksi, gas, dan fee (parameter DRAFT)
 
@@ -108,9 +128,68 @@ Event wajib: `Transfer` (`from`, `to`, `amount`; mint awal memakai
 `from` kosong) dan `Approval` (`owner`, `spender`, `amount`) sebagai
 JSON. Contoh implementasi: `examples/zrc20-token`.
 
-ZRC-721 (NFT) dan ZRC-1155 (multi-token) **belum diimplementasikan**;
-keduanya direncanakan di atas host API yang sama setelah ZRC-20 stabil
-di public testnet.
+## AMM Swap (contoh resmi)
+
+`examples/amm-swap` adalah pool constant-product ZEL ⇄ token ZRC-20
+(contoh ZUSD) dengan fee swap 0,3% untuk penyedia likuiditas, token LP
+internal, proteksi slippage `min_out`/`min_lp`, dan deadline berbasis
+block height. Method: `pool_info`, `quote_zel_in`, `quote_token_in`,
+`lp_balance` (view), serta `add_liquidity`, `remove_liquidity`,
+`swap_zel_for_token`, `swap_token_for_zel`. Pengguna wajib `approve`
+pool di token sebelum swap token→ZEL atau tambah likuiditas.
+Likuiditas awal mengunci 1.000 unit LP selamanya. Token
+fee-on-transfer/rebasing tidak didukung. SDK Rust dan TypeScript
+menyediakan helper `pool_info`/`quote_swap`/`swap_*`/`add_liquidity`/
+`remove_liquidity` (TypeScript: `poolInfo`, `quoteSwap`, `swapZelForToken`,
+`swapTokenForZel`, `addLiquidity`, `removeLiquidity`), dan web wallet
+punya tab Swap.
+
+## Standar ZRC-721 (NFT)
+
+Interface wajib (args JSON; `token_id` string alfanumerik/`-`/`_`
+maksimum 64 karakter, unik selamanya di contract):
+
+| Method | Args | Hasil |
+| --- | --- | --- |
+| init | `name`, `symbol` | Metadata; deployer adalah minter awal |
+| `mint` | `to`, `token_id`, `uri` (opsional) | `{"token_id", "owner"}` |
+| `transfer` | `to`, `token_id` | Pemilik atau yang di-approve |
+| `approve` | `spender`, `token_id` | Hanya pemilik; approval hilang setelah transfer |
+| `owner_of` | `token_id` | `{"token_id", "owner"}` |
+| `balance_of` | `address` | `{"address", "balance"}` (jumlah NFT) |
+| `token_uri` | `token_id` | `{"token_id", "uri"}` |
+| `total_supply` / `metadata` | – | Jumlah NFT / `name`, `symbol`, `total_supply` |
+
+Event wajib: `Transfer` (`from`, `to`, `token_id`; mint memakai `from`
+kosong) dan `Approval` (`owner`, `spender`, `token_id`). Metadata
+off-chain dirujuk lewat `uri` (mis. `ipfs://...` atau URL HTTPS);
+contract tidak memvalidasi isi URI. Contoh: `examples/zrc721-nft`.
+
+## Standar ZRC-1155 (multi-token)
+
+Satu contract menampung banyak jenis token (fungible maupun NFT)
+dengan ID numerik string u128. Interface wajib:
+
+| Method | Args | Hasil |
+| --- | --- | --- |
+| init | `name`, `symbol`, `uri_template` (opsional, `{id}` diganti ID) | Metadata; deployer minter awal |
+| `mint` | `to`, `id`, `amount` | Cetak `amount` unit ID tersebut |
+| `mint_batch` | `to`, `ids[]`, `amounts[]` | Cetak banyak ID sekaligus (atomik) |
+| `transfer` | `to`, `id`, `amount` | Pindah dari pemanggil |
+| `transfer_batch` | `to`, `ids[]`, `amounts[]` | Pindah banyak ID sekaligus (atomik) |
+| `approve_all` | `operator`, `approved` (bool) | Operator boleh memindahkan semua ID pemilik |
+| `is_approved_all` | `owner`, `operator` | `{"approved": bool}` |
+| `balance_of` | `address`, `id` | `{"address", "id", "balance"}` |
+| `balance_of_batch` | `addresses[]`, `ids[]` | Daftar saldo sejajar input |
+| `uri` | `id` | `{"id", "uri"}` dari template |
+| `metadata` | – | `name`, `symbol`, `uri_template` |
+
+Event wajib: `TransferSingle` (`operator`, `from`, `to`, `id`,
+`amount`), `TransferBatch` (`operator`, `from`, `to`, `ids`,
+`amounts`), dan `ApprovalAll` (`owner`, `operator`, `approved`).
+Batch wajib atomik: satu kegagalan membatalkan seluruh batch.
+Implementasi contoh ZRC-1155 menyusul; standar ini sudah tetap agar
+wallet/explorer dapat dibangun di atasnya.
 
 ## Contoh dan cara build
 
@@ -122,12 +201,17 @@ cargo build --release --target wasm32-unknown-unknown \
   --manifest-path examples/zrc20-token/Cargo.toml
 cargo build --release --target wasm32-unknown-unknown \
   --manifest-path examples/escrow/Cargo.toml
+cargo build --release --target wasm32-unknown-unknown \
+  --manifest-path examples/amm-swap/Cargo.toml
+cargo build --release --target wasm32-unknown-unknown \
+  --manifest-path examples/zrc721-nft/Cargo.toml
 ./scripts/demo-phase3.sh
+./scripts/demo-phase5.sh
 ```
 
 Contoh tidak masuk Cargo workspace utama agar CI tidak membutuhkan
-target wasm32; demo Fase 3 membangunnya dari source. Ukuran hasil
-release contoh saat ini sekitar 50–58 KB per contract.
+target wasm32; demo membangunnya dari source. Ukuran hasil release
+contoh saat ini sekitar 50–84 KB per contract.
 
 Deploy/call/view dari CLI:
 
@@ -140,7 +224,6 @@ zeles contract zel...
 
 ## Batasan tersisa
 
-Belum diaudit; belum ada cross-contract call, verifikasi source di
-explorer, storage trie/pruning, rate limit RPC, atau perlindungan DoS
-layak publik. Parameter gas/fee/deposit di atas seluruhnya DRAFT dan
-dapat berubah sebelum public testnet.
+Belum diaudit; belum ada verifikasi source di explorer, storage
+trie/pruning, atau contoh ZRC-1155. Parameter gas/fee/deposit di atas
+seluruhnya DRAFT dan dapat berubah sebelum jaringan dibuka lebih luas.

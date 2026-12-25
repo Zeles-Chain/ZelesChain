@@ -148,7 +148,36 @@ pub fn validate_vote(
             vote.validator
         )));
     }
-    zeles_crypto::verify_vote(vote).map_err(|error| ConsensusError(error.to_string()))
+    // Cache vote yang sudah terverifikasi: tally quorum dipanggil ulang
+    // tiap vote baru, verifikasi ML-DSA yang sama tidak perlu diulang.
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static VERIFIED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let cache_key = hex_encode(&sha3_256(&[
+        vote.chain_id.as_bytes(),
+        &vote.height.to_le_bytes(),
+        &vote.round.to_le_bytes(),
+        vote.kind.as_str().as_bytes(),
+        vote.block_hash.as_bytes(),
+        vote.validator.as_bytes(),
+        vote.signature.as_bytes(),
+    ]));
+    let cache = VERIFIED.get_or_init(|| Mutex::new(HashSet::new()));
+    if cache
+        .lock()
+        .map(|set| set.contains(&cache_key))
+        .unwrap_or(false)
+    {
+        return Ok(());
+    }
+    zeles_crypto::verify_vote(vote).map_err(|error| ConsensusError(error.to_string()))?;
+    if let Ok(mut set) = cache.lock() {
+        if set.len() > 10_000 {
+            set.clear();
+        }
+        set.insert(cache_key);
+    }
+    Ok(())
 }
 
 /// Menghitung stake vote yang valid untuk satu block hash.

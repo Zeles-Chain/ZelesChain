@@ -7,7 +7,9 @@ dari usulan draft yang masih dapat berubah.
 
 - Nama chain: ZELES CHAIN. Token: ZELES, ticker ZEL.
 - Tagline: “Post-Quantum. Proof-of-Stake. Built to Last.”
-- L1 post-quantum Proof-of-Stake, target serius public testnet.
+- L1 post-quantum Proof-of-Stake. Untuk saat ini jaringan lingkaran
+  kecil pemilik dan beberapa orang; arsitektur disiapkan agar dapat
+  dikembangkan lebih luas nanti.
 - Core dibangun sendiri dalam Rust.
 - Consensus Proof-of-Stake BFT.
 - Signature ML-DSA-44 untuk akun dan validator.
@@ -121,6 +123,49 @@ dari usulan draft yang masih dapat berubah.
   frontend lokal mudah dites; keduanya bukan konfigurasi public
   testnet final.
 
+## Pilihan implementasi Fase 5
+
+- **Cross-contract call terbatas, bukan ledger token internal AMM.**
+  Alasan: AMM harus memindahkan token ZRC-20 sungguhan milik pengguna
+  (approve + `transfer_from`), dan ledger internal akan memecah saldo
+  token dari standar. Runtime menegakkan: reentrancy ke contract di
+  call stack dilarang (termasuk diri sendiri), kedalaman maksimum 4,
+  gas diteruskan 63/64 sisa fuel, kegagalan subcall rollback atomik
+  dan dikembalikan sebagai error, view read-only menular ke subcall.
+  Trade-off: permukaan runtime lebih besar daripada tanpa cross-call;
+  dimitigasi batas di atas, pola checks-effects-interactions + kunci
+  reentrancy di AMM, dan test reentrancy/rollback.
+- **AMM constant-product ZEL ⇄ ZRC-20** (`examples/amm-swap`), fee
+  0,3% tinggal di pool, LP internal, slippage `min_out`, deadline
+  block height, matematika 256-bit agar amount besar tidak overflow,
+  pembulatan menguntungkan pool. Token fee-on-transfer tidak didukung.
+- **P2P terautentikasi + terenkripsi tanpa libp2p dulu.** Handshake
+  tanda tangan ML-DSA-44 atas transkrip (alamat harus cocok derivasi
+  public key dan ada di allowlist operator), kunci sesi X25519
+  ephemeral + HKDF-SHA256, frame ChaCha20-Poly1305 nonce counter
+  monoton per arah (replay/ubahan ditolak). Discovery: peer statis +
+  peer exchange terbatas hanya ke identitas allowlist. Crate:
+  `x25519-dalek`, `chacha20poly1305`, `hkdf` (RustCrypto/dalek).
+  Batasan: belum NAT traversal, belum diaudit, DoS hanya allowlist +
+  timeout + batas frame; libp2p tetap opsi saat jaringan membesar.
+- **RPC hardening lingkaran kecil:** rate limit token bucket per IP,
+  batas body 4 MB (413), batas 32 request bersamaan (503), header
+  keamanan, CORS dapat dibatasi env, error internal tidak bocor.
+  tiny_http tanpa timeout baca socket: paparan publik butuh reverse
+  proxy TLS + timeout.
+- **Faucet developer tanpa OAuth:** allowlist alamat dan/atau kode
+  undangan operator (perbandingan hash tahan timing), klaim 100 ZEL,
+  batas saldo developer lebih tinggi. Turnstile siap pakai lewat env
+  dan nonaktif secara default. OAuth dapat menggantikan kode undangan
+  nanti tanpa mengubah API klaim.
+- **ZRC-721 diimplementasikan** (`examples/zrc721-nft`); **ZRC-1155
+  distandarkan** di `docs/contracts.md`, contohnya menyusul.
+- **Scope saat ini lingkaran kecil** (pemilik + beberapa orang, tanpa
+  VPS): validator dijalankan sendiri-sendiri, frontend statis, pool
+  Swap di-seed akun genesis di devnet lokal. Jalur pengembangan ke
+  jaringan lebih luas tetap terbuka (validator komunitas, audit,
+  hardening publik) tanpa bongkar arsitektur.
+
 ## Draft (belum final)
 
 - Chain ID testnet `zeles-testnet-1`.
@@ -142,12 +187,16 @@ dari usulan draft yang masih dapat berubah.
 - Storage deposit contract 100 base unit per byte kode; batas memori
   contract 16 MiB, total storage 1 MiB, key 256 byte, value 16 KiB,
   input/return 64 KiB.
-- Kedalaman cross-contract call: belum ada (fitur ditunda); parameter
-  kedalaman ditentukan saat fitur dirancang.
+- Kedalaman cross-contract call maksimum 4; biaya dasar subcall
+  5.000 gas. Fee swap AMM 0,3%.
 - Batas saldo untuk klaim faucet umum 50 testnet ZEL.
 - Fee default transfer/staking SDK/wallet 0,001 ZEL; gas limit default contract 2.000.000.
 - Faucet: budget harian 10.000 ZEL; cooldown devnet lokal 60 detik (testnet draft 24 jam).
-- Rate limit RPC devnet 600 request/menit/IP.
+- Rate limit RPC 600 request/menit/IP, burst 120, body maks 4 MB,
+  32 request bersamaan.
+- Downtime dihitung maksimum satu missed per validator per height,
+  agar satu height lambat tidak menjail semua validator sekaligus.
+  Satu koneksi P2P per peer (tie-break alamat lebih kecil).
 - Jumlah validator per fase pada roadmap.
 
 ## Keputusan terbuka

@@ -15,10 +15,18 @@
 //! Contract hanya dapat mengimpor host API modul `zeles` versi 1 di bawah
 //! ini. Tidak ada akses filesystem, jaringan, clock acak, atau randomness.
 //!
-//! Cross-contract call SENGAJA ditunda di Fase 3: tidak ada host function
-//! untuk memanggil contract lain, sehingga reentrancy tidak mungkin.
-//! Contract dapat mentransfer ZEL keluar lewat host function `transfer`;
-//! penerima tidak menjalankan kode apa pun saat menerima.
+//! Fase 5 menambahkan cross-contract call terbatas lewat host function
+//! `call_contract`: kedalaman maksimum [`MAX_CALL_DEPTH`], contract yang
+//! sedang berada di call stack tidak boleh dipanggil lagi (reentrancy
+//! mustahil, termasuk memanggil diri sendiri), gas yang diteruskan
+//! 63/64 sisa fuel pemanggil, dan kegagalan subcall me-rollback atomik
+//! seluruh perubahan subcall (storage, saldo, transfer, log/event)
+//! tanpa menggagalkan pemanggil. Identitas `caller` di contract tujuan
+//! adalah alamat contract pemanggil, sehingga pola approve +
+//! `transfer_from` ZRC-20 bekerja untuk AMM. View call meneruskan
+//! read-only ke semua subcall dan melarang attached value.
+//! Contract juga dapat mentransfer ZEL keluar lewat host function
+//! `transfer`; penerima tidak menjalankan kode apa pun saat menerima.
 //!
 //! Gas = fuel wasmi ditambah biaya host function yang ditabelkan di sini.
 //! Semua parameter batas adalah DRAFT (lihat `zeles_types`).
@@ -51,6 +59,10 @@ pub const DRAFT_SHA3_GAS: u64 = 500;
 pub const DRAFT_MAX_LOGS_PER_CALL: usize = 64;
 /// Batas total byte log+event per eksekusi (DRAFT).
 pub const DRAFT_MAX_LOG_BYTES_PER_CALL: usize = 16 * 1024;
+/// Biaya gas dasar satu cross-contract call (DRAFT, di luar gas subcall).
+pub const DRAFT_CROSS_CALL_GAS: u64 = 5_000;
+/// Kedalaman call stack maksimum termasuk contract terluar (DRAFT).
+pub const MAX_CALL_DEPTH: usize = 4;
 
 /// Entry point contract yang dieksekusi.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,9 +94,19 @@ pub struct ExecutionContext {
     pub read_only: bool,
 }
 
-/// Hasil eksekusi contract. Pada kegagalan, `storage` dan `transfers`
-/// harus dibuang pemanggil (rollback); runtime mengembalikannya apa adanya
-/// hanya untuk inspeksi test.
+/// Satu contract dalam "dunia" eksekusi: kode immutable, storage, dan
+/// saldo ZEL (base unit). State membangun dunia dari snapshot chain dan
+/// menerapkannya kembali hanya bila eksekusi terluar sukses.
+#[derive(Debug, Clone)]
+pub struct ContractWorldEntry {
+    pub code: Vec<u8>,
+    pub storage: BTreeMap<Vec<u8>, Vec<u8>>,
+    pub balance: u128,
+}
+
+/// Hasil eksekusi contract. Pada kegagalan, `storage`, `transfers`, dan
+/// `world` harus dibuang pemanggil (rollback); runtime mengembalikannya
+/// apa adanya hanya untuk inspeksi test.
 #[derive(Debug, Clone)]
 pub struct ExecutionOutcome {
     pub success: bool,
@@ -93,13 +115,23 @@ pub struct ExecutionOutcome {
     pub logs: Vec<String>,
     pub events: Vec<String>,
     pub storage: BTreeMap<Vec<u8>, Vec<u8>>,
-    /// Transfer ZEL keluar dari contract: (alamat penerima, base unit).
+    /// Transfer ZEL keluar ke alamat non-contract: (penerima, base unit).
+    /// Saldo contract pengirim sudah terpotong di `world`; transfer ke
+    /// contract lain langsung mengkredit saldo contract itu di `world`.
     pub transfers: Vec<(String, u128)>,
+    /// Dunia contract setelah eksekusi (storage + saldo semua contract
+    /// yang disentuh, termasuk subcall yang sukses).
+    pub world: BTreeMap<String, ContractWorldEntry>,
     pub error: Option<String>,
 }
 
 impl ExecutionOutcome {
-    fn failed(gas_used: u64, error: String, storage: BTreeMap<Vec<u8>, Vec<u8>>) -> Self {
+    fn failed(
+        gas_used: u64,
+        error: String,
+        storage: BTreeMap<Vec<u8>, Vec<u8>>,
+        world: BTreeMap<String, ContractWorldEntry>,
+    ) -> Self {
         Self {
             success: false,
             gas_used,
@@ -108,6 +140,7 @@ impl ExecutionOutcome {
             events: Vec::new(),
             storage,
             transfers: Vec::new(),
+            world,
             error: Some(error),
         }
     }
@@ -125,6 +158,8 @@ struct HostState {
     transfers: Vec<(String, u128)>,
     /// Saldo contract yang masih dapat ditransfer keluar.
     spendable: u128,
+    world: BTreeMap<String, ContractWorldEntry>,
+    call_stack: Vec<String>,
     limits: StoreLimits,
 }
 
@@ -166,6 +201,11 @@ fn host_api() -> Vec<(&'static str, Vec<ValType>, Vec<ValType>)> {
         ("log", vec![I32, I32], vec![]),
         ("event", vec![I32, I32], vec![]),
         ("transfer", vec![I32, I32, I32], vec![I32]),
+        (
+            "call_contract",
+            vec![I32, I32, I32, I32, I32, I32, I32],
+            vec![I32],
+        ),
         ("sha3_256", vec![I32, I32, I32], vec![]),
         (
             "verify_ml_dsa",
@@ -562,9 +602,200 @@ fn build_linker(engine: &Engine) -> Linker<HostState> {
                 if amount > state.spendable {
                     return Ok(-1);
                 }
+                if to == state.ctx.contract_address {
+                    // Transfer ke diri sendiri: tidak mengubah saldo.
+                    return Ok(0);
+                }
                 state.spendable -= amount;
-                state.transfers.push((to, amount));
+                if let Some(entry) = state.world.get_mut(&to) {
+                    // Penerima contract: kredit langsung di dunia eksekusi;
+                    // kode penerima tidak dijalankan.
+                    match entry.balance.checked_add(amount) {
+                        Some(balance) => entry.balance = balance,
+                        None => {
+                            state.spendable += amount;
+                            return Ok(-1);
+                        }
+                    }
+                } else {
+                    state.transfers.push((to, amount));
+                }
                 Ok(0)
+            },
+        )
+        .expect("definisi host unik");
+
+    linker
+        .func_wrap(
+            m,
+            "call_contract",
+            |mut caller: Caller<'_, HostState>,
+             addr_ptr: i32,
+             addr_len: i32,
+             method_ptr: i32,
+             method_len: i32,
+             args_ptr: i32,
+             args_len: i32,
+             attached_ptr: i32|
+             -> HostResult<i32> {
+                // Kegagalan subcall bukan trap: register berisi pesan error
+                // dan return -1, pemanggil memutuskan lanjut atau revert.
+                fn fail(state: &mut HostState, message: &str) -> i32 {
+                    state.register = message.as_bytes().to_vec();
+                    -1
+                }
+                if addr_len < 0 || method_len < 0 || args_len < 0 {
+                    return Err(host_error("panjang argumen call_contract negatif"));
+                }
+                if args_len as usize > DRAFT_MAX_CONTRACT_IO_BYTES {
+                    return Err(host_error("args call_contract melebihi batas draft"));
+                }
+                charge(
+                    &mut caller,
+                    DRAFT_CROSS_CALL_GAS
+                        + DRAFT_HOST_BYTE_GAS * (addr_len + method_len + args_len).max(0) as u64,
+                )?;
+                let address = match String::from_utf8(read_mem(&caller, addr_ptr, addr_len)?) {
+                    Ok(address) if is_valid_address(&address) => address,
+                    _ => {
+                        return Ok(fail(
+                            caller.data_mut(),
+                            "alamat contract tujuan tidak valid",
+                        ))
+                    }
+                };
+                let method = match String::from_utf8(read_mem(&caller, method_ptr, method_len)?) {
+                    Ok(method) if !method.is_empty() && method.len() <= 128 => method,
+                    _ => return Ok(fail(caller.data_mut(), "method call_contract tidak valid")),
+                };
+                let args = read_mem(&caller, args_ptr, args_len)?;
+                let attached_bytes = read_mem(&caller, attached_ptr, 16)?;
+                let attached = u128::from_le_bytes(attached_bytes.try_into().expect("16 byte"));
+                {
+                    let state = caller.data();
+                    if state.ctx.read_only && attached != 0 {
+                        return Ok(fail(
+                            caller.data_mut(),
+                            "attached value dilarang pada view call",
+                        ));
+                    }
+                    if attached > state.spendable {
+                        return Ok(fail(
+                            caller.data_mut(),
+                            "saldo contract tidak cukup untuk attached value subcall",
+                        ));
+                    }
+                    if state.call_stack.contains(&address) {
+                        return Ok(fail(
+                            caller.data_mut(),
+                            "reentrancy dilarang: contract tujuan sedang di call stack",
+                        ));
+                    }
+                    if state.call_stack.len() >= MAX_CALL_DEPTH {
+                        return Ok(fail(
+                            caller.data_mut(),
+                            "kedalaman cross-contract call maksimum tercapai",
+                        ));
+                    }
+                    if !state.world.contains_key(&address) {
+                        return Ok(fail(caller.data_mut(), "contract tujuan tidak ditemukan"));
+                    }
+                }
+                // Snapshot dunia untuk rollback subcall yang gagal.
+                let backup_world = caller.data().world.clone();
+                let caller_address = caller.data().ctx.contract_address.clone();
+                let block_height = caller.data().ctx.block_height;
+                let read_only = caller.data().ctx.read_only;
+                let mut world = std::mem::take(&mut caller.data_mut().world);
+                // Sinkronkan storage+saldo pemanggil ke dunia; attached
+                // value berpindah ke contract tujuan sebelum eksekusi.
+                if let Some(entry) = world.get_mut(&caller_address) {
+                    entry.storage = caller.data().storage.clone();
+                    entry.balance = caller.data().spendable - attached;
+                }
+                let callee = world.get(&address).expect("sudah dicek").clone();
+                let callee_balance = match callee.balance.checked_add(attached) {
+                    Some(balance) => balance,
+                    None => {
+                        caller.data_mut().world = backup_world;
+                        return Ok(fail(caller.data_mut(), "saldo contract tujuan overflow"));
+                    }
+                };
+                if let Some(entry) = world.get_mut(&address) {
+                    entry.balance = callee_balance;
+                }
+                let mut input = Vec::with_capacity(method.len() + 1 + args.len());
+                input.extend_from_slice(method.as_bytes());
+                input.push(0);
+                input.extend_from_slice(&args);
+                // Teruskan 63/64 sisa fuel agar pemanggil selalu punya gas
+                // untuk menangani kegagalan subcall.
+                let remaining = caller.get_fuel().unwrap_or(0);
+                let nested_gas = remaining.saturating_mul(63) / 64;
+                let mut stack = caller.data().call_stack.clone();
+                stack.push(address.clone());
+                let outcome = execute_inner(
+                    &callee.code,
+                    EntryPoint::Call,
+                    &input,
+                    ExecutionContext {
+                        caller: caller_address.clone(),
+                        contract_address: address.clone(),
+                        block_height,
+                        attached_value: attached,
+                        contract_balance: callee_balance,
+                        read_only,
+                    },
+                    callee.storage.clone(),
+                    nested_gas,
+                    world,
+                    stack,
+                );
+                charge(&mut caller, outcome.gas_used)?;
+                if !outcome.success {
+                    let message = outcome
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "subcall gagal".to_string());
+                    caller.data_mut().world = backup_world;
+                    return Ok(fail(caller.data_mut(), &message));
+                }
+                // Batas log/event gabungan tetap ditegakkan di pemanggil.
+                let log_bytes: usize = outcome
+                    .logs
+                    .iter()
+                    .chain(outcome.events.iter())
+                    .map(|text| text.len())
+                    .sum();
+                {
+                    let state = caller.data();
+                    if state.logs.len()
+                        + state.events.len()
+                        + outcome.logs.len()
+                        + outcome.events.len()
+                        > DRAFT_MAX_LOGS_PER_CALL
+                        || state.log_bytes + log_bytes > DRAFT_MAX_LOG_BYTES_PER_CALL
+                    {
+                        caller.data_mut().world = backup_world;
+                        return Ok(fail(
+                            caller.data_mut(),
+                            "batas log/event per call terlampaui (draft)",
+                        ));
+                    }
+                }
+                let state = caller.data_mut();
+                state.world = outcome.world;
+                if let Some(entry) = state.world.get(&caller_address) {
+                    state.storage = entry.storage.clone();
+                    state.spendable = entry.balance;
+                }
+                state.transfers.extend(outcome.transfers);
+                state.log_bytes += log_bytes;
+                state.logs.extend(outcome.logs);
+                state.events.extend(outcome.events);
+                let len = outcome.return_value.len() as i32;
+                state.register = outcome.return_value;
+                Ok(len)
             },
         )
         .expect("definisi host unik");
@@ -620,8 +851,9 @@ fn build_linker(engine: &Engine) -> Linker<HostState> {
     linker
 }
 
-/// Mengeksekusi contract. Tidak pernah panik ke pemanggil: trap,
-/// out-of-gas, dan revert (return code bukan 0) menjadi outcome gagal.
+/// Mengeksekusi satu contract tanpa dunia contract lain (subcall akan
+/// gagal "tidak ditemukan"). Dipakai test dan jalur sederhana; state
+/// memakai [`execute_with_world`].
 pub fn execute(
     code: &[u8],
     entry: EntryPoint,
@@ -630,20 +862,74 @@ pub fn execute(
     storage: BTreeMap<Vec<u8>, Vec<u8>>,
     gas_limit: u64,
 ) -> ExecutionOutcome {
+    let mut world = BTreeMap::new();
+    world.insert(
+        ctx.contract_address.clone(),
+        ContractWorldEntry {
+            code: code.to_vec(),
+            storage: storage.clone(),
+            balance: ctx.contract_balance,
+        },
+    );
+    execute_with_world(code, entry, input, ctx, storage, gas_limit, world)
+}
+
+/// Mengeksekusi contract dengan dunia contract lengkap agar
+/// `call_contract` dapat mencapai contract lain. Entri contract yang
+/// dieksekusi di `world` disinkronkan dari argumen. Tidak pernah panik
+/// ke pemanggil: trap, out-of-gas, dan revert menjadi outcome gagal.
+pub fn execute_with_world(
+    code: &[u8],
+    entry: EntryPoint,
+    input: &[u8],
+    ctx: ExecutionContext,
+    storage: BTreeMap<Vec<u8>, Vec<u8>>,
+    gas_limit: u64,
+    mut world: BTreeMap<String, ContractWorldEntry>,
+) -> ExecutionOutcome {
+    world.insert(
+        ctx.contract_address.clone(),
+        ContractWorldEntry {
+            code: code.to_vec(),
+            storage: storage.clone(),
+            balance: ctx.contract_balance,
+        },
+    );
+    let stack = vec![ctx.contract_address.clone()];
+    execute_inner(code, entry, input, ctx, storage, gas_limit, world, stack)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_inner(
+    code: &[u8],
+    entry: EntryPoint,
+    input: &[u8],
+    ctx: ExecutionContext,
+    storage: BTreeMap<Vec<u8>, Vec<u8>>,
+    gas_limit: u64,
+    world: BTreeMap<String, ContractWorldEntry>,
+    call_stack: Vec<String>,
+) -> ExecutionOutcome {
     let gas_limit = gas_limit.min(DRAFT_MAX_GAS_PER_TX);
     if input.len() > DRAFT_MAX_CONTRACT_IO_BYTES {
-        return ExecutionOutcome::failed(0, "input contract melebihi batas draft".into(), storage);
+        return ExecutionOutcome::failed(
+            0,
+            "input contract melebihi batas draft".into(),
+            storage,
+            world,
+        );
     }
     if code.is_empty() || code.len() > DRAFT_MAX_CONTRACT_CODE_BYTES {
         return ExecutionOutcome::failed(
             0,
             "ukuran kode contract di luar batas draft".into(),
             storage,
+            world,
         );
     }
     let (engine, module) = match compiled_module(code) {
         Ok(pair) => pair,
-        Err(error) => return ExecutionOutcome::failed(0, error, storage),
+        Err(error) => return ExecutionOutcome::failed(0, error, storage, world),
     };
     let spendable = ctx.contract_balance;
     let limits = StoreLimitsBuilder::new()
@@ -667,25 +953,37 @@ pub fn execute(
             log_bytes: 0,
             transfers: Vec::new(),
             spendable,
+            world,
+            call_stack,
             limits,
         },
     );
     store.limiter(|state: &mut HostState| &mut state.limits);
     if store.set_fuel(gas_limit).is_err() {
+        let data = store.into_data();
         return ExecutionOutcome::failed(
             0,
             "fuel metering tidak aktif".into(),
-            store.into_data().storage,
+            data.storage,
+            data.world,
         );
     }
     let linker = build_linker(&engine);
     let gas_used =
         |store: &Store<HostState>| gas_limit.saturating_sub(store.get_fuel().unwrap_or(0));
+    // Sinkronkan storage+saldo contract ini ke dunia sebelum outcome.
+    fn finish(mut data: HostState) -> HostState {
+        if let Some(entry) = data.world.get_mut(&data.ctx.contract_address) {
+            entry.storage = data.storage.clone();
+            entry.balance = data.spendable;
+        }
+        data
+    }
     let instance = match linker.instantiate_and_start(&mut store, &module) {
         Ok(instance) => instance,
         Err(error) => {
             let used = gas_used(&store);
-            let data = store.into_data();
+            let data = finish(store.into_data());
             return ExecutionOutcome {
                 success: false,
                 gas_used: used,
@@ -694,6 +992,7 @@ pub fn execute(
                 events: data.events,
                 storage: data.storage,
                 transfers: Vec::new(),
+                world: data.world,
                 error: Some(format!("instansiasi contract gagal: {error}")),
             };
         }
@@ -701,7 +1000,7 @@ pub fn execute(
     // zeles_init opsional: deploy tanpa init dianggap sukses tanpa eksekusi.
     if entry == EntryPoint::Init && module.get_export("zeles_init").is_none() {
         let used = gas_used(&store);
-        let data = store.into_data();
+        let data = finish(store.into_data());
         return ExecutionOutcome {
             success: true,
             gas_used: used,
@@ -710,6 +1009,7 @@ pub fn execute(
             events: data.events,
             storage: data.storage,
             transfers: data.transfers,
+            world: data.world,
             error: None,
         };
     }
@@ -717,7 +1017,7 @@ pub fn execute(
         Ok(func) => func,
         Err(error) => {
             let used = gas_used(&store);
-            let data = store.into_data();
+            let data = finish(store.into_data());
             return ExecutionOutcome::failed(
                 used,
                 format!(
@@ -725,12 +1025,13 @@ pub fn execute(
                     entry.export_name()
                 ),
                 data.storage,
+                data.world,
             );
         }
     };
     let call_result = func.call(&mut store, ());
     let used = gas_used(&store);
-    let data = store.into_data();
+    let data = finish(store.into_data());
     match call_result {
         Ok(0) => ExecutionOutcome {
             success: true,
@@ -740,6 +1041,7 @@ pub fn execute(
             events: data.events,
             storage: data.storage,
             transfers: data.transfers,
+            world: data.world,
             error: None,
         },
         Ok(code) => {
@@ -756,14 +1058,11 @@ pub fn execute(
                 events: data.events,
                 storage: data.storage,
                 transfers: Vec::new(),
+                world: data.world,
                 error: Some(message),
             }
         }
         Err(error) => {
-            // Fuel wasmi ditagih per potongan instruksi, jadi sisa fuel
-            // saat trap out-of-fuel bisa > 0. Normalisasi: out-of-gas
-            // selalu menagih seluruh gas limit agar fee deterministik dan
-            // mudah dijelaskan.
             let out_of_gas = error.as_trap_code() == Some(wasmi::TrapCode::OutOfFuel)
                 || error.to_string().contains("all fuel consumed")
                 || used >= gas_limit;
@@ -780,6 +1079,7 @@ pub fn execute(
                 events: data.events,
                 storage: data.storage,
                 transfers: Vec::new(),
+                world: data.world,
                 error: Some(message),
             }
         }
@@ -933,6 +1233,90 @@ mod tests {
         assert!(validate_module(&vec![0u8; DRAFT_MAX_CONTRACT_CODE_BYTES + 1]).is_err());
         assert!(validate_module(b"bukan wasm").is_err());
         assert!(validate_module(&[]).is_err());
+    }
+
+    // Contract pemanggil: input = alamat tujuan (71 byte). Memanggil
+    // method byte 0x01 (konvensi counter WAT) tanpa args/attached, hasil status subcall ditulis
+    // sebagai i32 di return value.
+    const CALLER_WAT: &str = r#"
+(module
+  (import "zeles" "input_read" (func $input_read (param i32)))
+  (import "zeles" "result_set" (func $result_set (param i32 i32)))
+  (import "zeles" "call_contract" (func $call (param i32 i32 i32 i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 256) "\01")
+  (func (export "zeles_call") (result i32)
+    (local $status i32)
+    (call $input_read (i32.const 0))
+    (local.set $status
+      (call $call (i32.const 0) (i32.const 71)
+                  (i32.const 256) (i32.const 1)
+                  (i32.const 512) (i32.const 0)
+                  (i32.const 1024)))
+    (i32.store (i32.const 2048) (local.get $status))
+    (call $result_set (i32.const 2048) (i32.const 4))
+    (i32.const 0)))
+"#;
+
+    #[test]
+    fn cross_contract_call_updates_callee_and_bans_reentrancy() {
+        let caller_code = wat::parse_str(CALLER_WAT).unwrap();
+        let callee_code = wat::parse_str(COUNTER_WAT).unwrap();
+        validate_module(&caller_code).unwrap();
+        let caller_addr = zeles_types::address_from_digest(&[3u8; 32]);
+        let callee_addr = zeles_types::address_from_digest(&[4u8; 32]);
+        let mut world = BTreeMap::new();
+        world.insert(
+            callee_addr.clone(),
+            ContractWorldEntry {
+                code: callee_code,
+                storage: BTreeMap::from([(b"count".to_vec(), 41u64.to_le_bytes().to_vec())]),
+                balance: 0,
+            },
+        );
+        let mut ctx = ctx(false);
+        ctx.contract_address = caller_addr.clone();
+        let out = execute_with_world(
+            &caller_code,
+            EntryPoint::Call,
+            callee_addr.as_bytes(),
+            ctx.clone(),
+            BTreeMap::new(),
+            2_000_000,
+            world.clone(),
+        );
+        assert!(out.success, "{:?}", out.error);
+        // Status subcall = panjang return value counter (8 byte u64).
+        assert_eq!(
+            i32::from_le_bytes(out.return_value.clone().try_into().unwrap()),
+            8
+        );
+        let callee_storage = &out.world[&callee_addr].storage;
+        assert_eq!(
+            u64::from_le_bytes(
+                callee_storage[b"count".as_slice()]
+                    .clone()
+                    .try_into()
+                    .unwrap()
+            ),
+            42
+        );
+        // Memanggil diri sendiri ditolak sebagai reentrancy (status -1),
+        // pemanggil tetap sukses dan tidak ada state yang berubah.
+        let self_out = execute_with_world(
+            &caller_code,
+            EntryPoint::Call,
+            caller_addr.as_bytes(),
+            ctx,
+            BTreeMap::new(),
+            2_000_000,
+            world,
+        );
+        assert!(self_out.success, "{:?}", self_out.error);
+        assert_eq!(
+            i32::from_le_bytes(self_out.return_value.clone().try_into().unwrap()),
+            -1
+        );
     }
 
     #[test]

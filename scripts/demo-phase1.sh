@@ -69,7 +69,7 @@ TX_ID="$(echo "${TRANSFER_OUT}" | awk '/^tx_id:/ {print $2}')"
 echo "== Saldo setelah transfer =="
 ./target/debug/zeles balance "${ADDR_A}" --rpc "${RPC}"
 ./target/debug/zeles balance "${ADDR_B}" --rpc "${RPC}" | tee "${WORK}/balance-b.txt"
-grep -q "Saldo: 12.5 ZEL" "${WORK}/balance-b.txt"
+grep -c "Saldo: 12.5 ZEL" "${WORK}/balance-b.txt"
 
 echo "== Penolakan: signature rusak dan nonce diubah =="
 python3 - "${RPC}" "${TX_ID}" <<'PY'
@@ -124,7 +124,7 @@ stop_node
 start_node
 ./target/debug/zeles health --rpc "${RPC}"
 ./target/debug/zeles balance "${ADDR_B}" --rpc "${RPC}" | tee "${WORK}/balance-b-after.txt"
-grep -q "Saldo: 12.5 ZEL" "${WORK}/balance-b-after.txt"
+grep -c "Saldo: 12.5 ZEL" "${WORK}/balance-b-after.txt"
 curl -fsS "${RPC}/block/latest" | python3 -c 'import json,sys; b=json.load(sys.stdin); print({k: b[k] for k in ("height","hash","prev_hash","state_root","tx_ids")})' 
 stop_node
 

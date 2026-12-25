@@ -76,8 +76,10 @@ if [[ "${BUILD}" == "1" ]]; then
   cargo build -p zeles-node -p zeles-cli
   echo "== Build core kripto WASM untuk SDK/wallet =="
   (cd packages/sdk-ts && npm run build:wasm)
-  echo "== Build contoh contract hello-counter =="
-  (cd examples/hello-counter && cargo build --target wasm32-unknown-unknown --release)
+  echo "== Build contoh contract (counter, token, AMM, NFT) =="
+  for example in hello-counter zrc20-token amm-swap zrc721-nft; do
+    (cd "examples/${example}" && cargo build --target wasm32-unknown-unknown --release)
+  done
 fi
 [[ -x ./target/debug/zeles-node && -x ./target/debug/zeles ]] || {
   echo "binary belum ada; jalankan tanpa --no-build" >&2; exit 1; }
@@ -158,6 +160,11 @@ cp packages/sdk-ts/wasm/* "${WWW}/wasm/"
 cp assets/branding/zeles-logo.png "${WWW}/assets/zeles-logo.png"
 COUNTER_WASM="examples/hello-counter/target/wasm32-unknown-unknown/release/hello_counter.wasm"
 [[ -f "${COUNTER_WASM}" ]] && cp "${COUNTER_WASM}" "${WWW}/examples/hello-counter.wasm"
+for pair in "zrc20-token zrc20_token zrc20-token" "amm-swap amm_swap amm-swap" "zrc721-nft zrc721_nft zrc721-nft"; do
+  set -- $pair
+  wasm="examples/$1/target/wasm32-unknown-unknown/release/$2.wasm"
+  [[ -f "${wasm}" ]] && cp "${wasm}" "${WWW}/examples/$3.wasm"
+done
 
 wait_health() {
   local index="$1"
@@ -202,6 +209,13 @@ done
 curl -fsS "http://127.0.0.1:${FAUCET_PORT}/api/status" >/dev/null || {
   echo "faucet gagal start; log:" >&2; cat "${DATA_DIR}/logs/faucet.log" >&2; exit 1; }
 
+echo "== Seed pool Swap ZEL/ZUSD =="
+ZELES_RPC="$(rpc 1)" \
+SEED_KEY_FILE="${DATA_DIR}/keys/demo.sk" \
+SWAP_CONFIG_OUT="${DATA_DIR}/swap-config.json" \
+  node scripts/seed-swap.mjs
+cp "${DATA_DIR}/swap-config.json" "${WWW}/swap-config.json"
+
 echo "== Start frontend statis =="
 node scripts/static-server.mjs "${WWW}" "${STATIC_PORT}" \
   >"${DATA_DIR}/logs/static.log" 2>&1 &
@@ -227,8 +241,9 @@ Akun genesis : ${ADDR_DEMO} (760.000.000 ZEL)
 Faucet       : ${ADDR_FAUCET} (200.000.000 ZEL, klaim 10 ZEL)
 
 Coba: buka wallet -> buat wallet 24 kata -> klaim faucet -> kirim ZEL ->
-lihat di explorer -> delegate ke validator -> deploy hello-counter.wasm
-dari http://127.0.0.1:${STATIC_PORT}/examples/hello-counter.wasm
+tab Swap untuk ZEL/ZUSD -> lihat di explorer -> delegate ke validator ->
+deploy hello-counter.wasm dari
+http://127.0.0.1:${STATIC_PORT}/examples/hello-counter.wasm
 
 Tekan Ctrl-C untuk berhenti. Data tersimpan; ./scripts/devnet.sh --reset
 untuk mulai dari genesis baru.

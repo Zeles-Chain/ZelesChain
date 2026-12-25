@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { readFileSync, writeFileSync, renameSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseList, claimTier, devModeEnabled } from "./claim-policy.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -30,6 +31,9 @@ const AMOUNT_ZEL = String(envNum("FAUCET_AMOUNT_ZEL", 10));
 const DEV_AMOUNT_ZEL = String(envNum("FAUCET_DEV_AMOUNT_ZEL", 100));
 const COOLDOWN_SECS = envNum("FAUCET_COOLDOWN_SECS", 86400);
 const MAX_BALANCE_ZEL = String(envNum("FAUCET_MAX_BALANCE_ZEL", 50));
+const DEV_MAX_BALANCE_ZEL = String(envNum("FAUCET_DEV_MAX_BALANCE_ZEL", 500));
+const DEV_ADDRESSES = parseList(process.env.FAUCET_DEV_ADDRESSES);
+const INVITE_CODES = parseList(process.env.FAUCET_INVITE_CODES);
 const DAILY_BUDGET_ZEL = String(envNum("FAUCET_DAILY_BUDGET_ZEL", 10000));
 const TURNSTILE_SECRET = process.env.TURNSTILE_SECRET_KEY || "";
 const TURNSTILE_SITE_KEY = process.env.TURNSTILE_SITE_KEY || "";
@@ -76,8 +80,6 @@ function formatBase(base) {
   const frac = (base % 1_000_000_000n).toString().padStart(9, "0").replace(/0+$/, "");
   return frac ? `${whole}.${frac}` : whole.toString();
 }
-const AMOUNT_BASE = parseZelToBase(AMOUNT_ZEL);
-const MAX_BALANCE_BASE = parseZelToBase(MAX_BALANCE_ZEL);
 const DAILY_BUDGET_BASE = parseZelToBase(DAILY_BUDGET_ZEL);
 
 // --- State persisten: cooldown per alamat/IP + budget harian (UTC) ---
@@ -248,6 +250,7 @@ async function verifyCaptcha(token, ip) {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: form,
+    signal: AbortSignal.timeout(5000),
   });
   const data = await res.json().catch(() => ({}));
   return data.success === true;
@@ -261,10 +264,9 @@ function statusPayload(extra = {}) {
     captcha_enabled: Boolean(TURNSTILE_SECRET),
     turnstile_site_key: TURNSTILE_SITE_KEY || null,
     daily_remaining_zel: formatBase(dailyRemainingBase()),
-    // Mode developer terverifikasi belum aktif (belum ada OAuth); angka ini
-    // hanya konfigurasi rencana, klaim publik tetap AMOUNT_ZEL.
+    // Mode developer: allowlist alamat/kode undangan operator.
     dev_amount_zel: DEV_AMOUNT_ZEL,
-    dev_mode_enabled: false,
+    dev_mode_enabled: devModeEnabled({ devAddresses: DEV_ADDRESSES, inviteCodes: INVITE_CODES }),
     ...extra,
   };
 }
@@ -302,7 +304,7 @@ function enqueue(task) {
   return run;
 }
 
-async function processClaim(address, captchaToken, ip) {
+async function processClaim(address, captchaToken, ip, inviteCode) {
   // Validasi format dulu (400) bahkan sebelum SDK siap.
   if (typeof address !== "string" || !/^zel[0-9a-f]{68}$/.test(address)) {
     return [400, { error: "Alamat tidak valid: harus zel + 68 karakter hex kecil." }];
@@ -329,7 +331,19 @@ async function processClaim(address, captchaToken, ip) {
       }];
     }
   }
-  if (dailyRemainingBase() < AMOUNT_BASE) {
+  const tier = claimTier({
+    address,
+    inviteCode,
+    devAddresses: DEV_ADDRESSES,
+    inviteCodes: INVITE_CODES,
+    amountZel: AMOUNT_ZEL,
+    devAmountZel: DEV_AMOUNT_ZEL,
+    maxBalanceZel: MAX_BALANCE_ZEL,
+    devMaxBalanceZel: DEV_MAX_BALANCE_ZEL,
+  });
+  const amountBase = parseZelToBase(tier.amountZel);
+  const maxBalanceBase = parseZelToBase(tier.maxBalanceZel);
+  if (dailyRemainingBase() < amountBase) {
     return [429, {
       error: "Budget faucet hari ini sudah habis. Coba lagi besok (reset UTC).",
       retry_after_secs: secsUntilUtcMidnight(),
@@ -348,21 +362,21 @@ async function processClaim(address, captchaToken, ip) {
   const recipientBase = recipient.balance_base_units !== undefined
     ? BigInt(recipient.balance_base_units)
     : parseZelToBase(recipient.balance_zel ?? "0");
-  if (recipientBase > MAX_BALANCE_BASE) {
+  if (recipientBase > maxBalanceBase) {
     return [400, {
-      error: `Saldo alamat ini sudah di atas batas faucet (${MAX_BALANCE_ZEL} ZEL). ` +
+      error: `Saldo alamat ini sudah di atas batas faucet (${tier.maxBalanceZel} ZEL). ` +
         "Faucet untuk yang saldonya masih kecil.",
     }];
   }
   const faucetBase = faucetBalance.balance_base_units !== undefined
     ? BigInt(faucetBalance.balance_base_units)
     : parseZelToBase(faucetBalance.balance_zel ?? "0");
-  if (faucetBase < AMOUNT_BASE) {
+  if (faucetBase < amountBase) {
     return [503, { error: "Saldo faucet kosong. Operator perlu mengisi ulang akun faucet." }];
   }
   let result;
   try {
-    result = await client.transfer(faucetWallet, address, AMOUNT_ZEL, {
+    result = await client.transfer(faucetWallet, address, tier.amountZel, {
       feeZelStr: sdk.DRAFT_DEFAULT_FEE_ZEL || "0.001",
     });
   } catch (err) {
@@ -371,11 +385,12 @@ async function processClaim(address, captchaToken, ip) {
   state.claims[address] = Date.now();
   state.ips[ip] = Date.now();
   rollDayIfNeeded();
-  state.spent_base = (BigInt(state.spent_base || "0") + AMOUNT_BASE).toString();
+  state.spent_base = (BigInt(state.spent_base || "0") + amountBase).toString();
   saveState();
   return [200, {
     tx_id: result.tx_id,
-    amount_zel: AMOUNT_ZEL,
+    amount_zel: tier.amountZel,
+    tier: tier.tier,
     height: result.height ?? null,
   }];
 }
@@ -423,7 +438,7 @@ const server = createServer(async (req, res) => {
         return;
       }
       const [status, payload] = await enqueue(
-        () => processClaim(body.address, body.captcha_token, ip),
+        () => processClaim(body.address, body.captcha_token, ip, body.invite_code),
       );
       sendJson(res, status, payload);
       return;
@@ -436,9 +451,10 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`ZELES faucet devnet jalan di http://${HOST}:${PORT} (RPC ${RPC_URL})`);
+  console.log(`ZELES faucet jalan di http://${HOST}:${PORT} (RPC ${RPC_URL})`);
   console.log(`Klaim publik ${AMOUNT_ZEL} ZEL / ${COOLDOWN_SECS} detik; ` +
-    `captcha ${TURNSTILE_SECRET ? "aktif (Turnstile)" : "NONAKTIF (mode lokal)"}.`);
+    `captcha ${TURNSTILE_SECRET ? "aktif (Turnstile)" : "nonaktif"}; ` +
+    `mode developer ${devModeEnabled({ devAddresses: DEV_ADDRESSES, inviteCodes: INVITE_CODES }) ? "aktif" : "nonaktif"}.`);
   ensureSdk().then((ok) => {
     if (ok) console.log(`Alamat faucet: ${faucetWallet.address}`);
     else console.warn("SDK/WASM belum siap; /api/status akan 503 sampai SDK tersedia " +

@@ -22,15 +22,23 @@
 //! Fase 2 memakai hook submit untuk memasukkan transaksi ke mempool dan
 //! meng-gossip-nya; respons POST /tx berstatus `pending` sampai final.
 //!
-//! CORS: semua respons JSON membawa `Access-Control-Allow-Origin: *` dan
-//! preflight `OPTIONS` dijawab 204, agar web wallet/explorer lokal bisa
-//! membaca RPC ini dari browser.
+//! Keamanan Fase 5 (lingkaran kecil, fondasi bisa diskalakan):
+//! - Rate limit token bucket per IP (default 600/menit, burst 120),
+//!   di luar preflight OPTIONS; melebihi batas dibalas 429 + Retry-After.
+//! - Batas ukuran body (default 4 MB, cukup deploy WASM hex 512 KB),
+//!   dibalas 413. Batas request bersamaan (default 32); selebihnya 503.
+//! - Header keamanan di semua respons (nosniff, frame deny, no-store,
+//!   CSP `default-src 'none'` untuk API JSON).
+//! - CORS terkendali: default `*` untuk frontend lokal; operator dapat
+//!   membatasi lewat `ZELES_RPC_CORS_ORIGINS` (daftar origin dipisah
+//!   koma). Origin di luar daftar tidak menerima header CORS.
+//! - Error storage/internal tidak membocorkan detail ke klien.
 //!
-//! Rate limit dasar per IP: maksimum 600 request per menit per alamat IP
-//! (jendela tetap), di luar preflight OPTIONS. Melebihi batas dibalas 429
-//! JSON `{"error": ...}`. Batas ini sengaja longgar untuk devnet lokal dan
-//! demo/e2e; jangan paparkan RPC ini ke internet publik apa adanya —
-//! public testnet membutuhkan perlindungan DoS yang sebenarnya.
+//! Konfigurasi env: `ZELES_RPC_RATE_PER_MINUTE`, `ZELES_RPC_BURST`,
+//! `ZELES_RPC_MAX_BODY_BYTES`, `ZELES_RPC_MAX_CONCURRENT`,
+//! `ZELES_RPC_CORS_ORIGINS`. Batasan: tiny_http tidak menyediakan
+//! timeout baca socket; untuk paparan publik letakkan reverse proxy
+//! dengan timeout + TLS di depan RPC ini.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -47,12 +55,95 @@ use zeles_types::{
 /// Nama chain yang dilayani crate ini.
 pub const CHAIN_NAME: &str = zeles_types::CHAIN_NAME;
 
-/// Batas ukuran body request. Deploy contract membawa kode WASM hex
-/// sampai batas draft 512 KB (~1 MB hex) plus kunci/signature ML-DSA-44.
-const MAX_BODY_BYTES: u64 = 4_000_000;
+/// Konfigurasi RPC yang dapat diatur operator lewat env.
+#[derive(Debug, Clone)]
+pub struct RpcConfig {
+    pub rate_per_minute: u32,
+    pub burst: u32,
+    pub max_body_bytes: u64,
+    pub max_concurrent: usize,
+    /// Origin CORS yang diizinkan; `["*"]` berarti semua (default lokal).
+    pub cors_origins: Vec<String>,
+}
+
+impl Default for RpcConfig {
+    fn default() -> Self {
+        Self {
+            rate_per_minute: 600,
+            burst: 120,
+            // Deploy contract membawa kode WASM hex sampai batas draft
+            // 512 KB (~1 MB hex) plus kunci/signature ML-DSA-44.
+            max_body_bytes: 4_000_000,
+            max_concurrent: 32,
+            cors_origins: vec!["*".to_string()],
+        }
+    }
+}
+
+impl RpcConfig {
+    pub fn from_env() -> Self {
+        fn env_u64(name: &str, fallback: u64) -> u64 {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .filter(|v| *v > 0)
+                .unwrap_or(fallback)
+        }
+        let default = Self::default();
+        Self {
+            rate_per_minute: env_u64("ZELES_RPC_RATE_PER_MINUTE", default.rate_per_minute as u64)
+                as u32,
+            burst: env_u64("ZELES_RPC_BURST", default.burst as u64) as u32,
+            max_body_bytes: env_u64("ZELES_RPC_MAX_BODY_BYTES", default.max_body_bytes),
+            max_concurrent: env_u64("ZELES_RPC_MAX_CONCURRENT", default.max_concurrent as u64)
+                as usize,
+            cors_origins: std::env::var("ZELES_RPC_CORS_ORIGINS")
+                .ok()
+                .map(|text| {
+                    text.split(',')
+                        .map(|origin| origin.trim().to_string())
+                        .filter(|origin| !origin.is_empty())
+                        .collect::<Vec<_>>()
+                })
+                .filter(|origins| !origins.is_empty())
+                .unwrap_or(default.cors_origins),
+        }
+    }
+
+    /// Nilai header Access-Control-Allow-Origin untuk origin request,
+    /// atau None bila origin tidak diizinkan.
+    fn cors_allow_origin(&self, origin: Option<&str>) -> Option<String> {
+        if self.cors_origins.iter().any(|o| o == "*") {
+            return Some("*".to_string());
+        }
+        let origin = origin?;
+        self.cors_origins
+            .iter()
+            .find(|allowed| allowed.as_str() == origin)
+            .cloned()
+    }
+}
 
 fn header(name: &[u8], value: &[u8]) -> Header {
-    Header::from_bytes(name, value).expect("header statis valid")
+    Header::from_bytes(name, value).expect("header valid")
+}
+
+fn add_security_headers(
+    response: &mut Response<std::io::Cursor<Vec<u8>>>,
+    cors_origin: Option<&str>,
+) {
+    response.add_header(header(b"X-Content-Type-Options", b"nosniff"));
+    response.add_header(header(b"X-Frame-Options", b"DENY"));
+    response.add_header(header(b"Referrer-Policy", b"no-referrer"));
+    response.add_header(header(b"Cache-Control", b"no-store"));
+    response.add_header(header(
+        b"Content-Security-Policy",
+        b"default-src 'none'; frame-ancestors 'none'",
+    ));
+    if let Some(origin) = cors_origin {
+        response.add_header(header(b"Access-Control-Allow-Origin", origin.as_bytes()));
+        response.add_header(header(b"Vary", b"Origin"));
+    }
 }
 
 fn json_response(status: u16, value: serde_json::Value) -> Response<std::io::Cursor<Vec<u8>>> {
@@ -60,49 +151,55 @@ fn json_response(status: u16, value: serde_json::Value) -> Response<std::io::Cur
     Response::from_data(body)
         .with_status_code(StatusCode(status))
         .with_header(header(b"Content-Type", b"application/json"))
-        .with_header(header(b"Access-Control-Allow-Origin", b"*"))
 }
 
 /// Jawaban preflight CORS: 204 tanpa body.
 fn preflight_response() -> Response<std::io::Cursor<Vec<u8>>> {
     Response::from_data(Vec::new())
         .with_status_code(StatusCode(204))
-        .with_header(header(b"Access-Control-Allow-Origin", b"*"))
         .with_header(header(
             b"Access-Control-Allow-Methods",
             b"GET, POST, OPTIONS",
         ))
         .with_header(header(b"Access-Control-Allow-Headers", b"Content-Type"))
+        .with_header(header(b"Access-Control-Max-Age", b"600"))
 }
 
-/// Batas request per IP per menit (di luar preflight OPTIONS).
-const RATE_LIMIT_PER_MINUTE: u32 = 600;
-const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
-
-/// Rate limiter jendela tetap per alamat IP. Cukup untuk devnet lokal;
-/// lihat dokumentasi modul.
-#[derive(Default)]
+/// Rate limiter token bucket per alamat IP: burst sampai `burst`,
+/// terisi ulang `rate_per_minute`/60 token per detik.
 struct RateLimiter {
-    windows: HashMap<IpAddr, (Instant, u32)>,
+    buckets: HashMap<IpAddr, (f64, Instant)>,
+    rate_per_minute: u32,
+    burst: u32,
 }
 
 impl RateLimiter {
-    /// `true` bila request dari `ip` pada waktu `now` masih dalam batas.
-    fn allow(&mut self, ip: IpAddr, now: Instant) -> bool {
-        // Pangkas jendela lama sesekali agar map tidak tumbuh tanpa batas.
-        if self.windows.len() > 4096 {
-            self.windows
-                .retain(|_, (start, _)| now.duration_since(*start) < RATE_LIMIT_WINDOW);
+    fn new(config: &RpcConfig) -> Self {
+        Self {
+            buckets: HashMap::new(),
+            rate_per_minute: config.rate_per_minute,
+            burst: config.burst,
         }
-        let entry = self.windows.entry(ip).or_insert((now, 0));
-        if now.duration_since(entry.0) >= RATE_LIMIT_WINDOW {
-            *entry = (now, 0);
+    }
+
+    /// Ok bila request diizinkan; Err(detik) = Retry-After.
+    fn allow(&mut self, ip: IpAddr, now: Instant) -> Result<(), u64> {
+        if self.buckets.len() > 4096 {
+            self.buckets
+                .retain(|_, (_, last)| now.duration_since(*last) < Duration::from_secs(600));
         }
-        if entry.1 >= RATE_LIMIT_PER_MINUTE {
-            return false;
+        let capacity = self.burst.max(1) as f64;
+        let refill_per_sec = self.rate_per_minute.max(1) as f64 / 60.0;
+        let entry = self.buckets.entry(ip).or_insert((capacity, now));
+        let elapsed = now.duration_since(entry.1).as_secs_f64();
+        entry.0 = (entry.0 + elapsed * refill_per_sec).min(capacity);
+        entry.1 = now;
+        if entry.0 >= 1.0 {
+            entry.0 -= 1.0;
+            Ok(())
+        } else {
+            Err(((1.0 - entry.0) / refill_per_sec).ceil() as u64)
         }
-        entry.1 += 1;
-        true
     }
 }
 
@@ -224,7 +321,10 @@ fn state_error_response(error: StateError) -> Response<std::io::Cursor<Vec<u8>>>
     match error {
         StateError::Invalid(message) => error_response(400, message),
         StateError::NotFound(message) => error_response(404, message),
-        StateError::Storage(message) => error_response(500, message),
+        StateError::Storage(message) => {
+            eprintln!("RPC error internal: {message}");
+            error_response(500, "error internal")
+        }
     }
 }
 
@@ -239,10 +339,54 @@ pub struct RpcHooks {
     pub submit_evidence: Option<SubmitHook>,
 }
 
+/// Membaca body request dengan batas ukuran; Err adalah respons siap
+/// kirim (413 bila terlalu besar, 400 bila tidak terbaca).
+fn read_body(
+    request: &mut tiny_http::Request,
+    max_bytes: u64,
+) -> Result<String, Response<std::io::Cursor<Vec<u8>>>> {
+    if let Some(length) = request.body_length() {
+        if length as u64 > max_bytes {
+            return Err(error_response(413, "body request terlalu besar"));
+        }
+    }
+    let mut body = String::new();
+    let read = request
+        .as_reader()
+        .take(max_bytes + 1)
+        .read_to_string(&mut body);
+    if read.is_err() {
+        return Err(error_response(400, "body request tidak dapat dibaca"));
+    }
+    if body.len() as u64 > max_bytes {
+        return Err(error_response(413, "body request terlalu besar"));
+    }
+    Ok(body)
+}
+
 fn handle(
     state: &Arc<Mutex<State>>,
     hooks: &RpcHooks,
-    rate_limiter: &mut RateLimiter,
+    config: &RpcConfig,
+    rate_limiter: &Mutex<RateLimiter>,
+    request: &mut tiny_http::Request,
+) -> Response<std::io::Cursor<Vec<u8>>> {
+    let origin = request
+        .headers()
+        .iter()
+        .find(|h| h.field.as_str().to_string().eq_ignore_ascii_case("origin"))
+        .map(|h| h.value.as_str().to_string());
+    let cors = config.cors_allow_origin(origin.as_deref());
+    let mut response = handle_inner(state, hooks, config, rate_limiter, request);
+    add_security_headers(&mut response, cors.as_deref());
+    response
+}
+
+fn handle_inner(
+    state: &Arc<Mutex<State>>,
+    hooks: &RpcHooks,
+    config: &RpcConfig,
+    rate_limiter: &Mutex<RateLimiter>,
     request: &mut tiny_http::Request,
 ) -> Response<std::io::Cursor<Vec<u8>>> {
     let method = request.method().clone();
@@ -253,11 +397,20 @@ fn handle(
         .remote_addr()
         .map(|addr| addr.ip())
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-    if !rate_limiter.allow(ip, Instant::now()) {
-        return error_response(
+    let rate = rate_limiter
+        .lock()
+        .map(|mut limiter| limiter.allow(ip, Instant::now()))
+        .unwrap_or(Ok(()));
+    if let Err(retry_after) = rate {
+        let mut response = error_response(
             429,
-            format!("terlalu banyak request dari IP ini (batas {RATE_LIMIT_PER_MINUTE} per menit)"),
+            format!(
+                "terlalu banyak request dari IP ini (batas {} per menit)",
+                config.rate_per_minute
+            ),
         );
+        response.add_header(header(b"Retry-After", retry_after.to_string().as_bytes()));
+        return response;
     }
     let url = request.url().to_string();
     let path = url.split('?').next().unwrap_or("/").to_string();
@@ -453,14 +606,10 @@ fn handle(
             Err(error) => state_error_response(error),
         },
         (Method::Post, ["tx"]) => {
-            let mut body = String::new();
-            let read = request
-                .as_reader()
-                .take(MAX_BODY_BYTES + 1)
-                .read_to_string(&mut body);
-            if read.is_err() || body.len() as u64 > MAX_BODY_BYTES {
-                return error_response(400, "body transaksi tidak dapat dibaca atau terlalu besar");
-            }
+            let body = match read_body(request, config.max_body_bytes) {
+                Ok(body) => body,
+                Err(response) => return response,
+            };
             let tx: TransferTx = match serde_json::from_str(&body) {
                 Ok(tx) => tx,
                 Err(error) => {
@@ -558,14 +707,10 @@ fn handle(
             Err(error) => state_error_response(error),
         },
         (Method::Post, ["evidence"]) => {
-            let mut body = String::new();
-            let read = request
-                .as_reader()
-                .take(MAX_BODY_BYTES + 1)
-                .read_to_string(&mut body);
-            if read.is_err() || body.len() as u64 > MAX_BODY_BYTES {
-                return error_response(400, "body bukti tidak dapat dibaca atau terlalu besar");
-            }
+            let body = match read_body(request, config.max_body_bytes) {
+                Ok(body) => body,
+                Err(response) => return response,
+            };
             let evidence: DoubleSignEvidence = match serde_json::from_str(&body) {
                 Ok(evidence) => evidence,
                 Err(error) => {
@@ -604,14 +749,10 @@ fn handle(
             Err(error) => state_error_response(error),
         },
         (Method::Post, ["contract", address, "view"]) => {
-            let mut body = String::new();
-            let read = request
-                .as_reader()
-                .take(MAX_BODY_BYTES + 1)
-                .read_to_string(&mut body);
-            if read.is_err() || body.len() as u64 > MAX_BODY_BYTES {
-                return error_response(400, "body view tidak dapat dibaca atau terlalu besar");
-            }
+            let body = match read_body(request, config.max_body_bytes) {
+                Ok(body) => body,
+                Err(response) => return response,
+            };
             let request_json: serde_json::Value = match serde_json::from_str(&body) {
                 Ok(value) => value,
                 Err(error) => {
@@ -685,18 +826,42 @@ pub fn serve(state: State, listen: &str) -> std::io::Result<()> {
 }
 
 /// Menjalankan server RPC dengan state bersama dan hook consensus.
+/// Request ditangani thread terpisah dengan batas bersamaan dari
+/// konfigurasi env; selebihnya dibalas 503.
 pub fn serve_shared(
     state: Arc<Mutex<State>>,
     listen: &str,
     hooks: RpcHooks,
 ) -> std::io::Result<()> {
+    let config = RpcConfig::from_env();
     let server = Server::http(listen)
         .map_err(|error| std::io::Error::other(format!("gagal listen {listen}: {error}")))?;
-    let mut rate_limiter = RateLimiter::default();
+    let rate_limiter = Arc::new(Mutex::new(RateLimiter::new(&config)));
+    let config = Arc::new(config);
+    // Semaphore sederhana: token di channel = slot request bersamaan.
+    let (slot_tx, slot_rx) = std::sync::mpsc::sync_channel::<()>(config.max_concurrent);
+    for _ in 0..config.max_concurrent {
+        let _ = slot_tx.try_send(());
+    }
+    let slot_rx = Arc::new(Mutex::new(slot_rx));
     for mut request in server.incoming_requests() {
-        let response = handle(&state, &hooks, &mut rate_limiter, &mut request);
-        // Klien yang putus di tengah jalan bukan alasan node berhenti.
-        let _ = request.respond(response);
+        let slot = slot_rx.lock().ok().and_then(|rx| rx.try_recv().ok());
+        if slot.is_none() {
+            let mut response = error_response(503, "server sibuk, coba lagi sebentar");
+            add_security_headers(&mut response, None);
+            let _ = request.respond(response);
+            continue;
+        }
+        let state = Arc::clone(&state);
+        let hooks = hooks.clone();
+        let config = Arc::clone(&config);
+        let rate_limiter = Arc::clone(&rate_limiter);
+        let slot_tx = slot_tx.clone();
+        std::thread::spawn(move || {
+            let response = handle(&state, &hooks, &config, &rate_limiter, &mut request);
+            let _ = request.respond(response);
+            let _ = slot_tx.try_send(());
+        });
     }
     Ok(())
 }
@@ -738,17 +903,46 @@ mod tests {
     }
 
     #[test]
-    fn rate_limiter_allows_then_blocks_then_resets() {
-        let mut limiter = RateLimiter::default();
+    fn rate_limiter_token_bucket_burst_then_refill() {
+        let config = RpcConfig {
+            rate_per_minute: 60,
+            burst: 3,
+            ..RpcConfig::default()
+        };
+        let mut limiter = RateLimiter::new(&config);
         let ip = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
         let other = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
         let start = Instant::now();
-        for _ in 0..RATE_LIMIT_PER_MINUTE {
-            assert!(limiter.allow(ip, start));
+        for _ in 0..3 {
+            assert!(limiter.allow(ip, start).is_ok());
         }
-        assert!(!limiter.allow(ip, start));
-        // IP lain tidak ikut terblokir; jendela baru membuka lagi.
-        assert!(limiter.allow(other, start));
-        assert!(limiter.allow(ip, start + RATE_LIMIT_WINDOW));
+        // Burst habis: ditolak dengan Retry-After, IP lain tidak terpengaruh.
+        assert!(limiter.allow(ip, start).is_err());
+        assert!(limiter.allow(other, start).is_ok());
+        // Setelah 1 detik satu token terisi (60/menit).
+        assert!(limiter.allow(ip, start + Duration::from_secs(1)).is_ok());
+    }
+
+    #[test]
+    fn cors_allowlist_is_enforced() {
+        let config = RpcConfig {
+            cors_origins: vec!["http://127.0.0.1:18080".to_string()],
+            ..RpcConfig::default()
+        };
+        assert_eq!(
+            config
+                .cors_allow_origin(Some("http://127.0.0.1:18080"))
+                .as_deref(),
+            Some("http://127.0.0.1:18080")
+        );
+        assert_eq!(
+            config.cors_allow_origin(Some("https://jahat.example")),
+            None
+        );
+        assert_eq!(config.cors_allow_origin(None), None);
+        assert_eq!(
+            RpcConfig::default().cors_allow_origin(None).as_deref(),
+            Some("*")
+        );
     }
 }

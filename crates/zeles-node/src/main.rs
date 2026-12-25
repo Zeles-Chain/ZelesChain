@@ -4,15 +4,20 @@
 //! - `zeles-node init --data-dir DIR --dev-address zel...`
 //! - `zeles-node run --data-dir DIR [--listen 127.0.0.1:26657]`
 //!
-//! Mode consensus Fase 2 (devnet lokal, belum diaudit, bukan mainnet):
+//! Mode consensus (lingkaran kecil, belum diaudit, bukan mainnet):
 //! - `zeles-node init --data-dir DIR --genesis genesis.json`
 //! - `zeles-node run --data-dir DIR --listen 127.0.0.1:26657 \
 //!     --p2p-listen 127.0.0.1:26656 --peers 127.0.0.1:26655,... \
-//!     [--validator-key validator.sk] [--block-time-ms 2000] \
+//!     [--validator-key validator.sk] [--node-key node.sk] \
+//!     [--allowed-peers zel...,zel...] [--block-time-ms 2000] \
 //!     [--round-timeout-ms 3000]`
 //!
-//! Tanpa `--validator-key` node adalah full node yang mengikuti dan
-//! memverifikasi finality, serta dapat sinkron dari peer.
+//! P2P Fase 5 terautentikasi ML-DSA dan terenkripsi sesi; hanya alamat
+//! di allowlist (validator genesis + `--allowed-peers`) yang boleh
+//! terhubung. Tanpa `--validator-key` node adalah full node yang
+//! mengikuti dan memverifikasi finality serta dapat sinkron dari peer;
+//! beri `--node-key` agar identitasnya stabil dan dapat di-allowlist
+//! validator lain.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -21,7 +26,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zeles_consensus::{detect_double_sign, tally_votes, verify_finality};
 use zeles_crypto::KeypairZeles;
-use zeles_network::{Message, Network};
+use zeles_network::{Message, Network, NetworkConfig};
 use zeles_state::State;
 use zeles_types::{
     Block, DoubleSignEvidence, GenesisConfig, Proposal, TransferTx, Vote, VoteKind,
@@ -29,7 +34,7 @@ use zeles_types::{
 };
 
 fn usage() -> &'static str {
-    "Penggunaan:\n  zeles-node init --data-dir DIR (--dev-address zel... | --genesis FILE) [--chain-id ID]\n  zeles-node run --data-dir DIR [--listen HOST:PORT] [--p2p-listen HOST:PORT --peers A,B,C] [--validator-key FILE.sk] [--block-time-ms MS] [--round-timeout-ms MS]\n  zeles-node --version"
+    "Penggunaan:\n  zeles-node init --data-dir DIR (--dev-address zel... | --genesis FILE) [--chain-id ID]\n  zeles-node run --data-dir DIR [--listen HOST:PORT] [--p2p-listen HOST:PORT --peers A,B,C] [--validator-key FILE.sk] [--node-key FILE.sk] [--allowed-peers zel...,zel...] [--block-time-ms MS] [--round-timeout-ms MS]\n  zeles-node --version"
 }
 
 fn flag(args: &[String], name: &str) -> Option<String> {
@@ -446,6 +451,9 @@ impl Core {
                     self.request_sync();
                 }
             }
+            Message::Peers { .. } => {
+                // Ditangani lapisan jaringan (peer exchange terbatas).
+            }
             Message::Tx { tx } => {
                 if self.add_to_mempool(tx.clone()).unwrap_or(false) {
                     self.broadcast(&Message::Tx { tx });
@@ -620,16 +628,26 @@ impl Core {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_consensus(
     state: State,
     listen: String,
     p2p_listen: String,
     peers: Vec<String>,
     validator_key: Option<KeypairZeles>,
+    node_key: Option<KeypairZeles>,
+    allowed_extra: HashSet<String>,
     block_time: Duration,
     round_timeout: Duration,
 ) -> Result<(), String> {
     let chain_id = state.chain_id().to_string();
+    // Allowlist P2P: validator genesis + alamat tambahan operator.
+    let mut allowed_peers: HashSet<String> = state
+        .validators()
+        .into_iter()
+        .map(|(validator, _)| validator.address)
+        .collect();
+    allowed_peers.extend(allowed_extra);
     let latest = state.latest_height().map_err(|e| e.to_string())?;
     let state = Arc::new(Mutex::new(state));
     let core = Arc::new(Mutex::new(Core {
@@ -655,12 +673,42 @@ fn run_consensus(
         .lock()
         .map_err(|_| "core terkunci".to_string())?
         .my_address();
+    // Identitas P2P: kunci validator, atau kunci node full node, atau
+    // ephemeral (validator lain harus meng-allowlist alamat tercetak).
+    let identity = match (
+        &core
+            .lock()
+            .map_err(|_| "core terkunci".to_string())?
+            .validator_key,
+        node_key,
+    ) {
+        (Some(key), _) => Arc::new(KeypairZeles::from_seed(*key.seed())),
+        (None, Some(key)) => Arc::new(key),
+        (None, None) => {
+            let key = KeypairZeles::generate().map_err(|e| e.to_string())?;
+            eprintln!(
+                "peringatan: identitas node ephemeral {}; beri --node-key dan                  tambahkan alamat ini ke --allowed-peers validator lain",
+                key.address()
+            );
+            Arc::new(key)
+        }
+    };
+    allowed_peers.remove(identity.address());
+    println!(
+        "identitas node: {} (allowlist P2P {} alamat)",
+        identity.address(),
+        allowed_peers.len()
+    );
     let height_state = Arc::clone(&state);
     let network = Network::start(
         &p2p_listen,
         &peers,
-        chain_id.clone(),
-        validator_address.clone(),
+        NetworkConfig {
+            identity,
+            allowed_peers,
+            chain_id: chain_id.clone(),
+            validator: validator_address.clone(),
+        },
         Arc::new(move || {
             height_state
                 .lock()
@@ -845,6 +893,25 @@ fn run() -> Result<(), String> {
                             );
                         }
                     }
+                    let node_key = match flag(&args, "--node-key") {
+                        Some(path) => Some(
+                            zeles_sdk::load_key_file(&path).map_err(|error| error.to_string())?,
+                        ),
+                        None => None,
+                    };
+                    let allowed_extra: HashSet<String> = flag(&args, "--allowed-peers")
+                        .map(|text| {
+                            text.split(',')
+                                .map(|peer| peer.trim().to_string())
+                                .filter(|peer| !peer.is_empty())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    for address in &allowed_extra {
+                        if !zeles_types::is_valid_address(address) {
+                            return Err(format!("alamat --allowed-peers tidak valid: {address}"));
+                        }
+                    }
                     let block_time_ms: u64 = flag(&args, "--block-time-ms")
                         .map(|text| text.parse())
                         .transpose()
@@ -862,6 +929,8 @@ fn run() -> Result<(), String> {
                         p2p_listen,
                         peers,
                         validator_key,
+                        node_key,
+                        allowed_extra,
                         Duration::from_millis(block_time_ms),
                         Duration::from_millis(round_timeout_ms),
                     )

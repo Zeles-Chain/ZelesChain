@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-exclude = ["examples/hello-counter", "examples/zrc20-token", "examples/escrow"]
+exclude = ["examples/hello-counter", "examples/zrc20-token", "examples/escrow", "examples/amm-swap", "examples/zrc721-nft"]
 members = [
     "crates/zeles-types",
     "crates/zeles-crypto",
@@ -42,6 +42,10 @@ redb = "5"
 tiny_http = "0.12"
 wasmi = { version = "2", default-features = false, features = ["std", "validate", "deterministic", "auto-dispatch"] }
 wat = "1"
+
+x25519-dalek = { version = "2", default-features = false, features = ["static_secrets"] }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+hkdf = "0.12"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
