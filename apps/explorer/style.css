@@ -11,8 +11,10 @@
   --shadow:0 1px 2px rgba(11,18,32,.04),0 12px 32px -18px rgba(11,18,32,.16);
   --shadow-lift:0 2px 4px rgba(11,18,32,.05),0 20px 44px -20px rgba(11,18,32,.22);
   --radius:24px; --radius-sm:16px;
-  --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
-  --sans:"Avenir Next",Avenir,"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:"Inter",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --font:var(--sans);
+  --display:"Space Grotesk","Inter",system-ui,-apple-system,"Segoe UI",Arial,sans-serif;
 }
 html[data-theme="dark"]{
   --bg:#0B1220; --bg-soft:#0E1729; --surface:#111B30; --surface-2:#16223C;
@@ -28,6 +30,7 @@ html[data-theme="dark"]{
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
 html,body{overflow-x:clip}
+h1,h2,h3{font-family:var(--display)}
 body{margin:0;background:var(--bg);color:var(--text);
   font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 a{color:var(--navy);text-decoration:none;transition:color .16s ease}
