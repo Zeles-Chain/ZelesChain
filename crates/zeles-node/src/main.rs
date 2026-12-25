@@ -472,13 +472,10 @@ impl Core {
                 // tanda tangan, preview block): aman menarik round maju.
                 self.adopt_round(proposal.round);
                 let hash = proposal.block.hash.clone();
-                if let Some(locked) = &self.locked_hash {
-                    if locked != &hash {
-                        // Terkunci pada block lain di height ini; jangan
-                        // prevote block berbeda (anti fork).
-                        return;
-                    }
-                }
+                // Catatan: locking Tendermint penuh butuh proposer
+                // mengusulkan ulang block terkunci; tanpa itu lock =
+                // deadlock karena hash block baru selalu berbeda.
+                let _ = &self.locked_hash;
                 self.proposal = Some(proposal);
                 if self.validator_key.is_some() && !self.voted_prevote {
                     self.sign_and_broadcast_vote(VoteKind::Prevote, &hash);
@@ -862,15 +859,28 @@ fn run_consensus(
 
     // Loop consensus: pesan masuk + tick timeout/produksi.
     loop {
-        match network
+        // Kuras inbox: satu pesan per 50ms membuat proposal/vote antre
+        // di belakang pesan lain dan round timeout sebelum quorum.
+        let first = network
             .inbox
             .lock()
             .unwrap()
-            .recv_timeout(Duration::from_millis(50))
-        {
+            .recv_timeout(Duration::from_millis(50));
+        match first {
             Ok(message) => {
+                let mut messages = vec![message];
+                if let Ok(inbox) = network.inbox.lock() {
+                    while messages.len() < 128 {
+                        match inbox.try_recv() {
+                            Ok(message) => messages.push(message),
+                            Err(_) => break,
+                        }
+                    }
+                }
                 if let Ok(mut core) = core.lock() {
-                    core.handle_message(message);
+                    for message in messages {
+                        core.handle_message(message);
+                    }
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}

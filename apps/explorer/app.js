@@ -894,15 +894,18 @@ async function renderValidators(token = routeToken) {
 }
 async function renderValidator(address, token = routeToken) {
   try {
-    const [data, staking, info, txsData] = await Promise.all([
+    const [data, detail, staking, info, txsData] = await Promise.all([
       rpcGetOptional("/validators"),
+      rpcGetOptional(`/validator/${encodeURIComponent(address)}`),
       rpcGetOptional(`/staking/${encodeURIComponent(address)}`),
       rpcGetOptional(`/address/${encodeURIComponent(address)}`),
       rpcGetOptional(`/address/${encodeURIComponent(address)}/txs?limit=${PAGE_SIZE}&offset=0`),
     ]);
     const validators = data?.validators || [];
     if (Array.isArray(data?.validators)) validatorCache = validators;
-    const v = validators.find((item) => item.address === address);
+    const v = detail?.address === address
+      ? detail
+      : validators.find((item) => item.address === address);
     if (!v && !staking?.is_validator) throw new Error("Validator not found.");
     let total = 0n;
     for (const item of validators) {

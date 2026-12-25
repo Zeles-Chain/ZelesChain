@@ -314,6 +314,32 @@ fn block_json(state: &State, block: &Block) -> serde_json::Value {
     value
 }
 
+/// Tx untuk daftar: tanpa signature/public_key/contract_code.
+/// ML-DSA signature+pubkey hex ~7,5 KB per tx; daftar 10 tx = 90 KB
+/// yang lewat tunnel gratis bisa puluhan detik. Detail /tx/{id} tetap
+/// lengkap.
+fn tx_summary_json(tx: &TransferTx) -> serde_json::Value {
+    let mut value = serde_json::to_value(tx).unwrap_or_default();
+    if let Some(object) = value.as_object_mut() {
+        object.remove("signature");
+        object.remove("public_key");
+        object.remove("contract_code");
+        object.remove("contract_args");
+    }
+    value
+}
+
+/// Outcome untuk daftar: tanpa logs/events/return_value (detail tetap
+/// lengkap lewat /tx/{id}).
+fn outcome_summary_json(mut value: serde_json::Value) -> serde_json::Value {
+    if let Some(object) = value.as_object_mut() {
+        object.remove("logs");
+        object.remove("events");
+        object.remove("return_value");
+    }
+    value
+}
+
 fn error_response(status: u16, message: impl Into<String>) -> Response<std::io::Cursor<Vec<u8>>> {
     json_response(status, serde_json::json!({ "error": message.into() }))
 }
@@ -579,8 +605,8 @@ fn handle_inner(
                                 "tx_id": tx_id,
                                 "height": record.height,
                                 "block_hash": record.block_hash,
-                                "tx": record.tx,
-                                "outcome": record.outcome,
+                                "tx": tx_summary_json(&record.tx),
+                                "outcome": outcome_summary_json(serde_json::json!(record.outcome)),
                             })
                         })
                         .collect();
@@ -617,8 +643,8 @@ fn handle_inner(
                                 "tx_id": tx_id,
                                 "height": record.height,
                                 "block_hash": record.block_hash,
-                                "tx": record.tx,
-                                "outcome": record.outcome,
+                                "tx": tx_summary_json(&record.tx),
+                                "outcome": outcome_summary_json(serde_json::json!(record.outcome)),
                             })
                         })
                         .collect();
@@ -714,7 +740,8 @@ fn handle_inner(
                 .map(|(validator, total_stake)| {
                     serde_json::json!({
                         "address": validator.address,
-                        "public_key": validator.public_key,
+                        // public_key ML-DSA hex 2,6 KB/validator tidak
+                        // dikirim di daftar; detail: /validator/{address}.
                         "self_stake_base_units": validator.self_stake.to_string(),
                         "total_stake_base_units": total_stake.to_string(),
                         "total_stake_zel": format_zel_amount(total_stake),
@@ -738,6 +765,36 @@ fn handle_inner(
                     "validators": validators,
                 }),
             )
+        }
+        (Method::Get, ["validator", address]) => {
+            let next_height = state.latest_height().unwrap_or(0) + 1;
+            let min_self_stake = state.params().min_validator_self_stake_base_units;
+            match state
+                .validators()
+                .into_iter()
+                .find(|(validator, _)| validator.address == *address)
+            {
+                Some((validator, total_stake)) => json_response(
+                    200,
+                    serde_json::json!({
+                        "address": validator.address,
+                        "public_key": validator.public_key,
+                        "self_stake_base_units": validator.self_stake.to_string(),
+                        "total_stake_base_units": total_stake.to_string(),
+                        "total_stake_zel": format_zel_amount(total_stake),
+                        "pending_reward_base_units": validator.pending_reward.to_string(),
+                        "jailed": validator.jailed,
+                        "jail_reason": validator.jail_reason.map(|r| r.as_str()),
+                        "jailed_until_height": validator.jailed_until_height,
+                        "jail_permanent": validator.jail_permanent(),
+                        "unjail_eligible": validator
+                            .unjail_eligible_at(next_height, min_self_stake),
+                        "missed_blocks": validator.missed_blocks,
+                        "slashed_total_base_units": validator.slashed_total.to_string(),
+                    }),
+                ),
+                None => error_response(404, format!("validator {address} tidak ditemukan")),
+            }
         }
         (Method::Get, ["staking", address]) => match state.staking_info(address) {
             Ok(info) => json_response(
