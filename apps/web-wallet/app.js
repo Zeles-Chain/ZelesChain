@@ -2,7 +2,7 @@
 // The seed phrase lives only in this tab's memory and is stored encrypted in
 // the user's localStorage. No secret data is sent to a server:
 // the RPC only receives locally signed transactions.
-import { drawQrToCanvas } from "./qr.js";
+import { drawQrToCanvas } from "./qr.js?v=20261226-endpoint-recovery";
 import {
   connectState,
   faucetCandidates,
@@ -10,7 +10,7 @@ import {
   pickRpcCandidate,
   rpcCandidates,
   signingBlockReason,
-} from "./endpoint-selection.js";
+} from "./endpoint-selection.js?v=20261226-endpoint-recovery";
 
 const STORAGE_KEY = "zeles.wallet.v1";
 // Tab-scoped unlock session: the seed payload is AES-GCM encrypted with
@@ -325,6 +325,11 @@ function applyRpcSelection(picked, healthByUrl) {
     rpcField.value = picked.url;
   }
   if (rpcSettingsUnreachable) {
+    // Replace the dead stored tunnel so the next visit/profile load
+    // starts from the healthy endpoint, not the stale Settings value.
+    try { localStorage.setItem("zeles.rpcUrl", picked.url); } catch {}
+    const field = $("set-rpc");
+    if (field && document.activeElement !== field) field.value = picked.url;
     setText("settings-feedback", SETTINGS_FALLBACK_NOTE);
   } else if ($("settings-feedback")?.textContent === SETTINGS_FALLBACK_NOTE) {
     setText("settings-feedback", "");
@@ -1846,18 +1851,35 @@ $("btn-claim-faucet").addEventListener("click", async () => {
     // candidates (only an explicit ?faucet= parameter pins).
     const candidates = faucetCandidates(faucetCandidateInputs());
     let res = null;
+    let usedBase = null;
     for (const base of candidates) {
       try {
-        res = await boundFetch(`${base.replace(/\/$/, "")}/api/claim`, {
+        const attempt = await boundFetch(`${base.replace(/\/$/, "")}/api/claim`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ address: session.wallet.address }),
         });
-        break; // any HTTP answer is definitive
+        const peek = await attempt.clone().json().catch(() => null);
+        const definitive = peek && typeof peek === "object" &&
+          attempt.status < 500;
+        if (!definitive && base !== candidates[candidates.length - 1]) {
+          continue; // dead tunnel / 5xx / non-JSON: try next candidate
+        }
+        res = attempt;
+        usedBase = base;
+        break;
       } catch { /* network failure: try the next candidate */ }
     }
+    if (res && usedBase) {
+      const storedFaucet = validateEndpoint(storedValue("zeles.faucetUrl"));
+      if (storedFaucet && storedFaucet !== usedBase && !query.get("faucet")) {
+        try { localStorage.setItem("zeles.faucetUrl", usedBase); } catch {}
+        const field = $("set-faucet");
+        if (field && document.activeElement !== field) field.value = usedBase;
+      }
+    }
     if (!res) {
-      requestEndpointRediscovery();
+      requestEndpointRediscovery(true);
       throw new Error(
         "Could not reach the faucet service. Check your connection, or " +
         "verify the Faucet URL in Settings.",
