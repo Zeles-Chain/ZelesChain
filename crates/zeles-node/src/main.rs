@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use zeles_consensus::{detect_double_sign, tally_votes, verify_finality};
+use zeles_consensus::{detect_double_sign, tally_votes, validate_vote, verify_finality};
 use zeles_crypto::KeypairZeles;
 use zeles_network::{Message, Network, NetworkConfig};
 use zeles_state::State;
@@ -48,6 +48,19 @@ fn now_unix() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs())
         .unwrap_or(0)
+}
+
+/// Round yang lebih baru dari peer valid diadopsi agar validator yang
+/// fase timeout-nya bergeser (mis. setelah restart berurutan) tidak
+/// selamanya membuang proposal round yang tidak sama persis.
+fn should_adopt_round(current: u64, incoming: u64) -> bool {
+    incoming > current
+}
+
+/// Timeout round bertambah perlahan per round (maks +2 detik) agar
+/// fase antar validator tidak terkunci pada offset yang sama.
+fn timeout_for_round(base: Duration, round: u64) -> Duration {
+    base + Duration::from_millis(500 * round.min(4))
 }
 
 struct Core {
@@ -172,6 +185,21 @@ impl Core {
         self.voted_precommit = false;
     }
 
+    fn adopt_round(&mut self, round: u64) {
+        if !should_adopt_round(self.round, round) {
+            return;
+        }
+        println!(
+            "sinkron round height {}: {} -> {} (proposal/vote peer valid)",
+            self.height, self.round, round
+        );
+        self.round = round;
+        self.round_started = Instant::now();
+        self.proposal = None;
+        self.voted_prevote = false;
+        self.voted_precommit = false;
+    }
+
     fn apply_final(&mut self, block: Block, broadcast: bool) -> Result<(), String> {
         let height = block.height;
         {
@@ -287,6 +315,25 @@ impl Core {
                 self.broadcast(&Message::Evidence { evidence });
             }
         }
+        if should_adopt_round(self.round, vote.round) {
+            // Hanya vote valid dari validator aktif yang boleh menarik
+            // round lokal maju; vote tak valid tidak mengubah apa pun.
+            let valid = {
+                let Ok(state) = self.state.lock() else { return };
+                validate_vote(
+                    &state.active_validator_set(),
+                    &vote,
+                    state.chain_id(),
+                    self.height,
+                    vote.round,
+                    vote.kind,
+                )
+                .is_ok()
+            };
+            if valid {
+                self.adopt_round(vote.round);
+            }
+        }
         if vote.round != self.round {
             self.votes.push(vote);
             return;
@@ -368,10 +415,10 @@ impl Core {
     }
 
     fn handle_proposal(&mut self, proposal: Proposal) {
-        if proposal.height != self.height || proposal.round != self.round {
+        if proposal.height != self.height || proposal.round < self.round {
             return;
         }
-        if self.proposal.is_some() {
+        if self.proposal.is_some() && proposal.round == self.round {
             return;
         }
         let result = (|| -> Result<(), String> {
@@ -409,6 +456,9 @@ impl Core {
         })();
         match result {
             Ok(()) => {
+                // Proposal sudah tervalidasi penuh (proposer terpilih,
+                // tanda tangan, preview block): aman menarik round maju.
+                self.adopt_round(proposal.round);
                 let hash = proposal.block.hash.clone();
                 self.proposal = Some(proposal);
                 if self.validator_key.is_some() && !self.voted_prevote {
@@ -523,7 +573,7 @@ impl Core {
         }
 
         // Timeout round: proposer mati/diam -> round berikutnya.
-        if self.round_started.elapsed() > self.round_timeout {
+        if self.round_started.elapsed() > timeout_for_round(self.round_timeout, self.round) {
             self.round += 1;
             self.round_started = Instant::now();
             self.proposal = None;
@@ -948,5 +998,28 @@ fn main() -> ExitCode {
             eprintln!("error: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn newer_round_is_adopted_older_is_not() {
+        // Regresi stuck height 524: validator yang fase timeout-nya
+        // bergeser setelah restart harus bisa mengejar round peer.
+        assert!(should_adopt_round(3, 4));
+        assert!(should_adopt_round(0, 83));
+        assert!(!should_adopt_round(4, 4));
+        assert!(!should_adopt_round(5, 4));
+    }
+
+    #[test]
+    fn round_timeout_grows_then_caps() {
+        let base = Duration::from_millis(3_000);
+        assert_eq!(timeout_for_round(base, 0), base);
+        assert_eq!(timeout_for_round(base, 2), Duration::from_millis(4_000));
+        assert_eq!(timeout_for_round(base, 99), Duration::from_millis(5_000));
     }
 }

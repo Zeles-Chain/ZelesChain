@@ -19,142 +19,226 @@
   <span class="app-title">Wallet</span>
   <span class="net-badge">Testnet</span>
   <nav class="app-nav" aria-label="ZELES navigation">
-    <a href="../">Home</a>
+    <a class="nav-optional" href="../">Home</a>
     <a href="./" aria-current="page">Wallet</a>
     <a href="#swap">Swap</a>
     <a id="nav-faucet" href="http://127.0.0.1:18081/">Faucet</a>
-    <a href="../explorer/">Explorer</a>
-    <button class="theme-btn" id="theme-btn" type="button" aria-label="Toggle color theme" title="Toggle theme">◐</button>
+    <a class="nav-optional" href="../explorer/">Explorer</a>
+    <button class="theme-btn" id="theme-btn" type="button" aria-label="Toggle color theme" title="Toggle theme">
+      <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+      <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    </button>
   </nav>
 </header>
 <main>
   <p id="wasm-error" class="card error hidden" role="alert"></p>
 
   <!-- Welcome -->
-  <section id="screen-welcome" class="card auth-wrap hidden">
-    <h1>Welcome to ZELES Wallet</h1>
-    <p>Manage ZEL on ZELES Testnet: send and receive, swap, stake with validators,
-       and interact with WASM smart contracts. Transactions are signed
-       on this device with ML-DSA-44 (post-quantum); your seed phrase is
-       never sent to a server.</p>
-    <button id="btn-goto-create" type="button">Create new wallet</button>
-    <button id="btn-goto-import" type="button" class="secondary">Import seed phrase</button>
+  <section id="screen-welcome" class="auth-shell hidden">
+    <aside class="auth-aside">
+      <p class="eyebrow">ZELES Wallet</p>
+      <h2>Post-Quantum. Proof-of-Stake. Built to Last.</h2>
+      <p class="aside-lede">Your keys stay on this device. Every transaction is
+        signed locally with ML-DSA-44 — your seed phrase is never sent to a server.</p>
+      <ul class="auth-points">
+        <li><span>Network</span><span>ZELES Testnet</span></li>
+        <li><span>Signatures</span><span>ML-DSA-44</span></li>
+        <li><span>Contracts</span><span>WASM</span></li>
+        <li><span>Seed phrase</span><span>24 words, BIP39</span></li>
+      </ul>
+    </aside>
+    <div class="card auth-main">
+      <p class="eyebrow">Welcome</p>
+      <h1>Welcome to ZELES Wallet</h1>
+      <p class="lede">Manage ZEL on ZELES Testnet: send and receive, swap, stake
+        with validators, and interact with WASM smart contracts.</p>
+      <div class="auth-actions">
+        <button id="btn-goto-create" type="button">Create new wallet</button>
+        <button id="btn-goto-import" type="button" class="secondary">Import seed phrase</button>
+      </div>
+    </div>
   </section>
 
   <!-- Create new wallet -->
-  <section id="screen-create" class="card auth-wrap hidden">
-    <h1>Create new wallet</h1>
-    <div id="create-step-seed">
-      <p>Write down these 24 seed phrase words and store them offline. Anyone who
-         has them can access this wallet, so never share them with anyone.</p>
-      <div id="seed-grid" class="seed-grid" aria-label="24-word seed phrase"></div>
-      <label><input type="checkbox" id="create-noted"> I have written it down and stored it safely</label>
-      <h3>Confirm 3 words</h3>
-      <p class="hint">Re-enter the words at the positions below to confirm your backup is correct.</p>
-      <div id="create-confirm-words"></div>
-      <button id="btn-create-next" type="button">Continue</button>
-      <button id="btn-create-cancel" type="button" class="secondary">Cancel</button>
-      <p id="create-error" class="error" role="alert"></p>
-    </div>
-    <div id="create-step-password" class="hidden">
-      <h2>Secure the wallet on this device</h2>
-      <p>The seed phrase will be encrypted in this browser (localStorage) with
-         your password. This password cannot be recovered — if you forget it,
-         you will need to import the seed phrase again.</p>
-      <label for="create-password">Password (at least 8 characters)</label>
-      <input id="create-password" type="password" autocomplete="new-password">
-      <label for="create-password2">Repeat password</label>
-      <input id="create-password2" type="password" autocomplete="new-password">
-      <label for="create-passphrase">BIP39 passphrase (optional)</label>
-      <input id="create-passphrase" type="text" autocomplete="off">
-      <p class="hint">A passphrase is an additional password that turns the seed
-        into a completely different wallet. Leave it empty if you are not sure.
-        If used, the passphrase must be remembered exactly — without it your
-        address will differ and the balance will appear empty.</p>
-      <label for="create-account">Account index</label>
-      <input id="create-account" type="number" min="0" step="1" value="0">
-      <button id="btn-create-finish" type="button">Save &amp; open wallet</button>
-      <button id="btn-create-back" type="button" class="secondary">Back</button>
-      <p id="create-password-error" class="error" role="alert"></p>
+  <section id="screen-create" class="auth-shell hidden">
+    <aside class="auth-aside">
+      <p class="eyebrow">New wallet</p>
+      <h2>Your seed phrase is your wallet.</h2>
+      <p class="aside-lede">Write the 24 words down and store them offline.
+        Anyone who has them can access this wallet.</p>
+      <ul class="auth-points">
+        <li><span>Step 1</span><span>Back up the seed phrase</span></li>
+        <li><span>Step 2</span><span>Confirm 3 words</span></li>
+        <li><span>Step 3</span><span>Set a device password</span></li>
+      </ul>
+    </aside>
+    <div class="card auth-main">
+      <p class="eyebrow">Create</p>
+      <h1>Create new wallet</h1>
+      <div id="create-step-seed">
+        <p class="lede">Write down these 24 seed phrase words and store them offline.
+          Never share them with anyone.</p>
+        <div id="seed-grid" class="seed-grid" aria-label="24-word seed phrase"></div>
+        <label><input type="checkbox" id="create-noted"> I have written it down and stored it safely</label>
+        <h3>Confirm 3 words</h3>
+        <p class="hint">Re-enter the words at the positions below to confirm your backup is correct.</p>
+        <div id="create-confirm-words"></div>
+        <div class="btn-row">
+          <button id="btn-create-next" type="button">Continue</button>
+          <button id="btn-create-cancel" type="button" class="secondary">Cancel</button>
+        </div>
+        <p id="create-error" class="error" role="alert"></p>
+      </div>
+      <div id="create-step-password" class="hidden">
+        <h2>Secure the wallet on this device</h2>
+        <p>The seed phrase will be encrypted in this browser (localStorage) with
+          your password. This password cannot be recovered — if you forget it,
+          you will need to import the seed phrase again.</p>
+        <label for="create-password">Password (at least 8 characters)</label>
+        <input id="create-password" type="password" autocomplete="new-password">
+        <label for="create-password2">Repeat password</label>
+        <input id="create-password2" type="password" autocomplete="new-password">
+        <label for="create-passphrase">BIP39 passphrase (optional)</label>
+        <input id="create-passphrase" type="text" autocomplete="off">
+        <p class="hint">A passphrase is an additional password that turns the seed
+          into a completely different wallet. Leave it empty if you are not sure.
+          If used, the passphrase must be remembered exactly — without it your
+          address will differ and the balance will appear empty.</p>
+        <label for="create-account">Account index</label>
+        <input id="create-account" type="number" min="0" step="1" value="0">
+        <div class="btn-row">
+          <button id="btn-create-finish" type="button">Save &amp; open wallet</button>
+          <button id="btn-create-back" type="button" class="secondary">Back</button>
+        </div>
+        <p id="create-password-error" class="error" role="alert"></p>
+      </div>
     </div>
   </section>
 
   <!-- Import -->
-  <section id="screen-import" class="card auth-wrap hidden">
-    <h1>Import seed phrase</h1>
-    <div class="warn">Make sure you import your seed phrase on a device you
-      trust. Never share your seed phrase with anyone.</div>
-    <label for="import-phrase">24-word seed phrase</label>
-    <textarea id="import-phrase" autocomplete="off" spellcheck="false"
-      placeholder="word1 word2 word3 ..."></textarea>
-    <p id="import-phrase-status" class="hint"></p>
-    <label for="import-passphrase">BIP39 passphrase (optional, enter if the wallet was created with one)</label>
-    <input id="import-passphrase" type="text" autocomplete="off">
-    <label for="import-account">Account index</label>
-    <input id="import-account" type="number" min="0" step="1" value="0">
-    <label for="import-password">Create a password for this device (at least 8 characters)</label>
-    <input id="import-password" type="password" autocomplete="new-password">
-    <label for="import-password2">Repeat password</label>
-    <input id="import-password2" type="password" autocomplete="new-password">
-    <button id="btn-import-finish" type="button">Import &amp; open wallet</button>
-    <button id="btn-import-cancel" type="button" class="secondary">Cancel</button>
-    <p id="import-error" class="error" role="alert"></p>
+  <section id="screen-import" class="auth-shell hidden">
+    <aside class="auth-aside">
+      <p class="eyebrow">Restore</p>
+      <h2>Bring your wallet back.</h2>
+      <p class="aside-lede">Import your 24-word seed phrase on a device you trust.
+        It is encrypted locally and never leaves this browser.</p>
+      <ul class="auth-points">
+        <li><span>Seed phrase</span><span>24 words</span></li>
+        <li><span>Storage</span><span>Encrypted on this device</span></li>
+        <li><span>Network</span><span>ZELES Testnet</span></li>
+      </ul>
+    </aside>
+    <div class="card auth-main">
+      <p class="eyebrow">Import</p>
+      <h1>Import seed phrase</h1>
+      <div class="warn">Make sure you import your seed phrase on a device you
+        trust. Never share your seed phrase with anyone.</div>
+      <label for="import-phrase">24-word seed phrase</label>
+      <textarea id="import-phrase" autocomplete="off" spellcheck="false"
+        placeholder="word1 word2 word3 ..."></textarea>
+      <p id="import-phrase-status" class="hint"></p>
+      <label for="import-passphrase">BIP39 passphrase (optional, enter if the wallet was created with one)</label>
+      <input id="import-passphrase" type="text" autocomplete="off">
+      <label for="import-account">Account index</label>
+      <input id="import-account" type="number" min="0" step="1" value="0">
+      <label for="import-password">Create a password for this device (at least 8 characters)</label>
+      <input id="import-password" type="password" autocomplete="new-password">
+      <label for="import-password2">Repeat password</label>
+      <input id="import-password2" type="password" autocomplete="new-password">
+      <div class="btn-row">
+        <button id="btn-import-finish" type="button">Import &amp; open wallet</button>
+        <button id="btn-import-cancel" type="button" class="secondary">Cancel</button>
+      </div>
+      <p id="import-error" class="error" role="alert"></p>
+    </div>
   </section>
 
   <!-- Unlock -->
-  <section id="screen-unlock" class="card auth-wrap hidden">
-    <h1>Wallet locked</h1>
-    <p>Enter your password to unlock the wallet stored encrypted in
-       this browser.</p>
-    <label for="unlock-password">Password</label>
-    <input id="unlock-password" type="password" autocomplete="current-password">
-    <button id="btn-unlock" type="button">Unlock wallet</button>
-    <p id="unlock-error" class="error" role="alert"></p>
-    <h3>Forgot your password?</h3>
-    <p class="hint">The password cannot be recovered. Remove the wallet from this device
-      and import the seed phrase again.</p>
-    <label for="delete-confirm">Type DELETE to remove the wallet from this device</label>
-    <input id="delete-confirm" type="text" autocomplete="off">
-    <button id="btn-delete-wallet" type="button" class="danger">Remove wallet</button>
-    <p id="delete-error" class="error" role="alert"></p>
+  <section id="screen-unlock" class="auth-shell hidden">
+    <aside class="auth-aside">
+      <p class="eyebrow">ZELES Wallet</p>
+      <h2>Welcome back.</h2>
+      <p class="aside-lede">Your wallet is stored encrypted in this browser.
+        Unlock it to send, swap, and stake on ZELES Testnet.</p>
+      <ul class="auth-points">
+        <li><span>Network</span><span>ZELES Testnet</span></li>
+        <li><span>Signatures</span><span>ML-DSA-44</span></li>
+        <li><span>Auto-lock</span><span>5 minutes</span></li>
+      </ul>
+    </aside>
+    <div class="card auth-main">
+      <p class="eyebrow">Locked</p>
+      <h1>Wallet locked</h1>
+      <p class="lede">Enter your password to unlock the wallet stored encrypted in
+        this browser.</p>
+      <label for="unlock-password">Password</label>
+      <input id="unlock-password" type="password" autocomplete="current-password">
+      <div class="auth-actions">
+        <button id="btn-unlock" type="button">Unlock wallet</button>
+      </div>
+      <p id="unlock-error" class="error" role="alert"></p>
+      <div class="sub-panel">
+        <h3>Forgot your password?</h3>
+        <p class="hint">The password cannot be recovered. Remove the wallet from this device
+          and import the seed phrase again.</p>
+        <label for="delete-confirm">Type DELETE to remove the wallet from this device</label>
+        <input id="delete-confirm" type="text" autocomplete="off">
+        <div class="btn-row">
+          <button id="btn-delete-wallet" type="button" class="danger">Remove wallet</button>
+        </div>
+        <p id="delete-error" class="error" role="alert"></p>
+      </div>
+    </div>
   </section>
 
   <!-- Dashboard -->
   <section id="screen-dashboard" class="hidden">
-    <div class="card">
-      <div class="account-head">
-        <div>
-          <p class="hint" style="margin:0">Account <span id="dash-account-index"></span></p>
-          <div class="balance-big"><span id="dash-balance">—</span> <small>ZEL</small></div>
-          <p class="addr" id="dash-address"></p>
-        </div>
-        <div>
+    <div class="dash-grid">
+      <div class="balance-panel">
+        <p class="eyebrow">Account <span id="dash-account-index"></span> · Balance</p>
+        <div class="balance-big"><span id="dash-balance">—</span><small>ZEL</small></div>
+        <p class="addr" id="dash-address"></p>
+        <div class="balance-actions">
           <button id="btn-copy-address" type="button" class="secondary small">Copy address</button>
           <button id="btn-refresh" type="button" class="secondary small">Refresh</button>
           <button id="btn-lock" type="button" class="secondary small">Lock</button>
           <span id="copy-feedback" class="ok-msg" role="status"></span>
         </div>
+        <div class="quick-actions" aria-label="Quick actions">
+          <button type="button" data-goto-tab="kirim">Send</button>
+          <button type="button" data-goto-tab="terima">Receive</button>
+          <button type="button" class="primary-quick" data-goto-tab="swap">Swap</button>
+          <button type="button" data-goto-tab="staking">Stake</button>
+        </div>
+        <p class="status-line">
+          <span id="rpc-dot" class="status-dot" aria-hidden="true"></span>
+          <span id="rpc-status">Connecting to RPC…</span>
+          <span aria-hidden="true">·</span><span>Nonce <span class="num" id="dash-nonce">—</span></span>
+        </p>
       </div>
-      <p class="status-line" style="margin-top:14px">
-        <span id="rpc-dot" class="status-dot" aria-hidden="true"></span>
-        <span id="rpc-status">Connecting to RPC…</span>
-        <span aria-hidden="true">·</span><span>Nonce <span class="num" id="dash-nonce">—</span></span>
-      </p>
-      <div class="token-list" aria-label="Token balances">
-        <div class="token-row"><img class="token-icon" src="icons/zel.svg" alt="">
-          <span><span class="sym">ZEL</span> <span class="name">ZELES</span></span>
-          <span class="amt" id="dash-bal-zel">—</span></div>
-        <div class="token-row"><img class="token-icon" src="icons/wzel.svg" alt="">
-          <span><span class="sym">WZEL</span> <span class="name">Wrapped ZELES</span></span>
-          <span class="amt" id="dash-bal-wzel">—</span></div>
-        <div class="token-row"><img class="token-icon" src="icons/wbtc.svg" alt="">
-          <span><span class="sym">WBTC</span> <span class="name">Wrapped BTC</span></span>
-          <span class="amt" id="dash-bal-wbtc">—</span></div>
-        <div class="token-row"><img class="token-icon" src="icons/zusd.svg" alt="">
-          <span><span class="sym">ZUSD</span> <span class="name">ZELES USD</span></span>
-          <span class="amt" id="dash-bal-zusd">—</span></div>
+      <div class="card token-panel">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">Portfolio</p>
+            <h2>Tokens</h2>
+          </div>
+        </div>
+        <div class="token-list" aria-label="Token balances">
+          <div class="token-row"><img class="token-icon" src="icons/zel.svg" alt="">
+            <span><span class="sym">ZEL</span><span class="name">ZELES</span></span>
+            <span class="amt" id="dash-bal-zel">—</span></div>
+          <div class="token-row"><img class="token-icon" src="icons/wzel.svg" alt="">
+            <span><span class="sym">WZEL</span><span class="name">Wrapped ZELES</span></span>
+            <span class="amt" id="dash-bal-wzel">—</span></div>
+          <div class="token-row"><img class="token-icon" src="icons/wbtc.svg" alt="">
+            <span><span class="sym">WBTC</span><span class="name">Wrapped BTC</span></span>
+            <span class="amt" id="dash-bal-wbtc">—</span></div>
+          <div class="token-row"><img class="token-icon" src="icons/zusd.svg" alt="">
+            <span><span class="sym">ZUSD</span><span class="name">ZELES USD</span></span>
+            <span class="amt" id="dash-bal-zusd">—</span></div>
+        </div>
+        <p id="dash-error" class="error" role="alert"></p>
       </div>
-      <p id="dash-error" class="error" role="alert"></p>
     </div>
 
     <nav class="tabs" role="tablist" aria-label="Wallet menu">
@@ -168,8 +252,12 @@
     </nav>
 
     <!-- Send -->
-    <div id="tab-kirim" class="card" role="tabpanel">
-      <h2>Send ZEL</h2>
+    <div id="tab-kirim" class="card tab-panel" role="tabpanel">
+      <div class="panel-head">
+        <div><p class="eyebrow">Transfer</p><h2>Send ZEL</h2></div>
+        <p class="hint">Signed on this device with ML-DSA-44. Review every
+          detail before you sign.</p>
+      </div>
       <div id="send-form">
         <label for="send-to">Recipient address (zel…)</label>
         <input id="send-to" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
@@ -184,53 +272,105 @@
             <input id="send-fee" type="text" inputmode="decimal">
           </div>
         </div>
-        <button id="btn-send-review" type="button">Review before sending</button>
+        <div class="btn-row">
+          <button id="btn-send-review" type="button">Review before sending</button>
+        </div>
         <p id="send-error" class="error" role="alert"></p>
       </div>
       <div id="send-confirm" class="hidden">
         <h3>Confirm transaction</h3>
-        <table>
+        <div class="confirm-table"><table class="kv">
           <tr><th>From</th><td class="mono" id="confirm-from"></td></tr>
           <tr><th>To</th><td class="mono" id="confirm-to"></td></tr>
           <tr><th>Amount</th><td id="confirm-amount"></td></tr>
           <tr><th>Fee</th><td id="confirm-fee"></td></tr>
           <tr><th>Total deducted</th><td id="confirm-total"></td></tr>
-        </table>
-        <button id="btn-send-confirm" type="button">Sign &amp; send</button>
-        <button id="btn-send-cancel" type="button" class="secondary">Cancel</button>
+        </table></div>
+        <div class="btn-row">
+          <button id="btn-send-confirm" type="button" class="tx-btn">Sign &amp; send</button>
+          <button id="btn-send-cancel" type="button" class="secondary">Cancel</button>
+        </div>
         <p id="send-result" class="ok-msg" role="status"></p>
         <p id="send-confirm-error" class="error" role="alert"></p>
       </div>
     </div>
 
     <!-- Receive -->
-    <div id="tab-terima" class="card hidden" role="tabpanel">
-      <h2>Receive ZEL</h2>
-      <p>Share this address or its QR code to receive ZEL.</p>
-      <div class="qr-wrap"><canvas id="receive-qr" width="232" height="232"
-        role="img" aria-label="Wallet address QR code"></canvas></div>
-      <p class="mono" id="receive-address"></p>
-      <button id="btn-copy-address-2" type="button" class="secondary">Copy address</button>
-      <h3>Claim from the Faucet</h3>
-      <p class="hint">Get Testnet ZEL for this address from the faucet.</p>
-      <button id="btn-claim-faucet" type="button">Claim from faucet</button>
-      <p id="faucet-result" class="ok-msg" role="status"></p>
-      <p id="faucet-error" class="error" role="alert"></p>
+    <div id="tab-terima" class="card tab-panel hidden" role="tabpanel">
+      <div class="panel-head">
+        <div><p class="eyebrow">Deposit</p><h2>Receive ZEL</h2></div>
+        <p class="hint">Share this address or its QR code to receive ZEL.</p>
+      </div>
+      <div class="receive-grid">
+        <div class="qr-wrap"><canvas id="receive-qr" width="232" height="232"
+          role="img" aria-label="Wallet address QR code"></canvas></div>
+        <div>
+          <p class="eyebrow">Your address</p>
+          <div class="addr-pill">
+            <span class="mono" id="receive-address"></span>
+            <button id="btn-copy-address-2" type="button" class="secondary small">Copy address</button>
+          </div>
+          <div class="sub-panel">
+            <h3>Claim from the Faucet</h3>
+            <p class="hint">Get Testnet ZEL for this address from the faucet.</p>
+            <div class="btn-row">
+              <button id="btn-claim-faucet" type="button" class="tx-btn">Claim from faucet</button>
+            </div>
+            <p id="faucet-result" class="ok-msg" role="status"></p>
+            <p id="faucet-error" class="error" role="alert"></p>
+          </div>
+        </div>
+      </div>
     </div>
 
-
     <!-- Swap -->
-    <div id="tab-swap" class="card hidden" role="tabpanel">
-      <h2>Swap</h2>
-      <p class="hint" id="swap-pool-info">Loading pool…</p>
-      <p class="hint token-balances">
-        <span><img class="token-icon" src="icons/zel.svg" alt="ZEL"> <span id="swap-bal-zel">—</span> ZEL</span>
-        <span><img class="token-icon" src="icons/wzel.svg" alt="WZEL"> <span id="swap-bal-wzel">—</span> WZEL</span>
-        <span><img class="token-icon" src="icons/wbtc.svg" alt="WBTC"> <span id="swap-bal-wbtc">—</span> WBTC</span>
-        <span><img class="token-icon" src="icons/zusd.svg" alt="ZUSD"> <span id="swap-bal-zusd">—</span> ZUSD</span>
-        <span><img class="token-icon" src="icons/pool.svg" alt="LP"> LP <span id="swap-bal-lp">—</span></span>
+    <div id="tab-swap" class="card tab-panel hidden" role="tabpanel">
+      <div class="panel-head">
+        <div><p class="eyebrow">Exchange</p><h2>Swap</h2></div>
+        <p class="hint" id="swap-pool-info">Loading pool…</p>
+      </div>
+      <p class="swap-balances" aria-label="Swap token balances">
+        <span><img class="token-icon" src="icons/zel.svg" alt="ZEL"><span id="swap-bal-zel">—</span>&nbsp;ZEL</span>
+        <span><img class="token-icon" src="icons/wzel.svg" alt="WZEL"><span id="swap-bal-wzel">—</span>&nbsp;WZEL</span>
+        <span><img class="token-icon" src="icons/wbtc.svg" alt="WBTC"><span id="swap-bal-wbtc">—</span>&nbsp;WBTC</span>
+        <span><img class="token-icon" src="icons/zusd.svg" alt="ZUSD"><span id="swap-bal-zusd">—</span>&nbsp;ZUSD</span>
+        <span><img class="token-icon" src="icons/pool.svg" alt="LP">LP&nbsp;<span id="swap-bal-lp">—</span></span>
       </p>
-      <div class="row">
+
+      <div class="swap-stage">
+        <div class="swap-side">
+          <p class="side-label">You pay</p>
+          <span class="token-chip" id="swap-in-chip">
+            <img class="token-icon" id="swap-in-icon" src="icons/zel.svg" alt="">
+            <span id="swap-in-symbol">ZEL</span>
+          </span>
+          <label class="visually-hidden" for="swap-amount">Amount in</label>
+          <input id="swap-amount" class="swap-amount-input" type="text" inputmode="decimal" placeholder="0.0">
+          <div class="side-balance">
+            <span>Balance <span id="swap-in-balance">—</span></span>
+            <button id="btn-swap-max" type="button" class="max-btn">Max</button>
+          </div>
+        </div>
+        <div class="flip-wrap">
+          <button id="btn-swap-flip" type="button" class="flip-btn" aria-label="Reverse swap direction" title="Reverse direction">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h13M13 3l4 4-4 4M20 17H7M11 13l-4 4 4 4"/></svg>
+          </button>
+        </div>
+        <div class="swap-side">
+          <p class="side-label">You receive</p>
+          <span class="token-chip" id="swap-out-chip">
+            <img class="token-icon" id="swap-out-icon" src="icons/zusd.svg" alt="">
+            <span id="swap-out-symbol">ZUSD</span>
+          </span>
+          <div class="swap-receive-amount" id="swap-receive-amount" aria-live="polite">0.0</div>
+          <div class="side-balance">
+            <span>Balance <span id="swap-out-balance">—</span></span>
+            <span>Estimated</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="swap-controls">
         <div>
           <label for="swap-pair">Pair</label>
           <select id="swap-pair">
@@ -240,221 +380,306 @@
           </select>
         </div>
         <div>
-          <label for="swap-direction">Direction</label>
-          <select id="swap-direction">
-            <option value="a-to-b">ZEL → ZUSD</option>
-            <option value="b-to-a">ZUSD → ZEL</option>
-          </select>
-        </div>
-        <div>
-          <label for="swap-amount">Amount in</label>
-          <input id="swap-amount" type="text" inputmode="decimal" placeholder="1">
-        </div>
-        <div>
           <label for="swap-slippage">Slippage tolerance (%)</label>
           <input id="swap-slippage" type="text" inputmode="decimal" value="0.5">
+          <div class="slippage-presets" aria-label="Slippage presets">
+            <button type="button" data-slippage="0.1">0.1%</button>
+            <button type="button" data-slippage="0.5" class="active">0.5%</button>
+            <button type="button" data-slippage="1">1%</button>
+            <button type="button" data-slippage="3">3%</button>
+          </div>
+        </div>
+      </div>
+      <label class="visually-hidden" for="swap-direction">Direction</label>
+      <select id="swap-direction" class="visually-hidden" tabindex="-1" aria-hidden="true">
+        <option value="a-to-b">ZEL → ZUSD</option>
+        <option value="b-to-a">ZUSD → ZEL</option>
+      </select>
+
+      <div class="quote-box" aria-label="Swap quote">
+        <div class="quote-row">
+          <span class="q-label">Rate</span>
+          <span class="q-value" id="quote-rate">—</span>
+        </div>
+        <div class="quote-row">
+          <span class="q-label">Price impact</span>
+          <span class="impact-cell">
+            <span class="impact-track" aria-hidden="true"><span class="impact-fill" id="quote-impact-fill" style="display:block"></span></span>
+            <span class="q-value" id="quote-impact">—</span>
+          </span>
+        </div>
+        <div class="quote-row">
+          <span class="q-label">Pool fee</span>
+          <span class="q-value">0.3%</span>
+        </div>
+        <div class="quote-row">
+          <span class="q-label">Minimum received</span>
+          <span class="q-value" id="quote-min-out">—</span>
         </div>
       </div>
       <p id="swap-estimate" class="hint">The estimated amount received will appear here.</p>
-      <button id="btn-swap" type="button">Swap</button>
-      <button id="btn-swap-refresh" type="button" class="secondary">Refresh pool</button>
+      <div class="btn-row swap-cta">
+        <button id="btn-swap" type="button" class="tx-btn">Swap</button>
+        <button id="btn-swap-refresh" type="button" class="secondary">Refresh pool</button>
+      </div>
       <p id="swap-result" class="ok-msg" role="status"></p>
       <p id="swap-error" class="error" role="alert"></p>
 
-      <h3>Wrap / unwrap ZEL</h3>
-      <p class="hint">Wrap ZEL into WZEL 1:1 for token pools, or unwrap back to ZEL at any time.</p>
-      <div class="row">
-        <div>
+      <div class="grid-2">
+        <div class="sub-panel">
+          <h3>Wrap / unwrap ZEL</h3>
+          <p class="hint">Wrap ZEL into WZEL 1:1 for token pools, or unwrap back to ZEL at any time.</p>
           <label for="wrap-amount">Amount</label>
           <input id="wrap-amount" type="text" inputmode="decimal" placeholder="10">
+          <div class="btn-row">
+            <button id="btn-wrap" type="button" class="tx-btn">Wrap ZEL → WZEL</button>
+            <button id="btn-unwrap" type="button" class="secondary tx-btn">Unwrap WZEL → ZEL</button>
+          </div>
+          <p id="wrap-result" class="ok-msg" role="status"></p>
+          <p id="wrap-error" class="error" role="alert"></p>
+        </div>
+        <div class="sub-panel">
+          <h3>Liquidity</h3>
+          <p class="hint" id="liq-hint">Add both tokens of the selected pair to receive LP tokens,
+            or withdraw your share. The 0.3% swap fee stays in the pool.</p>
+          <div class="row">
+            <div>
+              <label for="liq-a" id="liq-a-label">ZEL to add</label>
+              <input id="liq-a" type="text" inputmode="decimal" placeholder="10">
+            </div>
+            <div>
+              <label for="liq-b" id="liq-b-label">ZUSD to add</label>
+              <input id="liq-b" type="text" inputmode="decimal" placeholder="10">
+            </div>
+            <div>
+              <label for="liq-remove">LP to withdraw</label>
+              <input id="liq-remove" type="text" inputmode="decimal" placeholder="1">
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btn-add-liquidity" type="button" class="tx-btn">Add liquidity</button>
+            <button id="btn-remove-liquidity" type="button" class="secondary tx-btn">Remove liquidity</button>
+          </div>
+          <p id="liq-result" class="ok-msg" role="status"></p>
+          <p id="liq-error" class="error" role="alert"></p>
         </div>
       </div>
-      <button id="btn-wrap" type="button">Wrap ZEL → WZEL</button>
-      <button id="btn-unwrap" type="button" class="secondary">Unwrap WZEL → ZEL</button>
-      <p id="wrap-result" class="ok-msg" role="status"></p>
-      <p id="wrap-error" class="error" role="alert"></p>
-
-      <h3>Liquidity</h3>
-      <p class="hint" id="liq-hint">Add both tokens of the selected pair to receive LP tokens,
-        or withdraw your share. The 0.3% swap fee stays in the pool.</p>
-      <div class="row">
-        <div>
-          <label for="liq-a" id="liq-a-label">ZEL to add</label>
-          <input id="liq-a" type="text" inputmode="decimal" placeholder="10">
-        </div>
-        <div>
-          <label for="liq-b" id="liq-b-label">ZUSD to add</label>
-          <input id="liq-b" type="text" inputmode="decimal" placeholder="10">
-        </div>
-        <div>
-          <label for="liq-remove">LP to withdraw</label>
-          <input id="liq-remove" type="text" inputmode="decimal" placeholder="1">
-        </div>
-      </div>
-      <button id="btn-add-liquidity" type="button">Add liquidity</button>
-      <button id="btn-remove-liquidity" type="button" class="secondary">Remove liquidity</button>
-      <p id="liq-result" class="ok-msg" role="status"></p>
-      <p id="liq-error" class="error" role="alert"></p>
     </div>
 
     <!-- Staking -->
-    <div id="tab-staking" class="card hidden" role="tabpanel">
-      <h2>Staking</h2>
-      <p class="hint">Delegate ZEL to a validator to help secure the network
-        and receive a share of fees. Undelegated ZEL becomes available again
-        after the unbonding period ends.</p>
+    <div id="tab-staking" class="card tab-panel hidden" role="tabpanel">
+      <div class="panel-head">
+        <div><p class="eyebrow">Validators</p><h2>Staking</h2></div>
+        <p class="hint">Delegate ZEL to a validator to help secure the network
+          and receive a share of fees. Undelegated ZEL becomes available again
+          after the unbonding period ends.</p>
+      </div>
       <div class="table-scroll"><table>
         <thead><tr><th>Validator</th><th>Total stake</th><th>Status</th><th></th></tr></thead>
-        <tbody id="validators-body"><tr><td colspan="4">Loading…</td></tr></tbody>
+        <tbody id="validators-body"><tr><td colspan="4"><span class="skeleton w60"></span><span class="skeleton w40"></span></td></tr></tbody>
       </table></div>
-      <label for="stake-validator">Selected validator</label>
-      <input id="stake-validator" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
-      <div class="row">
-        <div>
-          <label for="stake-amount">Amount (ZEL)</label>
-          <input id="stake-amount" type="text" inputmode="decimal" placeholder="10">
+      <div class="sub-panel">
+        <h3>Delegate</h3>
+        <label for="stake-validator">Selected validator</label>
+        <input id="stake-validator" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
+        <div class="row">
+          <div>
+            <label for="stake-amount">Amount (ZEL)</label>
+            <input id="stake-amount" type="text" inputmode="decimal" placeholder="10">
+          </div>
+          <div>
+            <label for="stake-fee">Fee (ZEL)</label>
+            <input id="stake-fee" type="text" inputmode="decimal">
+          </div>
         </div>
-        <div>
-          <label for="stake-fee">Fee (ZEL)</label>
-          <input id="stake-fee" type="text" inputmode="decimal">
+        <div class="btn-row">
+          <button id="btn-delegate" type="button" class="tx-btn">Delegate</button>
+          <button id="btn-undelegate" type="button" class="secondary tx-btn">Undelegate</button>
+          <button id="btn-claim-reward" type="button" class="secondary tx-btn">Claim reward</button>
         </div>
+        <p id="stake-result" class="ok-msg" role="status"></p>
+        <p id="stake-error" class="error" role="alert"></p>
       </div>
-      <button id="btn-delegate" type="button">Delegate</button>
-      <button id="btn-undelegate" type="button" class="secondary">Undelegate</button>
-      <button id="btn-claim-reward" type="button" class="secondary">Claim reward</button>
-      <p id="stake-result" class="ok-msg" role="status"></p>
-      <p id="stake-error" class="error" role="alert"></p>
       <h3>My positions</h3>
-      <div id="my-staking"><p class="hint">Loading…</p></div>
+      <div id="my-staking"><span class="skeleton w60"></span><span class="skeleton w40"></span></div>
     </div>
 
     <!-- Contract -->
-    <div id="tab-contract" class="card hidden" role="tabpanel">
-      <h2>Smart contract (WASM)</h2>
-      <h3>View (free, read-only)</h3>
-      <label for="view-address">Contract address</label>
-      <input id="view-address" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
-      <label for="view-method">Method</label>
-      <input id="view-method" type="text" autocomplete="off" placeholder="get">
-      <label for="view-args">Arguments (JSON)</label>
-      <textarea id="view-args" spellcheck="false">{}</textarea>
-      <button id="btn-view" type="button">Call view</button>
-      <pre id="view-output" class="out hidden"></pre>
-      <p id="view-error" class="error" role="alert"></p>
+    <div id="tab-contract" class="card tab-panel hidden" role="tabpanel">
+      <div class="panel-head">
+        <div><p class="eyebrow">WASM</p><h2>Smart contract</h2></div>
+        <p class="hint">Read contract state for free, call methods with a signed
+          transaction, or deploy new WASM code.</p>
+      </div>
+      <div class="sub-panel">
+        <h3>View (free, read-only)</h3>
+        <label for="view-address">Contract address</label>
+        <input id="view-address" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
+        <label for="view-method">Method</label>
+        <input id="view-method" type="text" autocomplete="off" placeholder="get">
+        <label for="view-args">Arguments (JSON)</label>
+        <textarea id="view-args" spellcheck="false">{}</textarea>
+        <div class="btn-row">
+          <button id="btn-view" type="button" class="tx-btn">Call view</button>
+        </div>
+        <pre id="view-output" class="out hidden"></pre>
+        <p id="view-error" class="error" role="alert"></p>
+      </div>
 
-      <h3>Call (paid transaction)</h3>
-      <label for="call-address">Contract address</label>
-      <input id="call-address" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
-      <label for="call-method">Method</label>
-      <input id="call-method" type="text" autocomplete="off" placeholder="increment">
-      <label for="call-args">Arguments (JSON)</label>
-      <textarea id="call-args" spellcheck="false">{}</textarea>
-      <div class="row">
-        <div>
-          <label for="call-attached">ZEL attached</label>
-          <input id="call-attached" type="text" inputmode="decimal" value="0">
+      <div class="sub-panel">
+        <h3>Call (paid transaction)</h3>
+        <label for="call-address">Contract address</label>
+        <input id="call-address" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
+        <label for="call-method">Method</label>
+        <input id="call-method" type="text" autocomplete="off" placeholder="increment">
+        <label for="call-args">Arguments (JSON)</label>
+        <textarea id="call-args" spellcheck="false">{}</textarea>
+        <div class="row">
+          <div>
+            <label for="call-attached">ZEL attached</label>
+            <input id="call-attached" type="text" inputmode="decimal" value="0">
+          </div>
+          <div>
+            <label for="call-gas">Gas limit</label>
+            <input id="call-gas" type="number" min="1" step="1" value="1000000">
+          </div>
         </div>
-        <div>
-          <label for="call-gas">Gas limit</label>
-          <input id="call-gas" type="number" min="1" step="1" value="1000000">
+        <div class="btn-row">
+          <button id="btn-call-review" type="button">Review before calling</button>
         </div>
+        <div id="call-confirm" class="hidden">
+          <div class="warn" id="call-confirm-text"></div>
+          <div class="btn-row">
+            <button id="btn-call-confirm" type="button" class="tx-btn">Sign &amp; call</button>
+            <button id="btn-call-cancel" type="button" class="secondary">Cancel</button>
+          </div>
+        </div>
+        <p id="call-result" class="ok-msg" role="status"></p>
+        <p id="call-error" class="error" role="alert"></p>
       </div>
-      <button id="btn-call-review" type="button">Review before calling</button>
-      <div id="call-confirm" class="hidden">
-        <div class="warn" id="call-confirm-text"></div>
-        <button id="btn-call-confirm" type="button">Sign &amp; call</button>
-        <button id="btn-call-cancel" type="button" class="secondary">Cancel</button>
-      </div>
-      <p id="call-result" class="ok-msg" role="status"></p>
-      <p id="call-error" class="error" role="alert"></p>
 
-      <h3>Deploy a new contract</h3>
-      <label for="deploy-file">.wasm file</label>
-      <input id="deploy-file" type="file" accept=".wasm,application/wasm">
-      <label for="deploy-args">Init arguments (JSON)</label>
-      <textarea id="deploy-args" spellcheck="false">{}</textarea>
-      <div class="row">
-        <div>
-          <label for="deploy-attached">ZEL attached</label>
-          <input id="deploy-attached" type="text" inputmode="decimal" value="0">
+      <div class="sub-panel">
+        <h3>Deploy a new contract</h3>
+        <label for="deploy-file">.wasm file</label>
+        <input id="deploy-file" type="file" accept=".wasm,application/wasm">
+        <label for="deploy-args">Init arguments (JSON)</label>
+        <textarea id="deploy-args" spellcheck="false">{}</textarea>
+        <div class="row">
+          <div>
+            <label for="deploy-attached">ZEL attached</label>
+            <input id="deploy-attached" type="text" inputmode="decimal" value="0">
+          </div>
+          <div>
+            <label for="deploy-gas">Gas limit</label>
+            <input id="deploy-gas" type="number" min="1" step="1" value="5000000">
+          </div>
         </div>
-        <div>
-          <label for="deploy-gas">Gas limit</label>
-          <input id="deploy-gas" type="number" min="1" step="1" value="5000000">
+        <div class="btn-row">
+          <button id="btn-deploy-review" type="button">Review before deploying</button>
         </div>
+        <div id="deploy-confirm" class="hidden">
+          <div class="warn" id="deploy-confirm-text"></div>
+          <div class="btn-row">
+            <button id="btn-deploy-confirm" type="button" class="tx-btn">Sign &amp; deploy</button>
+            <button id="btn-deploy-cancel" type="button" class="secondary">Cancel</button>
+          </div>
+        </div>
+        <p id="deploy-result" class="ok-msg" role="status"></p>
+        <p id="deploy-error" class="error" role="alert"></p>
       </div>
-      <button id="btn-deploy-review" type="button">Review before deploying</button>
-      <div id="deploy-confirm" class="hidden">
-        <div class="warn" id="deploy-confirm-text"></div>
-        <button id="btn-deploy-confirm" type="button">Sign &amp; deploy</button>
-        <button id="btn-deploy-cancel" type="button" class="secondary">Cancel</button>
-      </div>
-      <p id="deploy-result" class="ok-msg" role="status"></p>
-      <p id="deploy-error" class="error" role="alert"></p>
     </div>
 
     <!-- History -->
-    <div id="tab-riwayat" class="card hidden" role="tabpanel">
-      <h2>Transaction history</h2>
-      <button id="btn-history-refresh" type="button" class="secondary small">Refresh history</button>
+    <div id="tab-riwayat" class="card tab-panel hidden" role="tabpanel">
+      <div class="panel-head">
+        <div><p class="eyebrow">Activity</p><h2>Transaction history</h2></div>
+        <button id="btn-history-refresh" type="button" class="secondary small">Refresh history</button>
+      </div>
       <div class="table-scroll"><table>
         <thead><tr><th>Height</th><th>Type</th><th>Direction</th><th>Amount</th><th>Fee</th><th>Tx</th></tr></thead>
-        <tbody id="history-body"><tr><td colspan="6">Loading…</td></tr></tbody>
+        <tbody id="history-body"><tr><td colspan="6"><span class="skeleton w80"></span><span class="skeleton w60"></span><span class="skeleton w40"></span></td></tr></tbody>
       </table></div>
       <p id="history-error" class="error" role="alert"></p>
     </div>
 
     <!-- Settings -->
-    <div id="tab-pengaturan" class="card hidden" role="tabpanel">
-      <h2>Settings</h2>
-      <label for="set-rpc">RPC node URL</label>
-      <input id="set-rpc" type="url" autocomplete="off">
-      <label for="set-explorer">Explorer URL</label>
-      <input id="set-explorer" type="text" autocomplete="off">
-      <label for="set-faucet">Faucet URL</label>
-      <input id="set-faucet" type="url" autocomplete="off">
-      <label for="set-amm">Swap pool contract address (AMM, ZEL/ZUSD)</label>
-      <input id="set-amm" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
-      <label for="set-token">ZUSD token contract address</label>
-      <input id="set-token" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
-      <button id="btn-save-settings" type="button">Save settings</button>
-      <p id="settings-feedback" class="ok-msg" role="status"></p>
-
-      <h3>Switch account</h3>
-      <p class="hint">One seed can have many accounts. Change the index to
-        derive another address from the same seed.</p>
-      <label for="set-account">Account index</label>
-      <input id="set-account" type="number" min="0" step="1">
-      <button id="btn-switch-account" type="button" class="secondary">Switch account</button>
-      <p id="account-error" class="error" role="alert"></p>
-
-      <h3>Export seed phrase</h3>
-      <div class="warn">The seed phrase is the full key to this wallet. Show it
-        only in a private place and store it offline.</div>
-      <label for="export-password">Re-enter your password</label>
-      <input id="export-password" type="password" autocomplete="current-password">
-      <button id="btn-export" type="button" class="secondary">Show seed phrase</button>
-      <div id="export-output" class="hidden">
-        <div id="export-grid" class="seed-grid"></div>
-        <p class="hint" id="export-passphrase-note"></p>
-        <button id="btn-export-hide" type="button" class="secondary">Hide</button>
+    <div id="tab-pengaturan" class="card tab-panel hidden" role="tabpanel">
+      <div class="panel-head">
+        <div><p class="eyebrow">Preferences</p><h2>Settings</h2></div>
+        <p class="hint">Network endpoints and contract addresses, stored in this browser.</p>
       </div>
-      <p id="export-error" class="error" role="alert"></p>
+      <div class="sub-panel">
+        <h3>Network</h3>
+        <label for="set-rpc">RPC node URL</label>
+        <input id="set-rpc" type="url" autocomplete="off">
+        <label for="set-explorer">Explorer URL</label>
+        <input id="set-explorer" type="text" autocomplete="off">
+        <label for="set-faucet">Faucet URL</label>
+        <input id="set-faucet" type="url" autocomplete="off">
+        <label for="set-amm">Swap pool contract address (AMM, ZEL/ZUSD)</label>
+        <input id="set-amm" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
+        <label for="set-token">ZUSD token contract address</label>
+        <input id="set-token" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
+        <div class="btn-row">
+          <button id="btn-save-settings" type="button">Save settings</button>
+        </div>
+        <p id="settings-feedback" class="ok-msg" role="status"></p>
+      </div>
 
-      <h3>Remove wallet from this device</h3>
-      <p class="hint">This only removes the encrypted copy in this browser.
-        The wallet can still be recovered from the seed phrase.</p>
-      <label for="delete-confirm-2">Type DELETE to confirm</label>
-      <input id="delete-confirm-2" type="text" autocomplete="off">
-      <button id="btn-delete-wallet-2" type="button" class="danger">Remove wallet</button>
-      <p id="delete-error-2" class="error" role="alert"></p>
+      <div class="sub-panel">
+        <h3>Switch account</h3>
+        <p class="hint">One seed can have many accounts. Change the index to
+          derive another address from the same seed.</p>
+        <label for="set-account">Account index</label>
+        <input id="set-account" type="number" min="0" step="1">
+        <div class="btn-row">
+          <button id="btn-switch-account" type="button" class="secondary">Switch account</button>
+        </div>
+        <p id="account-error" class="error" role="alert"></p>
+      </div>
+
+      <div class="sub-panel">
+        <h3>Export seed phrase</h3>
+        <div class="warn">The seed phrase is the full key to this wallet. Show it
+          only in a private place and store it offline.</div>
+        <label for="export-password">Re-enter your password</label>
+        <input id="export-password" type="password" autocomplete="current-password">
+        <div class="btn-row">
+          <button id="btn-export" type="button" class="secondary">Show seed phrase</button>
+        </div>
+        <div id="export-output" class="hidden">
+          <div id="export-grid" class="seed-grid"></div>
+          <p class="hint" id="export-passphrase-note"></p>
+          <div class="btn-row">
+            <button id="btn-export-hide" type="button" class="secondary">Hide</button>
+          </div>
+        </div>
+        <p id="export-error" class="error" role="alert"></p>
+      </div>
+
+      <div class="sub-panel">
+        <h3>Remove wallet from this device</h3>
+        <p class="hint">This only removes the encrypted copy in this browser.
+          The wallet can still be recovered from the seed phrase.</p>
+        <label for="delete-confirm-2">Type DELETE to confirm</label>
+        <input id="delete-confirm-2" type="text" autocomplete="off">
+        <div class="btn-row">
+          <button id="btn-delete-wallet-2" type="button" class="danger">Remove wallet</button>
+        </div>
+        <p id="delete-error-2" class="error" role="alert"></p>
+      </div>
     </div>
   </section>
 
-  <p id="screen-loading" class="card auth-wrap">Preparing wallet…</p>
+  <div id="screen-loading" class="card">
+    <p class="loading-title">Preparing wallet…</p>
+    <span class="skeleton w80"></span>
+    <span class="skeleton w60"></span>
+    <span class="skeleton w40"></span>
+  </div>
 </main>
 <footer><div class="foot">
-  <span>ZELES CHAIN · Testnet</span>
+  <span class="foot-brand">ZELES CHAIN · Testnet</span>
   <nav><a href="../">Home</a><a href="../#/docs/overview">Docs</a><a href="../explorer/">Explorer</a></nav>
 </div></footer>
 <script type="module" src="app.js"></script>

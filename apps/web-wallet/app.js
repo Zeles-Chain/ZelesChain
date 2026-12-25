@@ -50,7 +50,11 @@ function show(id) {
   for (const el of document.querySelectorAll("main > section, #screen-loading")) {
     el.classList.add("hidden");
   }
-  $(id).classList.remove("hidden");
+  const el = $(id);
+  el.classList.remove("hidden");
+  el.classList.remove("reveal");
+  void el.offsetWidth; // restart the reveal animation
+  el.classList.add("reveal");
 }
 function setText(id, text) { $(id).textContent = text ?? ""; }
 function escapeHtml(text) {
@@ -235,7 +239,19 @@ function switchTab(name) {
     btn.setAttribute("aria-selected", btn.dataset.tab === name ? "true" : "false");
   }
   for (const tab of ["kirim", "terima", "swap", "staking", "contract", "riwayat", "pengaturan"]) {
-    $(`tab-${tab}`).classList.toggle("hidden", tab !== name);
+    const panel = $(`tab-${tab}`);
+    panel.classList.toggle("hidden", tab !== name);
+    if (tab === name) {
+      panel.classList.remove("tab-panel");
+      void panel.offsetWidth; // restart the panel transition
+      panel.classList.add("tab-panel");
+    }
+  }
+  // Keep the #swap deep link in sync without triggering hashchange.
+  if (name === "swap" && location.hash !== "#swap") {
+    history.replaceState(null, "", "#swap");
+  } else if (name !== "swap" && location.hash === "#swap") {
+    history.replaceState(null, "", location.pathname + location.search);
   }
   if (name === "swap") loadSwap();
   if (name === "staking") { loadValidators(); loadMyStaking(); }
@@ -243,6 +259,9 @@ function switchTab(name) {
 }
 for (const btn of document.querySelectorAll("nav.tabs button")) {
   btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+}
+for (const btn of document.querySelectorAll("[data-goto-tab]")) {
+  btn.addEventListener("click", () => switchTab(btn.dataset.gotoTab));
 }
 // Deep link: wallet/#swap opens the Swap tab (after unlock if needed).
 window.addEventListener("hashchange", () => {
@@ -522,7 +541,7 @@ async function loadValidators() {
           : '<span class="badge active">active</span>'}</td>
         <td><button type="button" class="secondary small" data-validator="${escapeHtml(v.address)}">Select</button></td>
       </tr>`).join("")
-      : '<tr><td colspan="4">No validators yet.</td></tr>';
+      : '<tr><td colspan="4"><div class="empty-state"><p class="empty-title">No validators yet</p><p>Validators will appear here once the network publishes its set.</p></div></td></tr>';
     for (const btn of document.querySelectorAll("[data-validator]")) {
       btn.addEventListener("click", () => { $("stake-validator").value = btn.dataset.validator; });
     }
@@ -550,7 +569,7 @@ async function loadMyStaking() {
             <td>${escapeHtml(fmtZelField(d, "amount_zel", "amount"))} ZEL</td>
             <td>${escapeHtml(fmtZelField(d, "pending_reward_zel", "pending_reward"))} ZEL</td>
           </tr>`).join("")}</tbody></table></div>`
-      : '<p class="hint">No delegations yet.</p>';
+      : '<div class="empty-state"><p class="empty-title">No delegations yet</p><p>Select a validator above and delegate ZEL to start earning a share of fees.</p></div>';
     if (unbonding.length) {
       html += `<h3>Unbonding</h3><div class="table-scroll"><table>
         <thead><tr><th>Validator</th><th>Amount</th><th>Releases at</th></tr></thead><tbody>${
@@ -737,6 +756,7 @@ const TOKEN_META = {
 };
 let swapConfig = null; // { tokens, pools } from ../swap-config.json
 let poolState = null; // { pool, reserveA, reserveB, totalLp } BigInt
+let swapBalances = {}; // symbol -> formatted balance text (display + Max)
 
 async function loadSwapConfig() {
   if (swapConfig) return swapConfig;
@@ -813,6 +833,27 @@ function tokenIcon(symbol) {
   return meta ? `<img class="token-icon" src="${meta.icon}" alt="${symbol}">` : "";
 }
 
+// Presentation: mirror pair + direction into the two swap panels.
+function swapSymbols() {
+  const pool = currentPool();
+  const base = pool?.base || "ZEL";
+  const quote = pool?.quote || "ZUSD";
+  return $("swap-direction").value === "a-to-b"
+    ? { inSymbol: base, outSymbol: quote }
+    : { inSymbol: quote, outSymbol: base };
+}
+function updateSwapSides() {
+  const { inSymbol, outSymbol } = swapSymbols();
+  setText("swap-in-symbol", inSymbol);
+  setText("swap-out-symbol", outSymbol);
+  $("swap-in-icon").src = TOKEN_META[inSymbol]?.icon || "icons/zel.svg";
+  $("swap-out-icon").src = TOKEN_META[outSymbol]?.icon || "icons/zusd.svg";
+  setText("swap-in-balance",
+    swapBalances[inSymbol] ? `${swapBalances[inSymbol]} ${inSymbol}` : "—");
+  setText("swap-out-balance",
+    swapBalances[outSymbol] ? `${swapBalances[outSymbol]} ${outSymbol}` : "—");
+}
+
 function updatePairLabels() {
   const pool = currentPool();
   if (!pool) return;
@@ -827,12 +868,25 @@ function updatePairLabels() {
   $("liq-hint").textContent =
     `Add ${pool.base} and ${pool.quote} to the ${pool.id} pool to receive LP tokens, ` +
     "or withdraw your share. The 0.3% swap fee stays in the pool.";
+  updateSwapSides();
+}
+
+function resetQuoteUI(receiveText) {
+  setText("swap-receive-amount", receiveText);
+  setText("quote-rate", "—");
+  setText("quote-impact", "—");
+  setText("quote-min-out", "—");
+  const fill = $("quote-impact-fill");
+  fill.style.width = "0%";
+  fill.className = "impact-fill";
 }
 
 function updateSwapEstimate() {
   const el = $("swap-estimate");
+  updateSwapSides();
   if (!poolState) {
     el.textContent = "Pool not loaded yet.";
+    resetQuoteUI("0.0");
     return;
   }
   const { pool } = poolState;
@@ -846,10 +900,21 @@ function updateSwapEstimate() {
     amountIn = parseUnits($("swap-amount").value || "0", inMeta.decimals, "Amount");
   } catch {
     el.textContent = "Enter a valid amount to see the estimate.";
+    resetQuoteUI("0.0");
     return;
   }
   if (amountIn <= 0n) {
     el.textContent = "The estimated amount received will appear here.";
+    resetQuoteUI("0.0");
+    // Still show the live spot rate for the selected pair.
+    const reserveIn0 = aIn ? poolState.reserveA : poolState.reserveB;
+    const reserveOut0 = aIn ? poolState.reserveB : poolState.reserveA;
+    if (reserveIn0 > 0n && reserveOut0 > 0n) {
+      const spot0 =
+        (Number(reserveOut0) / 10 ** outMeta.decimals) /
+        (Number(reserveIn0) / 10 ** inMeta.decimals);
+      setText("quote-rate", `1 ${inSymbol} ≈ ${spot0.toPrecision(6)} ${outSymbol}`);
+    }
     return;
   }
   const reserveIn = aIn ? poolState.reserveA : poolState.reserveB;
@@ -866,6 +931,19 @@ function updateSwapEstimate() {
     `Estimated received: ${tokenIcon(outSymbol)}${fmtUnits(out, outMeta.decimals)} ${outSymbol} · ` +
     `price 1 ${inSymbol} ≈ ${spot.toPrecision(6)} ${outSymbol} · ` +
     `price impact ${impact.toFixed(2)}% · pool fee 0.3%`;
+  setText("swap-receive-amount", fmtUnits(out, outMeta.decimals));
+  setText("quote-rate", `1 ${inSymbol} ≈ ${spot.toPrecision(6)} ${outSymbol}`);
+  setText("quote-impact", `${impact.toFixed(2)}%`);
+  const fill = $("quote-impact-fill");
+  // Visual scale: 15% impact fills the bar.
+  fill.style.width = `${Math.min(100, (impact / 15) * 100).toFixed(1)}%`;
+  fill.className = "impact-fill" + (impact >= 5 ? " high" : impact >= 1 ? " mid" : "");
+  try {
+    const minOut = (out * (10000n - slippageBps())) / 10000n;
+    setText("quote-min-out", `${fmtUnits(minOut, outMeta.decimals)} ${outSymbol}`);
+  } catch {
+    setText("quote-min-out", "—");
+  }
 }
 
 async function loadSwap() {
@@ -927,6 +1005,13 @@ async function loadSwap() {
     setText("dash-bal-wzel", fmtUnits(wzel.return_json?.balance ?? "0", 9));
     setText("dash-bal-wbtc", fmtUnits(wbtc.return_json?.balance ?? "0", 8));
     setText("dash-bal-zusd", fmtUnits(zusd.return_json?.balance ?? "0", 9));
+    swapBalances = {
+      ZEL: zelBalance.balance_zel ?? fmtBase(zelBalance.balance_base_units),
+      WZEL: fmtUnits(wzel.return_json?.balance ?? "0", 9),
+      WBTC: fmtUnits(wbtc.return_json?.balance ?? "0", 8),
+      ZUSD: fmtUnits(zusd.return_json?.balance ?? "0", 9),
+    };
+    updateSwapSides();
     setText("swap-error", "");
     updateSwapEstimate();
   } catch (err) {
@@ -952,7 +1037,38 @@ function txSuccessHtml(label, result) {
 }
 
 $("btn-swap-refresh").addEventListener("click", loadSwap);
-$("swap-pair").addEventListener("change", () => { poolState = null; loadSwap(); });
+$("swap-pair").addEventListener("change", () => {
+  poolState = null;
+  updateSwapEstimate();
+  loadSwap();
+});
+$("btn-swap-flip").addEventListener("click", () => {
+  const direction = $("swap-direction");
+  direction.value = direction.value === "a-to-b" ? "b-to-a" : "a-to-b";
+  $("btn-swap-flip").classList.toggle("flipped", direction.value === "b-to-a");
+  updateSwapEstimate();
+});
+$("btn-swap-max").addEventListener("click", () => {
+  const { inSymbol } = swapSymbols();
+  const balance = swapBalances[inSymbol];
+  if (!balance || balance === "—") return;
+  $("swap-amount").value = String(balance).replace(/,/g, "");
+  updateSwapEstimate();
+});
+for (const btn of document.querySelectorAll("[data-slippage]")) {
+  btn.addEventListener("click", () => {
+    $("swap-slippage").value = btn.dataset.slippage;
+    for (const other of document.querySelectorAll("[data-slippage]")) {
+      other.classList.toggle("active", other === btn);
+    }
+    updateSwapEstimate();
+  });
+}
+$("swap-slippage").addEventListener("input", () => {
+  for (const btn of document.querySelectorAll("[data-slippage]")) {
+    btn.classList.toggle("active", btn.dataset.slippage === $("swap-slippage").value.trim());
+  }
+});
 $("swap-direction").addEventListener("change", updateSwapEstimate);
 $("swap-amount").addEventListener("input", updateSwapEstimate);
 $("swap-slippage").addEventListener("input", updateSwapEstimate);
@@ -1146,16 +1262,16 @@ async function loadHistory() {
         : tx.from === me ? "out" : "in";
       const failed = record.outcome && record.outcome.status === "failed";
       return `<tr>
-        <td>${escapeHtml(record.height ?? "?")}</td>
-        <td>${escapeHtml(kind)}${failed ? ' <span class="badge jailed">failed</span>' : ""}</td>
-        <td>${direction}</td>
-        <td>${escapeHtml(fmtBase(tx.amount))} ZEL</td>
-        <td>${escapeHtml(fmtBase(record.outcome?.fee_charged ?? tx.fee))} ZEL</td>
+        <td class="num">${escapeHtml(record.height ?? "?")}</td>
+        <td><span class="type-tag">${escapeHtml(kind)}</span>${failed ? ' <span class="badge jailed">failed</span>' : ""}</td>
+        <td><span class="badge dir-${direction}">${direction}</span></td>
+        <td class="num">${escapeHtml(fmtBase(tx.amount))} ZEL</td>
+        <td class="num">${escapeHtml(fmtBase(record.outcome?.fee_charged ?? tx.fee))} ZEL</td>
         <td><a href="${escapeHtml(explorerTxLink(record.tx_id))}" target="_blank" rel="noopener"
           class="mono" title="${escapeHtml(record.tx_id)}">${escapeHtml(shortAddr(record.tx_id))}</a></td>
       </tr>`;
     }).join("")
-      : '<tr><td colspan="6">No transactions yet. Claim from the faucet in the Receive tab.</td></tr>';
+      : '<tr><td colspan="6"><div class="empty-state"><p class="empty-title">No transactions yet</p><p>Claim Testnet ZEL from the faucet in the Receive tab and your activity will appear here.</p></div></td></tr>';
     setText("history-error", "");
   } catch (err) {
     setText("history-error", `Failed to load history: ${errorMessage(err)}`);
@@ -1238,6 +1354,22 @@ $("btn-export-hide").addEventListener("click", () => {
   }
   show(hasStoredWallet() ? "screen-unlock" : "screen-welcome");
 })();
+
+// --- Status micro-interactions: pending pulse, final settle ---
+// Presentation only: observes result/error text the handlers already set.
+for (const el of document.querySelectorAll(".ok-msg, .error")) {
+  new MutationObserver(() => {
+    const text = el.textContent.trim();
+    el.classList.remove("is-pending", "is-final");
+    if (!text) return;
+    if (/…$|approving|submitting|pending/i.test(text)) {
+      el.classList.add("is-pending");
+    } else {
+      void el.offsetWidth;
+      el.classList.add("is-final");
+    }
+  }).observe(el, { childList: true, characterData: true, subtree: true });
+}
 
 // --- Theme toggle (shared preference with Home/Docs) ---
 document.getElementById("theme-btn")?.addEventListener("click", () => {

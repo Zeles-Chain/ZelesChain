@@ -27,6 +27,16 @@ import("../sdk/index.js")
   .then((sdk) => { if (typeof sdk.isValidAddress === "function") sdkIsValidAddress = sdk.isValidAddress; })
   .catch(() => { /* format check still works without the SDK */ });
 
+// Live state for home auto-refresh: highlight only genuinely new rows and
+// pulse the height stat only when the height actually moves.
+const seenBlockHeights = new Set();
+const seenTxIds = new Set();
+let prevHeight = null;
+let homeSignature = null;
+let homeMounted = false;
+let swapConfigPromise = null;
+let validatorCache = null;
+
 // ---------- formatting ----------
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({
@@ -38,12 +48,16 @@ function short(value, head = 10, tail = 6) {
   return s.length > head + tail + 1 ? `${s.slice(0, head)}…${s.slice(-tail)}` : s;
 }
 function copyBtn(value) {
-  return `<button type="button" class="copy-btn" data-copy="${esc(value)}" title="Copy">Copy</button>`;
+  return `<button type="button" class="copy-btn" data-copy="${esc(value)}" title="Copy" aria-label="Copy value">Copy</button>`;
 }
 function addrLink(address, full = false) {
   if (!address) return "—";
   const label = full ? address : short(address);
   return `<a href="#/address/${esc(address)}" class="mono" title="${esc(address)}">${esc(label)}</a>${copyBtn(address)}`;
+}
+function validatorLink(address) {
+  if (!address) return "—";
+  return `<a href="#/validator/${esc(address)}" class="mono" title="${esc(address)}">${esc(short(address))}</a>${copyBtn(address)}`;
 }
 function txLink(txId) {
   if (!txId) return "—";
@@ -89,6 +103,17 @@ function relTime(unixSecs) {
   if (secs < 86400) return `${Math.floor(secs / 3600)}h ago`;
   return `${Math.floor(secs / 86400)}d ago`;
 }
+function ageCell(unixSecs) {
+  if (!unixSecs) return "—";
+  return `<span class="age" data-rel="${esc(unixSecs)}" title="${esc(fmtTime(unixSecs))}">${esc(relTime(unixSecs))}</span>`;
+}
+// Keep relative times alive without re-rendering the page.
+setInterval(() => {
+  if (document.hidden) return;
+  document.querySelectorAll("[data-rel]").forEach((el) => {
+    el.textContent = relTime(Number(el.dataset.rel));
+  });
+}, 1_000);
 const KIND_LABELS = {
   transfer: "Transfer",
   delegate: "Delegate",
@@ -100,6 +125,14 @@ const KIND_LABELS = {
 function kindLabel(tx) {
   return KIND_LABELS[tx?.kind] || tx?.kind || "Transfer";
 }
+const ICONS = {
+  block: '<svg class="head-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M21 8 12 3 3 8v8l9 5 9-5V8Z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>',
+  tx: '<svg class="head-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3l4 4-4 4"/><path d="M21 7H8a4 4 0 0 0-4 4"/><path d="M7 21l-4-4 4-4"/><path d="M3 17h13a4 4 0 0 0 4-4"/></svg>',
+  validator: '<svg class="head-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7Z"/><path d="m9 12 2 2 4-4"/></svg>',
+  pool: '<svg class="head-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 12c2.5-3 5-3 7.5 0s5 3 7.5 0 3.5-2.4 5-1"/><path d="M2 17c2.5-3 5-3 7.5 0s5 3 7.5 0 3.5-2.4 5-1"/><path d="M2 7c2.5-3 5-3 7.5 0s5 3 7.5 0 3.5-2.4 5-1"/></svg>',
+  empty: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>',
+  alert: '<svg class="err-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></svg>',
+};
 
 // ---------- RPC ----------
 async function rpcGet(path) {
@@ -116,12 +149,40 @@ async function rpcGet(path) {
 async function rpcGetOptional(path) {
   try { return await rpcGet(path); } catch { return null; }
 }
+function loadSwapConfig() {
+  if (!swapConfigPromise) {
+    swapConfigPromise = fetch("../swap-config.json")
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null);
+  }
+  return swapConfigPromise;
+}
 
 // ---------- shared fragments ----------
+function crumbs(items) {
+  const parts = items.map((item, i) => {
+    const last = i === items.length - 1;
+    const label = last || !item.href
+      ? `<span class="crumb-cur" aria-current="page">${esc(item.label)}</span>`
+      : `<a href="${esc(item.href)}">${esc(item.label)}</a>`;
+    return (i ? '<span class="crumb-sep" aria-hidden="true">/</span>' : "") + label;
+  });
+  return `<nav class="crumb" aria-label="Breadcrumb">${parts.join("")}</nav>`;
+}
+function skeleton(rows = 5) {
+  const lines = Array.from({ length: rows }, (_, i) =>
+    `<div class="sk sk-line ${["w40", "w80", "w65", "w80", "w65"][i % 5]}"></div>`).join("");
+  app.innerHTML = `<section class="card skeleton-card" aria-label="Loading">${lines}</section>`;
+}
 function errorCard(title, err) {
-  return `<section class="card"><h1>${esc(title)}</h1>
-    <p class="error">${esc(err.message || err)}</p>
-    <p style="margin-top:14px"><a href="#/">Back to explorer home</a></p></section>`;
+  return `<section class="card error-card reveal">${ICONS.alert}
+    <h1 style="font-size:24px">${esc(title)}</h1>
+    <p class="error" style="margin:0">${esc(err.message || err)}</p>
+    <p style="margin-top:18px"><a class="view-all" href="#/">Back to explorer home <span class="arr">→</span></a></p></section>`;
+}
+function emptyState(title, note = "") {
+  return `<div class="empty">${ICONS.empty}<div class="empty-title">${esc(title)}</div>
+    ${note ? `<div>${esc(note)}</div>` : ""}</div>`;
 }
 function outcomeBadge(outcome) {
   if (!outcome) return '<span class="badge success">Final</span>';
@@ -129,15 +190,16 @@ function outcomeBadge(outcome) {
     ? '<span class="badge failed">Failed</span>'
     : '<span class="badge success">Success</span>';
 }
-function txTable(records, { showHeight = true } = {}) {
-  if (!records.length) return '<div class="empty">No transactions yet.</div>';
+function txTable(records, { showHeight = true, highlightNew = false } = {}) {
+  if (!records.length) return emptyState("No transactions yet.");
   return `<div class="table-scroll"><table>
     <thead><tr><th>Transaction</th><th>Type</th>${showHeight ? "<th>Block</th>" : ""}
       <th>From</th><th>To</th><th class="r">Amount</th><th class="r">Fee</th><th>Status</th></tr></thead>
     <tbody>${records.map((record) => {
       const tx = record.tx || {};
       const outcome = record.outcome;
-      return `<tr>
+      const isNew = highlightNew && record.tx_id && !seenTxIds.has(record.tx_id);
+      return `<tr${isNew ? ' class="row-new"' : ""}>
         <td>${txLink(record.tx_id)}</td>
         <td><span class="type-tag">${esc(kindLabel(tx))}</span></td>
         ${showHeight ? `<td><a class="num" href="#/block/${esc(record.height)}">${esc(fmtInt(record.height))}</a></td>` : ""}
@@ -149,21 +211,24 @@ function txTable(records, { showHeight = true } = {}) {
       </tr>`;
     }).join("")}</tbody></table></div>`;
 }
-function blockTable(blocks) {
-  if (!blocks.length) return '<div class="empty">No blocks yet.</div>';
+function blockTable(blocks, { highlightNew = false } = {}) {
+  if (!blocks.length) return emptyState("No blocks yet.");
   return `<div class="table-scroll"><table>
     <thead><tr><th>Block</th><th>Age</th><th>Proposer</th><th class="r">Txs</th><th>Hash</th><th>Status</th></tr></thead>
-    <tbody>${blocks.map((b) => `<tr>
-      <td><a class="num" href="#/block/${esc(b.height)}">${esc(fmtInt(b.height))}</a></td>
-      <td title="${esc(fmtTime(b.timestamp_unix ?? b.timestamp))}">${esc(relTime(b.timestamp_unix ?? b.timestamp))}</td>
-      <td>${b.proposer ? addrLink(b.proposer) : "—"}</td>
+    <tbody>${blocks.map((b) => {
+      const isNew = highlightNew && !seenBlockHeights.has(Number(b.height));
+      return `<tr${isNew ? ' class="row-new"' : ""}>
+      <td><a class="num block-height-link" href="#/block/${esc(b.height)}">${esc(fmtInt(b.height))}</a></td>
+      <td>${ageCell(b.timestamp_unix ?? b.timestamp)}</td>
+      <td>${b.proposer ? validatorLink(b.proposer) : "—"}</td>
       <td class="r num">${esc(b.tx_count ?? b.tx_ids?.length ?? b.transactions?.length ?? 0)}</td>
       <td><span class="mono" title="${esc(b.hash)}">${esc(short(b.hash))}</span>${b.hash ? copyBtn(b.hash) : ""}</td>
       <td><span class="badge success">Final</span></td>
-    </tr>`).join("")}</tbody></table></div>`;
+    </tr>`;
+    }).join("")}</tbody></table></div>`;
 }
 function validatorsTable(validators) {
-  if (!validators.length) return '<div class="empty">No validators yet.</div>';
+  if (!validators.length) return emptyState("No validators yet.");
   let total = 0n;
   for (const v of validators) {
     try { total += BigInt(v.total_stake_base_units ?? 0); } catch { /* ignore */ }
@@ -177,15 +242,19 @@ function validatorsTable(validators) {
     <thead><tr><th>#</th><th>Validator</th><th class="r">Total stake</th><th class="r">Voting power</th>
       <th class="r">Self-stake</th><th class="r">Pending reward</th><th class="r">Missed</th><th>Status</th></tr></thead>
     <tbody>${sorted.map((v, i) => {
-      let power = "—";
+      let power = null;
       try {
-        if (total > 0n) power = `${(Number(BigInt(v.total_stake_base_units ?? 0) * 10000n / total) / 100).toFixed(2)}%`;
+        if (total > 0n) power = Number(BigInt(v.total_stake_base_units ?? 0) * 10000n / total) / 100;
       } catch { /* ignore */ }
       return `<tr>
-        <td class="num">${i + 1}</td>
-        <td>${addrLink(v.address)}</td>
+        <td><span class="rank num">${i + 1}</span></td>
+        <td>${validatorLink(v.address)}</td>
         <td class="r num">${esc(fmtZel(v, "total_stake_zel", "total_stake_base_units"))} ZEL</td>
-        <td class="r num">${esc(power)}</td>
+        <td class="r power-cell">
+          <span class="power-top num">${power === null ? "—" : `${power.toFixed(2)}%`}</span>
+          <span class="power-bar" role="img" aria-label="Voting power ${power === null ? "unknown" : `${power.toFixed(2)} percent`}">
+            <span class="power-fill" style="display:block;width:${power === null ? 0 : Math.min(100, power)}%"></span>
+          </span></td>
         <td class="r num">${esc(fmtBase(v.self_stake_base_units))} ZEL</td>
         <td class="r num">${esc(fmtBase(v.pending_reward_base_units))} ZEL</td>
         <td class="r num">${esc(fmtInt(v.missed_blocks ?? 0))}</td>
@@ -193,16 +262,49 @@ function validatorsTable(validators) {
       </tr>`;
     }).join("")}</tbody></table></div>`;
 }
-function pager({ offset, hasMore, base, total = null }) {
+function pager({ offset, hasMore, base, total = null, count = PAGE_SIZE }) {
   const from = offset + 1;
+  const to = offset + count;
+  const range = total !== null
+    ? `Showing ${fmtInt(from)}–${fmtInt(Math.min(to, total))} of ${fmtInt(total)}`
+    : `Showing ${fmtInt(from)}–${fmtInt(to)}`;
   return `<div class="pager">
-    <span class="hint" style="margin:0">${total !== null
-      ? `Showing from ${fmtInt(from)} of ${fmtInt(total)}`
-      : `Page starting at ${fmtInt(from)}`}</span>
+    <span class="hint num" style="margin:0">${esc(range)}</span>
     <span class="spacer"></span>
-    ${offset > 0 ? `<a href="${base}?offset=${Math.max(0, offset - PAGE_SIZE)}">← Newer</a>` : ""}
-    ${hasMore ? `<a href="${base}?offset=${offset + PAGE_SIZE}">Older →</a>` : ""}
+    ${offset > 0
+      ? `<a href="${base}?offset=${Math.max(0, offset - PAGE_SIZE)}">← Newer</a>`
+      : '<span class="pager-off" aria-disabled="true">← Newer</span>'}
+    ${hasMore
+      ? `<a href="${base}?offset=${offset + PAGE_SIZE}">Older →</a>`
+      : '<span class="pager-off" aria-disabled="true">Older →</span>'}
   </div>`;
+}
+function tokensPoolsPanel(config) {
+  const tokens = config?.tokens ? Object.values(config.tokens) : [];
+  const pools = Array.isArray(config?.pools) ? config.pools : [];
+  if (!tokens.length && !pools.length) return "";
+  const iconFor = (symbol) => `icons/${String(symbol).toLowerCase()}.svg`;
+  return `<section class="card flush reveal reveal-3" style="margin-top:18px">
+    <div class="card-head"><h2>${ICONS.pool}Tokens &amp; pools</h2>
+      <a class="view-all" href="../wallet/#swap">Open Swap <span class="arr">→</span></a></div>
+    ${tokens.length ? `<div class="token-grid">${tokens.map((t) => `
+      <div class="token-cell">
+        <div class="t-name"><img class="token-icon" src="${esc(iconFor(t.symbol))}" alt=""
+          onerror="this.remove()">${esc(t.symbol)}</div>
+        <div class="t-sub">${t.native ? "Native token" : "ZRC-20 token"} · ${esc(t.decimals ?? 9)} decimals</div>
+        ${t.address ? `<div class="t-addr">${addrLink(t.address)}</div>` : ""}
+      </div>`).join("")}</div>` : ""}
+    ${pools.length ? `<div class="table-scroll"><table>
+      <thead><tr><th>Pool</th><th>Pair</th><th>AMM contract</th><th></th></tr></thead>
+      <tbody>${pools.map((p) => `<tr>
+        <td><strong>${esc(p.id)}</strong></td>
+        <td><img class="token-icon" src="${esc(iconFor(p.base))}" alt="" onerror="this.remove()">${esc(p.base)}
+          <span class="hint" style="margin:0">/</span>
+          <img class="token-icon" src="${esc(iconFor(p.quote))}" alt="" onerror="this.remove()">${esc(p.quote)}</td>
+        <td>${addrLink(p.amm)}</td>
+        <td class="r"><a class="view-all" href="../wallet/#swap">Swap <span class="arr">→</span></a></td>
+      </tr>`).join("")}</tbody></table></div>` : ""}
+  </section>`;
 }
 
 // ---------- home ----------
@@ -217,13 +319,15 @@ async function loadNetwork() {
 }
 async function renderHome() {
   try {
-    const [network, blocksData, txsData, validatorsData] = await Promise.all([
+    const [network, blocksData, txsData, validatorsData, swapConfig] = await Promise.all([
       loadNetwork(),
       rpcGetOptional(`/blocks?limit=${PAGE_SIZE}`),
       rpcGetOptional(`/txs?limit=${PAGE_SIZE}`),
       rpcGetOptional("/validators"),
+      loadSwapConfig(),
     ]);
     const validators = validatorsData?.validators || network.validators || [];
+    validatorCache = validators;
     const active = network.validators_active
       ?? validators.filter((v) => !v.jailed).length;
     const totalValidators = network.validators_total ?? validators.length;
@@ -232,34 +336,53 @@ async function renderHome() {
     const height = network.latest_height ?? network.height ?? blocks[0]?.height ?? "—";
     const chainLabel = document.getElementById("chain-id-label");
     if (chainLabel && network.chain_id) chainLabel.textContent = network.chain_id;
+
+    // Skip the re-render entirely when nothing visible changed; relative
+    // times keep ticking on their own.
+    const signature = [height, txs[0]?.tx_id ?? "", txs.length,
+      network.total_stake_base_units ?? "", active, totalValidators].join("|");
+    if (homeMounted && signature === homeSignature) return;
+    const heightMoved = prevHeight !== null && Number(height) !== Number(prevHeight);
+    const highlight = homeMounted;
+    homeSignature = signature;
+
     app.innerHTML = `
-    <div class="stat-strip" aria-label="Network statistics">
-      <div class="stat"><div class="value">${esc(fmtInt(height))}</div><div class="label">Block height</div></div>
-      <div class="stat"><div class="value">${esc(active)}/${esc(totalValidators)}</div><div class="label">Active validators</div></div>
-      <div class="stat"><div class="value">${esc(fmtZel(network, "total_stake_zel", "total_stake_base_units"))} ZEL</div><div class="label">Total stake</div></div>
-      <div class="stat"><div class="value">1,000,000,000 ZEL</div><div class="label">Total supply</div></div>
-      <div class="stat"><div class="value">≥ 2/3 stake</div><div class="label">Finality</div></div>
+    <div class="stat-strip${homeMounted ? "" : " reveal"}" aria-label="Network statistics">
+      <div class="stat${heightMoved ? " pulse" : ""}"><div class="value num">${esc(fmtInt(height))}</div><div class="label">Block height</div></div>
+      <div class="stat"><div class="value num">${esc(active)}<small>/ ${esc(totalValidators)}</small></div><div class="label">Active validators</div></div>
+      <div class="stat"><div class="value num">${esc(fmtZel(network, "total_stake_zel", "total_stake_base_units"))}<small>ZEL</small></div><div class="label">Total stake</div></div>
+      <div class="stat"><div class="value num"><img class="token-icon" src="icons/zel.svg" alt="" onerror="this.remove()">1,000,000,000<small>ZEL</small></div><div class="label">Total supply</div></div>
+      <div class="stat"><div class="value num">≥ 2/3<small>of stake</small></div><div class="label">Finality</div></div>
     </div>
-    <p class="hint" style="margin:-6px 0 16px"><span class="live-dot" aria-hidden="true"></span>Live · updates every 5 seconds</p>
+    <p class="live-line"><span class="live-dot" aria-hidden="true"></span>
+      <span>Live</span><span class="sep">·</span><span>updates every 5 seconds</span>
+      ${blocks[0] ? `<span class="sep">·</span><span>latest block ${ageCell(blocks[0].timestamp_unix ?? blocks[0].timestamp)}</span>` : ""}</p>
     <div class="two-col">
-      <section class="card flush">
-        <div class="card-head"><h2>Latest blocks</h2><a href="#/blocks">View all →</a></div>
-        <div style="height:14px"></div>
-        ${blockTable(blocks.slice(0, 10))}
+      <section class="card flush${homeMounted ? "" : " reveal reveal-1"}">
+        <div class="card-head"><h2>${ICONS.block}Latest blocks</h2>
+          <a class="view-all" href="#/blocks">View all <span class="arr">→</span></a></div>
+        ${blockTable(blocks.slice(0, 10), { highlightNew: highlight })}
       </section>
-      <section class="card flush">
-        <div class="card-head"><h2>Latest transactions</h2><a href="#/txs">View all →</a></div>
-        <div style="height:14px"></div>
-        ${txs.length ? txTable(txs.slice(0, 10)) : '<div class="empty">No transactions yet. Claim from the faucet to create the first one.</div>'}
+      <section class="card flush${homeMounted ? "" : " reveal reveal-2"}">
+        <div class="card-head"><h2>${ICONS.tx}Latest transactions</h2>
+          <a class="view-all" href="#/txs">View all <span class="arr">→</span></a></div>
+        ${txs.length ? txTable(txs.slice(0, 10), { highlightNew: highlight })
+          : emptyState("No transactions yet.", "Claim from the faucet to create the first one.")}
       </section>
     </div>
-    <section class="card flush" style="margin-top:16px">
-      <div class="card-head"><h2>Validators</h2><a href="#/validators">View all →</a></div>
-      <div style="height:14px"></div>
+    <section class="card flush${homeMounted ? "" : " reveal reveal-3"}" style="margin-top:18px">
+      <div class="card-head"><h2>${ICONS.validator}Validators</h2>
+        <a class="view-all" href="#/validators">View all <span class="arr">→</span></a></div>
       ${validatorsTable(validators)}
-    </section>`;
+    </section>
+    ${tokensPoolsPanel(swapConfig)}`;
+
+    blocks.forEach((b) => seenBlockHeights.add(Number(b.height)));
+    txs.forEach((t) => { if (t.tx_id) seenTxIds.add(t.tx_id); });
+    prevHeight = height;
+    homeMounted = true;
   } catch (err) {
-    app.innerHTML = errorCard("Failed to load network", err);
+    if (!homeMounted) app.innerHTML = errorCard("Failed to load network", err);
   }
 }
 
@@ -274,10 +397,15 @@ async function renderBlocks(offset) {
     const hasMore = blocks.length === PAGE_SIZE
       && Number(blocks[blocks.length - 1]?.height ?? 0) > 0;
     app.innerHTML = `
-    <div class="page-head"><p class="crumb"><a href="#/">Explorer</a> / Blocks</p>
-      <h1>Blocks</h1><p class="hint">Latest height ${esc(fmtInt(latest))} · finality at ≥ 2/3 of stake</p></div>
-    <section class="card flush">${blockTable(blocks)}
-      ${pager({ offset, hasMore, base: "#/blocks" })}</section>`;
+    <div class="page-head reveal">${crumbs([{ label: "Explorer", href: "#/" }, { label: "Blocks" }])}
+      <h1>Blocks</h1>
+      <div class="meta-row">
+        <span class="meta-chip">Latest height <strong class="num">${esc(fmtInt(latest))}</strong></span>
+        <span class="meta-chip">Finality <strong>≥ 2/3 of stake</strong></span>
+        <span class="badge success">Final</span>
+      </div></div>
+    <section class="card flush reveal reveal-1">${blockTable(blocks)}
+      ${pager({ offset, hasMore, base: "#/blocks", count: blocks.length })}</section>`;
   } catch (err) {
     app.innerHTML = errorCard("Failed to load blocks", err);
   }
@@ -287,10 +415,13 @@ async function renderTxs(offset) {
     const data = await rpcGet(`/txs?limit=${PAGE_SIZE}&offset=${offset}`);
     const txs = data.transactions || [];
     app.innerHTML = `
-    <div class="page-head"><p class="crumb"><a href="#/">Explorer</a> / Transactions</p>
-      <h1>Transactions</h1><p class="hint">Latest height ${esc(fmtInt(data.latest_height))}</p></div>
-    <section class="card flush">${txTable(txs)}
-      ${pager({ offset, hasMore: Boolean(data.has_more), base: "#/txs" })}</section>`;
+    <div class="page-head reveal">${crumbs([{ label: "Explorer", href: "#/" }, { label: "Transactions" }])}
+      <h1>Transactions</h1>
+      <div class="meta-row">
+        <span class="meta-chip">Latest height <strong class="num">${esc(fmtInt(data.latest_height))}</strong></span>
+      </div></div>
+    <section class="card flush reveal reveal-1">${txTable(txs)}
+      ${pager({ offset, hasMore: Boolean(data.has_more), base: "#/txs", count: txs.length })}</section>`;
   } catch (err) {
     app.innerHTML = errorCard("Failed to load transactions", err);
   }
@@ -308,13 +439,22 @@ async function renderBlock(height) {
     }
     const ts = block.timestamp_unix ?? block.timestamp;
     app.innerHTML = `
-    <div class="page-head"><p class="crumb"><a href="#/">Explorer</a> / <a href="#/blocks">Blocks</a> / ${esc(fmtInt(block.height))}</p>
-      <h1>Block ${esc(fmtInt(block.height))} <span class="badge success">Final</span></h1>
-      <p class="id">${esc(block.hash ?? "")} ${block.hash ? copyBtn(block.hash) : ""}</p></div>
-    <section class="card flush"><div class="table-scroll"><table class="kv">
+    <div class="page-head reveal">
+      ${crumbs([{ label: "Explorer", href: "#/" }, { label: "Blocks", href: "#/blocks" },
+        { label: `Block ${fmtInt(block.height)}` }])}
+      <h1>Block <span class="num">${esc(fmtInt(block.height))}</span>
+        <span class="badge success">Final</span></h1>
+      <p class="id">${esc(block.hash ?? "")} ${block.hash ? copyBtn(block.hash) : ""}</p>
+      <div class="meta-row">
+        <span class="meta-chip">Age <strong>${ageCell(ts)}</strong></span>
+        <span class="meta-chip">Transactions <strong class="num">${esc(block.tx_ids?.length ?? records.length)}</strong></span>
+        ${block.proposer ? `<span class="meta-chip">Proposer <a href="#/validator/${esc(block.proposer)}" class="mono">${esc(short(block.proposer))}</a></span>` : ""}
+      </div></div>
+    <section class="card flush reveal reveal-1"><div class="table-scroll"><table class="kv">
       <tr><th>Height</th><td class="num">${esc(fmtInt(block.height))}</td></tr>
-      <tr><th>Timestamp</th><td>${esc(fmtTime(ts))} <span class="hint">(${esc(relTime(ts))})</span></td></tr>
-      <tr><th>Proposer</th><td>${block.proposer ? addrLink(block.proposer, true) : "—"}</td></tr>
+      <tr><th>Timestamp</th><td>${esc(fmtTime(ts))} <span class="hint">(${ageCell(ts)})</span></td></tr>
+      <tr><th>Proposer</th><td>${block.proposer
+        ? `${addrLink(block.proposer, true)} <a class="view-all" href="#/validator/${esc(block.proposer)}">Validator profile <span class="arr">→</span></a>` : "—"}</td></tr>
       <tr><th>Transactions</th><td class="num">${esc(block.tx_ids?.length ?? records.length)}</td></tr>
       <tr><th>Round</th><td class="num">${esc(block.round ?? "—")}</td></tr>
       <tr><th>Precommit votes</th><td class="num">${esc(block.precommits?.length ?? block.precommit_count ?? "—")}</td></tr>
@@ -324,14 +464,17 @@ async function renderBlock(height) {
       <tr><th>State root</th><td class="mono">${esc(block.state_root ?? "—")} ${block.state_root ? copyBtn(block.state_root) : ""}</td></tr>
     </table></div>
     <div class="pager">
-      ${Number(block.height) > 0 ? `<a href="#/block/${Number(block.height) - 1}">← Previous block</a>` : "<span></span>"}
+      ${Number(block.height) > 0
+        ? `<a href="#/block/${Number(block.height) - 1}">← Block ${esc(fmtInt(Number(block.height) - 1))}</a>`
+        : '<span class="pager-off" aria-disabled="true">← Previous block</span>'}
       <span class="spacer"></span>
-      <a href="#/block/${Number(block.height) + 1}">Next block →</a>
+      <a href="#/block/${Number(block.height) + 1}">Block ${esc(fmtInt(Number(block.height) + 1))} →</a>
     </div></section>
-    <section class="card flush" style="margin-top:16px">
-      <div class="card-head"><h2>Transactions</h2><span class="hint">${esc(records.length)} in this block</span></div>
-      <div style="height:14px"></div>
-      ${txTable(records, { showHeight: false })}
+    <section class="card flush reveal reveal-2" style="margin-top:18px">
+      <div class="card-head"><h2>${ICONS.tx}Transactions</h2>
+        <span class="hint num">${esc(records.length)} in this block</span></div>
+      ${records.length ? txTable(records, { showHeight: false })
+        : emptyState("No transactions in this block.")}
     </section>`;
   } catch (err) {
     app.innerHTML = errorCard(`Block ${height} not found`, err);
@@ -359,18 +502,28 @@ async function renderTx(txId) {
     const outcome = record.outcome || null;
     const returnText = outcome?.return_value ? hexToTextMaybe(outcome.return_value) : null;
     app.innerHTML = `
-    <div class="page-head"><p class="crumb"><a href="#/">Explorer</a> / <a href="#/txs">Transactions</a></p>
+    <div class="page-head reveal">
+      ${crumbs([{ label: "Explorer", href: "#/" }, { label: "Transactions", href: "#/txs" },
+        { label: "Transaction" }])}
       <h1>Transaction ${outcomeBadge(outcome)}</h1>
-      <p class="id">${esc(record.tx_id || txId)} ${copyBtn(record.tx_id || txId)}</p></div>
-    <section class="card flush"><div class="table-scroll"><table class="kv">
+      <p class="id">${esc(record.tx_id || txId)} ${copyBtn(record.tx_id || txId)}</p>
+      <div class="meta-row">
+        <span class="meta-chip">Type <strong>${esc(kindLabel(tx))}</strong></span>
+        ${record.height !== undefined
+          ? `<span class="meta-chip">Block <a class="num" href="#/block/${esc(record.height)}"><strong>${esc(fmtInt(record.height))}</strong></a></span>` : ""}
+        <span class="meta-chip">Amount <strong class="num">${esc(fmtBase(tx.amount))} ZEL</strong></span>
+      </div></div>
+    <section class="card flush reveal reveal-1"><div class="table-scroll"><table class="kv">
       <tr><th>Status</th><td>${outcomeBadge(outcome)}${outcome?.status ? ` <span class="hint">${esc(outcome.status)}</span>` : ""}</td></tr>
       <tr><th>Block</th><td>${record.height !== undefined
         ? `<a class="num" href="#/block/${esc(record.height)}">${esc(fmtInt(record.height))}</a>` : "—"}</td></tr>
-      <tr><th>Block hash</th><td class="mono">${esc(record.block_hash ?? "—")} ${record.block_hash ? copyBtn(record.block_hash) : ""}</td></tr>
+      <tr><th>Block hash</th><td class="mono">${record.height !== undefined && record.block_hash
+        ? `<a href="#/block/${esc(record.height)}">${esc(record.block_hash)}</a>` : esc(record.block_hash ?? "—")}
+        ${record.block_hash ? copyBtn(record.block_hash) : ""}</td></tr>
       <tr><th>Type</th><td><span class="type-tag">${esc(kindLabel(tx))}</span></td></tr>
       <tr><th>From</th><td>${addrLink(tx.from, true)}</td></tr>
       <tr><th>To</th><td>${addrLink(tx.to, true)}</td></tr>
-      <tr><th>Amount</th><td class="num">${esc(fmtBase(tx.amount))} ZEL</td></tr>
+      <tr><th>Amount</th><td class="num"><img class="token-icon" src="icons/zel.svg" alt="" onerror="this.remove()">${esc(fmtBase(tx.amount))} ZEL</td></tr>
       <tr><th>Fee charged</th><td class="num">${esc(fmtBase(outcome?.fee_charged ?? tx.fee))} ZEL</td></tr>
       <tr><th>Fee limit</th><td class="num">${esc(fmtBase(tx.fee))} ZEL</td></tr>
       <tr><th>Nonce</th><td class="num">${esc(tx.nonce ?? "—")}</td></tr>
@@ -382,7 +535,7 @@ async function renderTx(txId) {
       ${outcome?.error ? `<tr><th>Error</th><td class="error" style="margin:0">${esc(outcome.error)}</td></tr>` : ""}
     </table></div></section>
     ${outcome?.return_value || outcome?.logs?.length || outcome?.events?.length ? `
-    <section class="card" style="margin-top:16px">
+    <section class="card reveal reveal-2" style="margin-top:18px">
       <h2>Contract outcome</h2>
       ${outcome.return_value ? `<h3>Return value</h3>
         ${returnText ? `<pre class="out">${esc(returnText)}</pre>` : ""}
@@ -390,7 +543,7 @@ async function renderTx(txId) {
       ${outcome.logs?.length ? `<h3>Logs</h3><pre class="out">${esc(outcome.logs.join("\n"))}</pre>` : ""}
       ${outcome.events?.length ? `<h3>Events</h3><pre class="out">${esc(outcome.events.join("\n"))}</pre>` : ""}
     </section>` : ""}
-    <section class="card" style="margin-top:16px">
+    <section class="card reveal reveal-2" style="margin-top:18px">
       <h2>Signature</h2>
       <p class="hint">ML-DSA-44 post-quantum signature, verified by every validator.</p>
       <details><summary>Public key and signature</summary>
@@ -406,6 +559,28 @@ async function renderTx(txId) {
 }
 
 // ---------- address detail ----------
+function stakingSection(stakingInfo) {
+  if (!stakingInfo || !(stakingInfo.is_validator || stakingInfo.delegations?.length
+    || stakingInfo.unbonding?.length || Number(stakingInfo.pending_reward_base_units || 0) > 0)) return "";
+  return `<section class="card flush reveal reveal-2" style="margin-top:18px">
+    <div class="card-head"><h2>${ICONS.validator}Staking</h2>
+      <span class="hint">Pending reward <strong class="num">${esc(fmtZel(stakingInfo, "pending_reward_zel", "pending_reward_base_units"))} ZEL</strong></span></div>
+    ${stakingInfo.delegations?.length ? `<div class="table-scroll"><table>
+      <thead><tr><th>Delegated to</th><th class="r">Amount</th><th class="r">Pending reward</th></tr></thead>
+      <tbody>${stakingInfo.delegations.map((d) => `<tr>
+        <td>${validatorLink(d.validator)}</td>
+        <td class="r num">${esc(fmtZel(d, "amount_zel", "amount"))} ZEL</td>
+        <td class="r num">${esc(fmtZel(d, "pending_reward_zel", "pending_reward"))} ZEL</td>
+      </tr>`).join("")}</tbody></table></div>` : emptyState("No outgoing delegations.")}
+    ${stakingInfo.unbonding?.length ? `<div class="table-scroll"><table>
+      <thead><tr><th>Unbonding from</th><th class="r">Amount</th><th>Releases</th></tr></thead>
+      <tbody>${stakingInfo.unbonding.map((u) => `<tr>
+        <td>${validatorLink(u.validator)}</td>
+        <td class="r num">${esc(fmtZel(u, "amount_zel", "amount"))} ZEL</td>
+        <td>${esc(fmtTime(u.release_unix))} <span class="hint">(${ageCell(u.release_unix)})</span></td>
+      </tr>`).join("")}</tbody></table></div>` : ""}
+  </section>`;
+}
 async function renderAddress(address, offset) {
   try {
     const [info, staking, contract, txsData] = await Promise.all([
@@ -423,16 +598,23 @@ async function renderAddress(address, offset) {
     const total = txsData?.total ?? records.length;
     const hasMore = offset + records.length < total;
     app.innerHTML = `
-    <div class="page-head"><p class="crumb"><a href="#/">Explorer</a> / ${isContract ? "Contract" : "Address"}</p>
-      <h1>${isContract ? "Contract" : "Address"}</h1>
+    <div class="page-head reveal">
+      ${crumbs([{ label: "Explorer", href: "#/" }, { label: isContract ? "Contract" : "Address" }])}
+      <h1>${isContract ? "Contract" : "Address"}
+        ${stakingInfo?.is_validator ? (stakingInfo.jailed
+          ? '<span class="badge jailed">Validator · Jailed</span>'
+          : '<span class="badge active">Validator · Active</span>') : ""}</h1>
       <p class="id">${esc(address)} ${copyBtn(address)}</p>
-      <div class="balance-line">${esc(balance)} <small>ZEL</small></div>
-      <p class="hint">Nonce ${esc(info?.nonce ?? "—")} · ${esc(fmtInt(total))} transactions
-        ${stakingInfo?.is_validator ? ` · Validator ${stakingInfo.jailed
-          ? '<span class="badge jailed">Jailed</span>' : '<span class="badge active">Active</span>'}` : ""}</p>
-    </div>
-    ${contractInfo ? `<section class="card flush">
-      <div class="card-head"><h2>Contract</h2></div><div style="height:14px"></div>
+      <div class="balance-line num"><img class="token-icon lg" src="icons/zel.svg" alt=""
+        onerror="this.remove()">${esc(balance)}<small>ZEL</small></div>
+      <div class="meta-row">
+        <span class="meta-chip">Nonce <strong class="num">${esc(info?.nonce ?? "—")}</strong></span>
+        <span class="meta-chip">Transactions <strong class="num">${esc(fmtInt(total))}</strong></span>
+        ${stakingInfo?.is_validator
+          ? `<span class="meta-chip"><a href="#/validator/${esc(address)}">Validator profile →</a></span>` : ""}
+      </div></div>
+    ${contractInfo ? `<section class="card flush reveal reveal-1">
+      <div class="card-head"><h2>Contract</h2></div>
       <div class="table-scroll"><table class="kv">
         <tr><th>Code hash</th><td class="mono">${esc(contractInfo.code_hash ?? "—")} ${contractInfo.code_hash ? copyBtn(contractInfo.code_hash) : ""}</td></tr>
         <tr><th>Code size</th><td class="num">${esc(fmtInt(contractInfo.code_size_bytes))} bytes</td></tr>
@@ -443,32 +625,12 @@ async function renderAddress(address, offset) {
         <tr><th>Storage</th><td class="num">${esc(fmtInt(contractInfo.storage_entries))} entries · ${esc(fmtInt(contractInfo.storage_bytes))} bytes</td></tr>
         <tr><th>Immutable</th><td>${contractInfo.immutable ? "Yes" : "—"}</td></tr>
       </table></div></section>` : ""}
-    ${stakingInfo && (stakingInfo.is_validator || stakingInfo.delegations?.length
-      || stakingInfo.unbonding?.length || Number(stakingInfo.pending_reward_base_units || 0) > 0) ? `
-    <section class="card flush" style="margin-top:16px">
-      <div class="card-head"><h2>Staking</h2>
-        <span class="hint">Pending reward <strong class="num">${esc(fmtZel(stakingInfo, "pending_reward_zel", "pending_reward_base_units"))} ZEL</strong></span></div>
-      <div style="height:14px"></div>
-      ${stakingInfo.delegations?.length ? `<div class="table-scroll"><table>
-        <thead><tr><th>Delegated to</th><th class="r">Amount</th><th class="r">Pending reward</th></tr></thead>
-        <tbody>${stakingInfo.delegations.map((d) => `<tr>
-          <td>${addrLink(d.validator)}</td>
-          <td class="r num">${esc(fmtZel(d, "amount_zel", "amount"))} ZEL</td>
-          <td class="r num">${esc(fmtZel(d, "pending_reward_zel", "pending_reward"))} ZEL</td>
-        </tr>`).join("")}</tbody></table></div>` : '<div class="empty">No outgoing delegations.</div>'}
-      ${stakingInfo.unbonding?.length ? `<div class="table-scroll"><table>
-        <thead><tr><th>Unbonding from</th><th class="r">Amount</th><th>Releases</th></tr></thead>
-        <tbody>${stakingInfo.unbonding.map((u) => `<tr>
-          <td>${addrLink(u.validator)}</td>
-          <td class="r num">${esc(fmtZel(u, "amount_zel", "amount"))} ZEL</td>
-          <td>${esc(fmtTime(u.release_unix))} <span class="hint">(${esc(relTime(u.release_unix))})</span></td>
-        </tr>`).join("")}</tbody></table></div>` : ""}
-    </section>` : ""}
-    <section class="card flush" style="margin-top:16px">
-      <div class="card-head"><h2>Transactions</h2><span class="hint">${esc(fmtInt(total))} total</span></div>
-      <div style="height:14px"></div>
-      ${txTable(records)}
-      ${pager({ offset, hasMore, base: `#/address/${address}`, total })}
+    ${stakingSection(stakingInfo)}
+    <section class="card flush reveal reveal-2" style="margin-top:18px">
+      <div class="card-head"><h2>${ICONS.tx}Transactions</h2>
+        <span class="hint num">${esc(fmtInt(total))} total</span></div>
+      ${records.length ? txTable(records) : emptyState("No transactions for this address yet.")}
+      ${pager({ offset, hasMore, base: `#/address/${address}`, total, count: records.length })}
     </section>`;
   } catch (err) {
     app.innerHTML = errorCard("Address not found", err);
@@ -480,15 +642,87 @@ async function renderValidators() {
   try {
     const data = await rpcGet("/validators");
     const validators = data.validators || [];
+    validatorCache = validators;
     const active = validators.filter((v) => !v.jailed).length;
+    let totalStake = 0n;
+    for (const v of validators) {
+      try { totalStake += BigInt(v.total_stake_base_units ?? 0); } catch { /* ignore */ }
+    }
     app.innerHTML = `
-    <div class="page-head"><p class="crumb"><a href="#/">Explorer</a> / Validators</p>
+    <div class="page-head reveal">
+      ${crumbs([{ label: "Explorer", href: "#/" }, { label: "Validators" }])}
       <h1>Validators</h1>
-      <p class="hint">${esc(active)} of ${esc(validators.length)} active · height ${esc(fmtInt(data.latest_height))}
-        · finality requires ≥ 2/3 of stake in prevote and precommit</p></div>
-    <section class="card flush">${validatorsTable(validators)}</section>`;
+      <div class="meta-row">
+        <span class="meta-chip">Active <strong class="num">${esc(active)} / ${esc(validators.length)}</strong></span>
+        <span class="meta-chip">Total stake <strong class="num">${esc(fmtBase(totalStake.toString()))} ZEL</strong></span>
+        <span class="meta-chip">Height <strong class="num">${esc(fmtInt(data.latest_height))}</strong></span>
+        <span class="meta-chip">Finality <strong>≥ 2/3 of stake</strong></span>
+      </div></div>
+    <section class="card flush reveal reveal-1">${validatorsTable(validators)}</section>`;
   } catch (err) {
     app.innerHTML = errorCard("Failed to load validators", err);
+  }
+}
+async function renderValidator(address) {
+  try {
+    const [data, staking, info, txsData] = await Promise.all([
+      rpcGetOptional("/validators"),
+      rpcGetOptional(`/staking/${encodeURIComponent(address)}`),
+      rpcGetOptional(`/address/${encodeURIComponent(address)}`),
+      rpcGetOptional(`/address/${encodeURIComponent(address)}/txs?limit=${PAGE_SIZE}&offset=0`),
+    ]);
+    const validators = data?.validators || [];
+    validatorCache = validators;
+    const v = validators.find((item) => item.address === address);
+    if (!v && !staking?.is_validator) throw new Error("Validator not found.");
+    let total = 0n;
+    for (const item of validators) {
+      try { total += BigInt(item.total_stake_base_units ?? 0); } catch { /* ignore */ }
+    }
+    let power = null;
+    try {
+      if (total > 0n && v) power = Number(BigInt(v.total_stake_base_units ?? 0) * 10000n / total) / 100;
+    } catch { /* ignore */ }
+    const jailed = v?.jailed ?? staking?.jailed;
+    const records = txsData?.transactions || [];
+    app.innerHTML = `
+    <div class="page-head reveal">
+      ${crumbs([{ label: "Explorer", href: "#/" }, { label: "Validators", href: "#/validators" },
+        { label: "Validator" }])}
+      <h1>Validator ${jailed
+        ? '<span class="badge jailed">Jailed</span>'
+        : '<span class="badge active">Active</span>'}</h1>
+      <p class="id">${esc(address)} ${copyBtn(address)}</p>
+      <div class="meta-row">
+        ${power !== null ? `<span class="meta-chip">Voting power <strong class="num">${power.toFixed(2)}%</strong></span>` : ""}
+        <span class="meta-chip">Total stake <strong class="num">${esc(v ? fmtZel(v, "total_stake_zel", "total_stake_base_units") : fmtBase(staking?.total_stake_as_validator_base_units))} ZEL</strong></span>
+        <span class="meta-chip">Missed blocks <strong class="num">${esc(fmtInt(v?.missed_blocks ?? 0))}</strong></span>
+        <span class="meta-chip"><a href="#/address/${esc(address)}">Address page →</a></span>
+      </div></div>
+    <section class="card flush reveal reveal-1"><div class="table-scroll"><table class="kv">
+      <tr><th>Status</th><td>${jailed ? '<span class="badge jailed">Jailed</span>' : '<span class="badge active">Active</span>'}</td></tr>
+      <tr><th>Total stake</th><td class="num">${esc(v ? fmtZel(v, "total_stake_zel", "total_stake_base_units") : fmtBase(staking?.total_stake_as_validator_base_units))} ZEL</td></tr>
+      <tr><th>Voting power</th><td class="power-cell" style="max-width:340px">
+        <span class="num">${power === null ? "—" : `${power.toFixed(2)}%`}</span>
+        <span class="power-bar" role="img" aria-label="Voting power ${power === null ? "unknown" : `${power.toFixed(2)} percent`}">
+          <span class="power-fill" style="display:block;width:${power === null ? 0 : Math.min(100, power)}%"></span></span></td></tr>
+      <tr><th>Self-stake</th><td class="num">${esc(fmtBase(v?.self_stake_base_units ?? staking?.self_stake_base_units))} ZEL</td></tr>
+      <tr><th>Pending reward</th><td class="num">${esc(fmtBase(v?.pending_reward_base_units ?? staking?.pending_reward_base_units))} ZEL</td></tr>
+      <tr><th>Missed blocks</th><td class="num">${esc(fmtInt(v?.missed_blocks ?? 0))}</td></tr>
+      ${v?.slashed_total_base_units !== undefined
+        ? `<tr><th>Slashed total</th><td class="num">${esc(fmtBase(v.slashed_total_base_units))} ZEL</td></tr>` : ""}
+      ${info ? `<tr><th>Balance</th><td class="num">${esc(fmtZel(info, "balance_zel", "balance_base_units"))} ZEL</td></tr>` : ""}
+      ${v?.public_key ? `<tr><th>Public key</th><td class="mono">${esc(short(v.public_key, 24, 12))} ${copyBtn(v.public_key)}
+        <span class="sub-note">ML-DSA-44 post-quantum key</span></td></tr>` : ""}
+    </table></div></section>
+    ${stakingSection(staking)}
+    <section class="card flush reveal reveal-2" style="margin-top:18px">
+      <div class="card-head"><h2>${ICONS.tx}Recent transactions</h2>
+        <a class="view-all" href="#/address/${esc(address)}">All transactions <span class="arr">→</span></a></div>
+      ${records.length ? txTable(records) : emptyState("No transactions for this validator yet.")}
+    </section>`;
+  } catch (err) {
+    app.innerHTML = errorCard("Validator not found", err);
   }
 }
 
@@ -497,6 +731,16 @@ function stopRefresh() {
   clearInterval(refreshTimer);
   refreshTimer = null;
 }
+function markNav(parts) {
+  document.querySelectorAll(".app-nav a").forEach((a) => {
+    const isValidators = a.getAttribute("href") === "#/validators";
+    const isExplorer = a.getAttribute("href") === "#/";
+    const current = (parts[0] === "validators" || parts[0] === "validator")
+      ? isValidators : isExplorer;
+    if (current) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
+}
 function route() {
   stopRefresh();
   const hash = location.hash.replace(/^#/, "") || "/";
@@ -504,49 +748,76 @@ function route() {
   const parts = path.split("/").filter(Boolean);
   const params = new URLSearchParams(queryString || "");
   const offset = Math.max(0, Number.parseInt(params.get("offset"), 10) || 0);
+  markNav(parts);
   if (parts.length === 0) {
+    if (!homeMounted) skeleton(4);
     renderHome();
     refreshTimer = setInterval(() => {
       if (!document.hidden && (location.hash === "" || location.hash === "#/")) renderHome();
     }, REFRESH_MS);
-  } else if (parts[0] === "blocks") {
-    renderBlocks(offset);
-  } else if (parts[0] === "txs") {
-    renderTxs(offset);
-  } else if (parts[0] === "block" && parts[1] !== undefined) {
-    renderBlock(parts[1]);
-  } else if (parts[0] === "tx" && parts[1]) {
-    renderTx(parts[1]);
-  } else if (parts[0] === "address" && parts[1]) {
-    renderAddress(decodeURIComponent(parts[1]), offset);
-  } else if (parts[0] === "validators") {
-    renderValidators();
   } else {
-    app.innerHTML = errorCard("Page not recognized", new Error("Please check the link you opened."));
+    homeMounted = false;
+    homeSignature = null;
+    skeleton();
+    if (parts[0] === "blocks") {
+      renderBlocks(offset);
+    } else if (parts[0] === "txs") {
+      renderTxs(offset);
+    } else if (parts[0] === "block" && parts[1] !== undefined) {
+      renderBlock(parts[1]);
+    } else if (parts[0] === "tx" && parts[1]) {
+      renderTx(parts[1]);
+    } else if (parts[0] === "address" && parts[1]) {
+      renderAddress(decodeURIComponent(parts[1]), offset);
+    } else if (parts[0] === "validators") {
+      renderValidators();
+    } else if (parts[0] === "validator" && parts[1]) {
+      renderValidator(decodeURIComponent(parts[1]));
+    } else {
+      app.innerHTML = errorCard("Page not recognized", new Error("Please check the link you opened."));
+    }
   }
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
 
-document.getElementById("search-form").addEventListener("submit", (event) => {
+const searchForm = document.getElementById("search-form");
+const searchInput = document.getElementById("search-input");
+const searchError = document.getElementById("search-error");
+searchInput.addEventListener("input", () => { searchError.textContent = ""; });
+function searchFail(message) {
+  searchError.textContent = message;
+  searchForm.classList.remove("shake");
+  void searchForm.offsetWidth; // restart the shake animation
+  searchForm.classList.add("shake");
+  searchInput.focus();
+}
+searchForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const input = document.getElementById("search-input").value.trim();
-  const errorEl = document.getElementById("search-error");
-  errorEl.textContent = "";
-  if (/^\d+$/.test(input)) {
+  const input = searchInput.value.trim();
+  searchError.textContent = "";
+  if (!input) {
+    searchFail("Enter a block height, transaction hash, or zel… address.");
+  } else if (/^\d+$/.test(input)) {
     location.hash = `#/block/${input}`;
   } else if (/^[0-9a-fA-F]{64}$/.test(input)) {
     location.hash = `#/tx/${input.toLowerCase()}`;
   } else if (input.startsWith("zel")) {
     if (!/^zel[0-9a-f]{68}$/.test(input)) {
-      errorEl.textContent = "A ZELES address must be zel + 68 lowercase hex characters.";
+      searchFail("A ZELES address must be zel + 68 lowercase hex characters.");
     } else if (sdkIsValidAddress && !sdkIsValidAddress(input)) {
-      errorEl.textContent = "Address checksum does not match — please check the address again.";
+      searchFail("Address checksum does not match — please check the address again.");
     } else {
-      location.hash = `#/address/${input}`;
+      // Validators get their profile page; everyone else the address page.
+      if (!validatorCache) {
+        const data = await rpcGetOptional("/validators");
+        validatorCache = data?.validators || [];
+      }
+      location.hash = validatorCache.some((v) => v.address === input)
+        ? `#/validator/${input}` : `#/address/${input}`;
     }
   } else {
-    errorEl.textContent = "Not recognized. Enter a block height, transaction hash (64 hex), or zel… address.";
+    searchFail("Not recognized. Enter a block height, transaction hash (64 hex), or zel… address.");
   }
 });
 
@@ -557,7 +828,8 @@ document.addEventListener("click", async (event) => {
     await navigator.clipboard.writeText(btn.dataset.copy);
     const old = btn.textContent;
     btn.textContent = "Copied";
-    setTimeout(() => { btn.textContent = old; }, 1200);
+    btn.classList.add("copied");
+    setTimeout(() => { btn.textContent = old; btn.classList.remove("copied"); }, 1200);
   } catch {
     btn.textContent = "Copy failed";
   }

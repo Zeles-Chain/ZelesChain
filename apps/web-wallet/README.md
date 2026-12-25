@@ -35,10 +35,12 @@ Konfigurasi runtime (query mengalahkan localStorage mengalahkan default):
 - Receive: alamat + QR + klaim faucet (`POST {faucet}/api/claim`).
 - Staking: daftar validator, delegate/undelegate/claim reward, posisi saya
   (delegasi, pending reward, unbonding).
-- Swap: tukar ZEL ⇄ ZUSD di pool AMM (estimasi, harga, price impact,
-  toleransi slippage), tambah/tarik likuiditas, saldo ZEL/ZUSD/LP.
-  Alamat pool dan token dibaca dari `../swap-config.json` (di-seed
-  `scripts/devnet.sh`) dan dapat ditimpa di Settings.
+- Swap: panel dua sisi (bayar/terima, tombol tukar arah, Max) untuk pair
+  ZEL/ZUSD, WZEL/ZUSD, WBTC/ZUSD di pool AMM — quote hidup (rate, bar price
+  impact, minimum received), preset slippage, wrap/unwrap ZEL⇄WZEL,
+  tambah/tarik likuiditas, saldo semua token + LP. Alamat pool dan token
+  dibaca dari `../swap-config.json` (di-seed saat setup jaringan lokal)
+  dan dapat ditimpa di Settings. Deep link `#swap` membuka tab Swap.
 - Contract: view read-only, call dengan konfirmasi, deploy dari file `.wasm`
   dan menampilkan alamat contract hasil deploy.
 - History transaksi dari RPC dengan link explorer.
@@ -69,7 +71,10 @@ Konfigurasi runtime (query mengalahkan localStorage mengalahkan default):
 - `app.js` — logika wallet (ES module, impor SDK dari `../sdk/index.js`).
 - `qr.js` — encoder QR lokal (byte mode, EC M, versi 1–6; alamat 71 karakter
   masuk versi 5-M) + gambar ke canvas hitam di atas putih dengan quiet zone.
-- `style.css` — tema hitam + oranye `#FF6B00`, responsif, tanpa font eksternal.
+- `style.css` — design system premium: warm off-white `#F7F3EE`, ink
+  `#0B1220`, oranye `#FF6B00`/`#E85D04`, navy `#0A2A5E`, garis `#E5DED4`;
+  dark ink dengan toggle tersimpan (`zeles.theme`), radius panel 24–28px,
+  motion halus + `prefers-reduced-motion`, responsif, tanpa font eksternal.
 
 ## Batasan jujur
 
