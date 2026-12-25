@@ -267,6 +267,20 @@ footer{border-top:1px solid var(--border);background:var(--bg-soft);color:var(--
 .claim-btn.is-loading::after{content:"";width:16px;height:16px;flex:none;border-radius:50%;
   border:2px solid currentColor;border-top-color:transparent;animation:spin .7s linear infinite}
 #turnstile-box{margin-top:18px}
+.info-rows{border:1px solid var(--border);border-radius:var(--radius-md);
+  background:var(--surface-2);overflow:hidden;margin-bottom:18px}
+.info-row{display:flex;justify-content:space-between;align-items:center;gap:16px;
+  padding:13px 18px;border-bottom:1px solid var(--border)}
+.info-row:last-child{border-bottom:none}
+.info-row .info-label{color:var(--muted);font-size:13px;font-weight:650}
+.info-row .info-value{font-weight:720;font-variant-numeric:tabular-nums;text-align:right}
+.info-row .info-value small{color:var(--muted);font-weight:650}
+.status-dot{display:inline-block;width:9px;height:9px;border-radius:50%;
+  background:var(--faint);margin-right:8px;vertical-align:0}
+.status-dot.on{background:var(--ok)}
+.status-dot.off{background:var(--danger)}
+#status-retry{margin:0}
+#claim-reason{min-height:1.2em}
 #address-hint.is-valid{color:var(--ok);font-weight:650}
 #address-hint.is-invalid{color:var(--danger)}
 input.is-valid{border-color:var(--ok)}
@@ -436,7 +450,9 @@ html,body{overflow-x:clip}
                  placeholder="Enter if you have an invite code">
         </div>
         <div id="turnstile-box"></div>
-        <button id="claim-btn" class="claim-btn" type="submit">Claim ZEL</button>
+        <button id="claim-btn" class="claim-btn" type="submit" disabled
+                aria-describedby="claim-reason">Checking faucet status…</button>
+        <p id="claim-reason" class="hint" role="status"></p>
       </form>
       <div id="cooldown-box" class="cooldown-box hidden" role="status">
         <div class="cooldown-head">
@@ -456,6 +472,7 @@ html,body{overflow-x:clip}
     <section class="card status-panel reveal">
       <div class="panel-head">
         <div><p class="eyebrow">Status</p><h2>Faucet status</h2></div>
+        <button id="status-retry" type="button" class="secondary small hidden">Retry</button>
       </div>
       <div id="status">
         <span class="skeleton w80"></span>
@@ -493,7 +510,22 @@ html,body{overflow-x:clip}
   }
   // On the static site (/faucet/) the API lives on the faucet service
   // (faucetUrl is API-only); served by the faucet itself it is same-origin.
-  var apiBase = onStaticSite ? usableApiUrl(deployConfig.faucetUrl) : "";
+  // Endpoint discovery keeps window.ZELES_CONFIG current and publishes
+  // the ordered faucetUrls candidate list (active first); reads always
+  // go through apiCandidates() so a rotated tunnel is picked up live.
+  function apiCandidates() {
+    if (!onStaticSite) return [""];
+    var cfg = window.ZELES_CONFIG || {};
+    var raw = Array.isArray(cfg.faucetUrls) ? cfg.faucetUrls.slice() : [];
+    if (cfg.faucetUrl) raw.push(cfg.faucetUrl);
+    var out = [];
+    raw.forEach(function (u) {
+      var usable = usableApiUrl(u);
+      if (usable && out.indexOf(usable) === -1) out.push(usable);
+    });
+    return out.length ? out : [usableApiUrl(deployConfig.faucetUrl)];
+  }
+  var apiBase = apiCandidates()[0] || "";
   if (onTunnelHost) {
     document.querySelectorAll('a[href^="../"]').forEach(function (a) {
       a.href = MAIN_SITE + "/" + a.getAttribute("href").slice(3);
@@ -549,6 +581,9 @@ html,body{overflow-x:clip}
   var cooldownTimer = null;
   var cooldownEndsAt = 0;
   var claiming = false;
+  var serviceState = "loading"; // loading | available | unavailable
+  var statusData = null;
+  var statusRetryTimer = null;
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
@@ -591,6 +626,38 @@ html,body{overflow-x:clip}
     var opts = Object.assign({}, options || {}, { signal: ctl.signal });
     return fetch(url, opts).finally(function () { clearTimeout(timer); });
   }
+  // One place decides the claim button: disabled states always say why.
+  function updateClaimButton() {
+    var reasonEl = document.getElementById("claim-reason");
+    var address = addressEl.value.trim();
+    var validAddress = /^zel[0-9a-f]{68}$/.test(address);
+    var label, reason = "", disabled = true;
+    if (claiming) {
+      label = "Claiming…";
+    } else if (cooldownEndsAt > Date.now()) {
+      label = "Next claim in " + fmtClock((cooldownEndsAt - Date.now()) / 1000);
+      reason = "Cooldown is active for this address.";
+    } else if (serviceState === "loading") {
+      label = "Checking faucet status…";
+    } else if (serviceState === "unavailable") {
+      label = "Faucet unavailable";
+      reason = "The faucet service is unavailable right now. " +
+        "This page retries automatically — no reload needed.";
+    } else if (!address) {
+      label = "Enter your address to claim";
+    } else if (!validAddress) {
+      label = "Invalid address";
+      reason = "Address must be zel + 68 lowercase hex characters.";
+    } else {
+      disabled = false;
+      label = statusData && hasField(statusData.amount_zel)
+        ? "Claim " + fmtAmount(statusData.amount_zel) + " ZEL"
+        : "Claim ZEL";
+    }
+    btn.disabled = disabled;
+    btn.textContent = label;
+    if (reasonEl) reasonEl.textContent = reason;
+  }
   // Presentation: visual countdown for the claim cooldown.
   function fmtClock(secs) {
     secs = Math.max(0, Math.ceil(secs));
@@ -630,18 +697,12 @@ html,body{overflow-x:clip}
         cooldownEndsAt = 0;
         box.classList.add("hidden");
         if (address) clearStoredCooldown(address);
-        if (!claiming) {
-          btn.disabled = false;
-          btn.textContent = "Claim ZEL";
-        }
+        updateClaimButton();
         return;
       }
       timeEl.textContent = fmtClock(remaining);
       fillEl.style.width = Math.min(100, (remaining / Math.max(totalSecs, remaining)) * 100) + "%";
-      if (!claiming) {
-        btn.disabled = true;
-        btn.textContent = "Next claim in " + fmtClock(remaining);
-      }
+      updateClaimButton();
     }
     tick();
     cooldownTimer = setInterval(tick, 1000);
@@ -650,10 +711,7 @@ html,body{overflow-x:clip}
     clearInterval(cooldownTimer);
     cooldownEndsAt = 0;
     document.getElementById("cooldown-box").classList.add("hidden");
-    if (!claiming) {
-      btn.disabled = false;
-      btn.textContent = "Claim ZEL";
-    }
+    updateClaimButton();
   }
   function checkStoredCooldown(address) {
     if (!address || !/^zel[0-9a-f]{68}$/.test(address)) { stopCooldown(); return; }
@@ -702,82 +760,136 @@ html,body{overflow-x:clip}
     document.head.appendChild(script);
   }
   var statusLoading = false;
-  function loadStatus(attempt) {
-    attempt = attempt || 0;
-    if (attempt === 0) {
-      if (statusLoading) return;
-      statusLoading = true;
-    }
-    // Timeout + retry: status must not sit on skeletons when the
-    // faucet tunnel is flaky.
-    fetchWithTimeout(apiBase + "/api/status", {}, 6000).then(function (res) {
-      return res.json().catch(function () { return {}; })
-        .then(function (data) { return { ok: res.ok, status: res.status, data: data }; });
-    }).then(function (r) {
-      if (!r.ok && (r.status === 429 || r.status >= 500) && attempt < 2) {
-        setTimeout(function () { loadStatus(attempt + 1); }, attempt === 0 ? 700 : 1600);
-        return;
-      }
-      statusLoading = false;
-      var d = (r.data && typeof r.data === "object") ? r.data : {};
-      captchaEnabled = Boolean(d.captcha_enabled);
-      if (hasField(d.cooldown_secs)) cooldownSecs = Number(d.cooldown_secs) || 0;
-      document.getElementById("invite-row").hidden = !d.dev_mode_enabled;
-      if (captchaEnabled && d.turnstile_site_key) loadTurnstile(d.turnstile_site_key);
-      if (hasField(d.amount_zel)) {
-        document.getElementById("claim-amount-value").textContent = fmtAmount(d.amount_zel);
-        document.getElementById("claim-amount-sub").textContent =
-          "per claim" + (hasField(d.cooldown_secs)
-            ? " · every " + fmtCooldown(d.cooldown_secs) + " per address & IP" : "");
-      }
-      // Render only fields the service actually sent — a partial error
-      // payload must never show "undefined".
-      var stats = "";
-      if (hasField(d.amount_zel)) {
-        stats += "<div class='stat'><p class='stat-label'>Public claim</p>" +
-          "<div class='stat-value'>" + esc(fmtAmount(d.amount_zel)) + " <small>ZEL</small></div></div>";
-      }
-      if (hasField(d.cooldown_secs)) {
-        stats += "<div class='stat'><p class='stat-label'>Cooldown</p>" +
-          "<div class='stat-value'>" + esc(fmtCooldown(d.cooldown_secs)) + "</div></div>";
-      }
-      if (hasField(d.daily_remaining_zel)) {
-        stats += "<div class='stat'><p class='stat-label'>Remaining today</p>" +
-          "<div class='stat-value'>" + esc(fmtAmount(d.daily_remaining_zel)) + " <small>ZEL</small></div></div>";
-      }
-      if (hasField(d.balance_zel)) {
-        stats += "<div class='stat'><p class='stat-label'>Faucet balance</p>" +
-          "<div class='stat-value'>" + esc(fmtAmount(d.balance_zel)) + " <small>ZEL</small></div></div>";
-      }
-      var rows = "";
-      if (d.chain_id) rows += "<tr><th>Chain</th><td>" + esc(d.chain_id) + "</td></tr>";
-      if (d.faucet_address) rows += "<tr><th>Faucet address</th><td class='mono'>" + esc(d.faucet_address) + "</td></tr>";
-      if (hasField(d.max_balance_zel)) {
-        rows += "<tr><th>Recipient balance limit</th><td>max " + esc(fmtAmount(d.max_balance_zel)) + " ZEL</td></tr>";
-      }
-      if (d.dev_mode_enabled && hasField(d.dev_amount_zel)) {
-        rows += "<tr><th>Developer claim</th><td>" + esc(fmtAmount(d.dev_amount_zel)) + " ZEL (allowlist/invite code)</td></tr>";
-      }
-      if (hasField(d.captcha_enabled)) {
-        rows += "<tr><th>Captcha</th><td>" + (captchaEnabled ? "Enabled" : "Disabled") + "</td></tr>";
-      }
-      var errorHtml = r.ok ? "" :
-        "<p class='error'>" + esc(sanitizeMsg(d.error) ||
-          "The faucet service is currently unavailable. Please try again shortly.") + "</p>";
-      statusEl.innerHTML = errorHtml +
-        (stats ? "<div class='stat-grid'>" + stats + "</div>" : "") +
-        (rows ? "<div class='table-scroll'><table class='kv'>" + rows + "</table></div>" : "");
-    }).catch(function () {
-      if (attempt < 2) {
-        setTimeout(function () { loadStatus(attempt + 1); }, attempt === 0 ? 700 : 1600);
-        return;
-      }
-      statusLoading = false;
-      statusEl.innerHTML = "<p class='error'>The faucet service is currently unavailable. Please try again shortly.</p>";
-      document.getElementById("claim-amount-sub").textContent =
-        "The faucet service is currently unavailable. Please try again shortly.";
-    });
+  function scheduleStatusRefresh(ms) {
+    clearTimeout(statusRetryTimer);
+    statusRetryTimer = setTimeout(function () { loadStatus(); }, ms);
   }
+  function renderStatus(d, errorMessage) {
+    var statusValue = serviceState === "available"
+      ? "<span class='status-dot on'></span>Available"
+      : serviceState === "unavailable"
+        ? "<span class='status-dot off'></span>Unavailable"
+        : "<span class='status-dot'></span>Checking…";
+    function row(label, valueHtml) {
+      return "<div class='info-row'><span class='info-label'>" + label +
+        "</span><span class='info-value'>" + valueHtml + "</span></div>";
+    }
+    var rows = "";
+    rows += row("Claim amount", d && hasField(d.amount_zel)
+      ? esc(fmtAmount(d.amount_zel)) + " <small>ZEL</small>" : "—");
+    rows += row("Cooldown", d && hasField(d.cooldown_secs)
+      ? esc(fmtCooldown(d.cooldown_secs)) : "—");
+    rows += row("Faucet balance", d && hasField(d.balance_zel)
+      ? esc(fmtAmount(d.balance_zel)) + " <small>ZEL</small>" : "—");
+    if (d && hasField(d.daily_remaining_zel)) {
+      rows += row("Remaining today",
+        esc(fmtAmount(d.daily_remaining_zel)) + " <small>ZEL</small>");
+    }
+    rows += row("Status", statusValue);
+    var kv = "";
+    if (d && d.chain_id) kv += "<tr><th>Chain</th><td>" + esc(d.chain_id) + "</td></tr>";
+    if (d && d.faucet_address) kv += "<tr><th>Faucet address</th><td class='mono'>" + esc(d.faucet_address) + "</td></tr>";
+    if (d && hasField(d.max_balance_zel)) {
+      kv += "<tr><th>Recipient balance limit</th><td>max " + esc(fmtAmount(d.max_balance_zel)) + " ZEL</td></tr>";
+    }
+    if (d && d.dev_mode_enabled && hasField(d.dev_amount_zel)) {
+      kv += "<tr><th>Developer claim</th><td>" + esc(fmtAmount(d.dev_amount_zel)) + " ZEL (allowlist/invite code)</td></tr>";
+    }
+    if (d && hasField(d.captcha_enabled)) {
+      kv += "<tr><th>Captcha</th><td>" + (captchaEnabled ? "Enabled" : "Disabled") + "</td></tr>";
+    }
+    statusEl.innerHTML =
+      (errorMessage ? "<p class='error'>" + esc(errorMessage) + "</p>" : "") +
+      "<div class='info-rows'>" + rows + "</div>" +
+      (kv ? "<div class='table-scroll'><table class='kv'>" + kv + "</table></div>" : "");
+    document.getElementById("status-retry")
+      .classList.toggle("hidden", serviceState !== "unavailable");
+  }
+  // Try each known faucet endpoint in order; a network failure or 5xx
+  // moves to the next candidate. Whatever happens, the next automatic
+  // refresh is scheduled (15s while unavailable, 30s while healthy),
+  // so the page recovers on its own when the service comes back.
+  function loadStatus() {
+    if (statusLoading) return;
+    statusLoading = true;
+    var candidates = apiCandidates();
+    var index = 0;
+    function attempt() {
+      var base = candidates[index];
+      fetchWithTimeout(base + "/api/status", {}, 6000).then(function (res) {
+        return res.json().catch(function () { return {}; })
+          .then(function (data) { return { ok: res.ok, status: res.status, data: data }; });
+      }).then(function (r) {
+        if (!r.ok && r.status >= 500 && index < candidates.length - 1) {
+          index += 1;
+          attempt();
+          return;
+        }
+        statusLoading = false;
+        var d = (r.data && typeof r.data === "object") ? r.data : {};
+        if (r.ok) {
+          apiBase = base;
+          serviceState = "available";
+          statusData = d;
+          captchaEnabled = Boolean(d.captcha_enabled);
+          if (hasField(d.cooldown_secs)) cooldownSecs = Number(d.cooldown_secs) || 0;
+          document.getElementById("invite-row").hidden = !d.dev_mode_enabled;
+          if (captchaEnabled && d.turnstile_site_key) loadTurnstile(d.turnstile_site_key);
+          if (hasField(d.amount_zel)) {
+            document.getElementById("claim-amount-value").textContent = fmtAmount(d.amount_zel);
+            document.getElementById("claim-amount-sub").textContent =
+              "per claim" + (hasField(d.cooldown_secs)
+                ? " · every " + fmtCooldown(d.cooldown_secs) + " per address & IP" : "");
+          }
+          renderStatus(d, "");
+          scheduleStatusRefresh(30000);
+        } else {
+          serviceState = "unavailable";
+          renderStatus(statusData, sanitizeMsg(d.error) ||
+            "The faucet service is currently unavailable. Retrying automatically…");
+          document.getElementById("claim-amount-sub").textContent =
+            "The faucet service is currently unavailable. Retrying automatically…";
+          scheduleStatusRefresh(15000);
+          if (window.ZELES_REDISCOVER_ENDPOINTS) window.ZELES_REDISCOVER_ENDPOINTS();
+        }
+        updateClaimButton();
+      }).catch(function () {
+        if (index < candidates.length - 1) {
+          index += 1;
+          attempt();
+          return;
+        }
+        statusLoading = false;
+        serviceState = "unavailable";
+        renderStatus(statusData,
+          "The faucet service is currently unavailable. Retrying automatically…");
+        document.getElementById("claim-amount-sub").textContent =
+          "The faucet service is currently unavailable. Retrying automatically…";
+        scheduleStatusRefresh(15000);
+        if (window.ZELES_REDISCOVER_ENDPOINTS) window.ZELES_REDISCOVER_ENDPOINTS();
+        updateClaimButton();
+      });
+    }
+    attempt();
+  }
+  document.getElementById("status-retry").addEventListener("click", function () {
+    clearTimeout(statusRetryTimer);
+    serviceState = "loading";
+    renderStatus(statusData, "");
+    updateClaimButton();
+    loadStatus();
+  });
+  // Endpoint discovery found a (possibly new) healthy faucet: refresh
+  // against it right away instead of waiting for the next retry tick.
+  window.addEventListener("zeles:endpoints", function (event) {
+    var next = event.detail && usableApiUrl(event.detail.faucetUrl);
+    if (!onStaticSite || !next) return;
+    if (next !== apiBase || serviceState === "unavailable") {
+      apiBase = next;
+      clearTimeout(statusRetryTimer);
+      loadStatus();
+    }
+  });
   addressEl.addEventListener("input", function () {
     var v = addressEl.value.trim();
     var valid = /^zel[0-9a-f]{68}$/.test(v);
@@ -788,6 +900,7 @@ html,body{overflow-x:clip}
     hintEl.className = "hint" + (!v ? "" : valid ? " is-valid" : " is-invalid");
     addressEl.classList.toggle("is-valid", valid);
     checkStoredCooldown(v);
+    updateClaimButton();
   });
   document.getElementById("claim-form").addEventListener("submit", function (event) {
     event.preventDefault();
@@ -810,17 +923,32 @@ html,body{overflow-x:clip}
       payload.captcha_token = token;
     }
     claiming = true;
-    btn.disabled = true;
     btn.classList.add("is-loading");
-    btn.textContent = "Claiming…";
-    fetchWithTimeout(apiBase + "/api/claim", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }, 20000).then(function (res) {
-      return res.json().catch(function () { return {}; })
-        .then(function (data) { return { ok: res.ok, data: data }; });
-    }).then(function (r) {
+    updateClaimButton();
+    // Walk the candidate list on network failure only. An HTTP answer
+    // (success, cooldown, rejection) is definitive and never retried
+    // against another endpoint.
+    var candidates = apiCandidates();
+    if (apiBase && candidates.indexOf(apiBase) > 0) {
+      candidates = [apiBase].concat(candidates.filter(function (c) { return c !== apiBase; }));
+    }
+    function claimAttempt(index) {
+      return fetchWithTimeout(candidates[index] + "/api/claim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }, 20000).then(function (res) {
+        return res.json().catch(function () { return {}; })
+          .then(function (data) {
+            apiBase = candidates[index];
+            return { ok: res.ok, data: data };
+          });
+      }).catch(function (err) {
+        if (index < candidates.length - 1) return claimAttempt(index + 1);
+        throw err;
+      });
+    }
+    claimAttempt(0).then(function (r) {
       var d = (r.data && typeof r.data === "object") ? r.data : {};
       if (!r.ok) {
         var retry = d.retry_after_secs
@@ -846,21 +974,18 @@ html,body{overflow-x:clip}
       if (cooldownSecs > 0) startCooldown(cooldownSecs, address);
       loadStatus();
     }).catch(function () {
-      errorEl.textContent = "The faucet service is currently unavailable. Please try again shortly.";
+      errorEl.textContent = "The faucet service is currently unavailable. " +
+        "This page keeps retrying automatically — please try again shortly.";
       resetTurnstile();
+      if (window.ZELES_REDISCOVER_ENDPOINTS) window.ZELES_REDISCOVER_ENDPOINTS();
+      loadStatus();
     }).finally(function () {
       claiming = false;
       btn.classList.remove("is-loading");
-      if (cooldownEndsAt > Date.now()) {
-        // Cooldown owns the button until it expires.
-        btn.disabled = true;
-        btn.textContent = "Next claim in " + fmtClock((cooldownEndsAt - Date.now()) / 1000);
-      } else {
-        btn.disabled = false;
-        btn.textContent = "Claim ZEL";
-      }
+      updateClaimButton();
     });
   });
+  updateClaimButton();
   loadStatus();
   // Show a persisted cooldown right away if an address is prefilled.
   if (addressEl.value.trim()) checkStoredCooldown(addressEl.value.trim());

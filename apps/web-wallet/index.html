@@ -22,6 +22,11 @@
   </a>
   <span class="app-title">Wallet</span>
   <span class="net-badge">Testnet</span>
+  <span class="connect-state" id="connect-state" role="status">
+    <span class="connect-dot" id="connect-dot" aria-hidden="true"></span>
+    <span class="connect-text" id="connect-text">No wallet</span>
+    <button id="btn-lock-header" type="button" class="connect-lock hidden">Lock</button>
+  </span>
   <nav class="app-nav" aria-label="ZELES navigation">
     <a class="nav-optional" href="../">Home</a>
     <a href="./" aria-current="page">Wallet</a>
@@ -81,6 +86,10 @@
       <p class="auth-context hidden" role="status"></p>
       <p class="eyebrow">Create</p>
       <h1>Create new wallet</h1>
+      <ol class="step-track" id="create-steps" aria-label="Create wallet progress">
+        <li data-step="seed" aria-current="step"><span>1</span>Back up seed phrase</li>
+        <li data-step="password"><span>2</span>Set device password</li>
+      </ol>
       <div id="create-step-seed">
         <p class="lede">Write down these 24 seed phrase words and store them offline.
           Never share them with anyone.</p>
@@ -101,7 +110,10 @@
           your password. This password cannot be recovered — if you forget it,
           you will need to import the seed phrase again.</p>
         <label for="create-password">Password (at least 8 characters)</label>
-        <input id="create-password" type="password" autocomplete="new-password">
+        <input id="create-password" type="password" autocomplete="new-password"
+               aria-describedby="create-password-strength">
+        <div class="pw-meter" aria-hidden="true"><div class="pw-meter-fill" id="create-pw-fill"></div></div>
+        <p class="hint" id="create-password-strength" role="status"></p>
         <label for="create-password2">Repeat password</label>
         <input id="create-password2" type="password" autocomplete="new-password">
         <label for="create-passphrase">BIP39 passphrase (optional)</label>
@@ -149,7 +161,10 @@
       <label for="import-account">Account index</label>
       <input id="import-account" type="number" min="0" max="4294967295" step="1" value="0">
       <label for="import-password">Create a password for this device (at least 8 characters)</label>
-      <input id="import-password" type="password" autocomplete="new-password">
+      <input id="import-password" type="password" autocomplete="new-password"
+             aria-describedby="import-password-strength">
+      <div class="pw-meter" aria-hidden="true"><div class="pw-meter-fill" id="import-pw-fill"></div></div>
+      <p class="hint" id="import-password-strength" role="status"></p>
       <label for="import-password2">Repeat password</label>
       <input id="import-password2" type="password" autocomplete="new-password">
       <div class="btn-row">
@@ -170,7 +185,7 @@
       <ul class="auth-points">
         <li><span>Network</span><span>ZELES Testnet</span></li>
         <li><span>Signatures</span><span>ML-DSA-44</span></li>
-        <li><span>Auto-lock</span><span>5 minutes</span></li>
+        <li><span>Auto-lock</span><span id="unlock-autolock">5 minutes idle</span></li>
       </ul>
     </aside>
     <div class="card auth-main">
@@ -289,13 +304,19 @@
       </div>
       <div id="send-confirm" class="hidden">
         <h3>Confirm transaction</h3>
+        <p class="hint">Check every detail below. Signing happens on this
+          device only after you re-enter your wallet password.</p>
         <div class="confirm-table"><table class="kv">
+          <tr><th>Action</th><td id="confirm-action">Send ZEL</td></tr>
+          <tr><th>Network</th><td id="confirm-network">ZELES Testnet</td></tr>
           <tr><th>From</th><td class="mono" id="confirm-from"></td></tr>
           <tr><th>To</th><td class="mono" id="confirm-to"></td></tr>
           <tr><th>Amount</th><td id="confirm-amount"></td></tr>
           <tr><th>Fee</th><td id="confirm-fee"></td></tr>
           <tr><th>Total deducted</th><td id="confirm-total"></td></tr>
         </table></div>
+        <label for="send-confirm-password">Re-enter your wallet password to sign</label>
+        <input id="send-confirm-password" type="password" autocomplete="current-password">
         <div class="btn-row">
           <button id="btn-send-confirm" type="button" class="tx-btn">Sign &amp; send</button>
           <button id="btn-send-cancel" type="button" class="secondary">Cancel</button>
@@ -649,6 +670,21 @@
         <p class="hint">URLs must use HTTPS (HTTP is allowed only for localhost). Saved settings apply after URL parameters and before the network defaults.</p>
         <p id="settings-feedback" class="ok-msg" role="status"></p>
         <p id="settings-error" class="error" role="alert" tabindex="-1"></p>
+      </div>
+
+      <div class="sub-panel">
+        <h3>Security</h3>
+        <label for="set-autolock">Auto-lock after inactivity</label>
+        <select id="set-autolock">
+          <option value="1">1 minute</option>
+          <option value="5" selected>5 minutes</option>
+          <option value="15">15 minutes</option>
+          <option value="30">30 minutes</option>
+        </select>
+        <p class="hint">The timer resets while you use the wallet and pauses
+          while this tab is hidden. Locking wipes the seed phrase and keys
+          from this tab's memory.</p>
+        <p id="autolock-feedback" class="ok-msg" role="status"></p>
       </div>
 
       <div class="sub-panel">

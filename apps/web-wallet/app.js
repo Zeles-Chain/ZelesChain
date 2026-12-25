@@ -5,8 +5,12 @@
 import { drawQrToCanvas } from "./qr.js";
 
 const STORAGE_KEY = "zeles.wallet.v1";
-const PBKDF2_ITERATIONS = 210_000;
-const AUTO_LOCK_MS = 5 * 60 * 1000;
+// New wallets (and re-encryption after a successful unlock) use
+// PBKDF2-HMAC-SHA256 at 310k iterations. Stored blobs carry their own
+// iteration count, so wallets created at the older 210k still unlock.
+const PBKDF2_ITERATIONS = 310_000;
+const LEGACY_PBKDF2_ITERATIONS = 210_000;
+const DEFAULT_AUTO_LOCK_MINUTES = 5;
 const REFRESH_MS = 5_000;
 const EXPORT_HIDE_MS = 60_000;
 const MAX_ACCOUNT_INDEX = 4_294_967_295;
@@ -112,6 +116,26 @@ function faucetUrl() {
 }
 function configValue(param, storageKey, fallback) {
   return query.get(param) || storedValue(storageKey) || fallback;
+}
+window.addEventListener("zeles:endpoints", () => {
+  if (!session || !sdk) return;
+  if (query.get("rpc") || storedValue("zeles.rpcUrl")) return;
+  client = new sdk.ZelesClient(rpcUrl());
+  const rpcField = $("set-rpc");
+  if (rpcField) rpcField.value = rpcUrl();
+  const faucetField = $("set-faucet");
+  if (faucetField && !query.get("faucet") && !storedValue("zeles.faucetUrl")) {
+    faucetField.value = faucetUrl();
+  }
+  refreshDashboard();
+  loadTokenBalances();
+});
+let lastRediscoverAt = 0;
+function requestEndpointRediscovery() {
+  const now = Date.now();
+  if (now - lastRediscoverAt < 20_000) return;
+  lastRediscoverAt = now;
+  window.ZELES_REDISCOVER_ENDPOINTS?.();
 }
 function expectedChainId() {
   const chainId = query.get("chainId") || DEPLOY_CONFIG.chainId;
@@ -321,7 +345,11 @@ function txSuccessHtml(label, result) {
     `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
 }
 
-// --- localStorage encryption: PBKDF2-HMAC-SHA256 210k + AES-GCM-256 ---
+// --- Encrypted storage: PBKDF2-HMAC-SHA256 (310k) + AES-256-GCM ---
+// Ciphertext lives in localStorage. (IndexedDB migration was assessed
+// and deferred: boot/auth checks are synchronous today, and a storage
+// migration that risks locking a user out of their only encrypted copy
+// needs its own carefully tested change with a localStorage fallback.)
 function bytesToB64(bytes) {
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
@@ -333,19 +361,19 @@ function b64ToBytes(b64) {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
-async function deriveKey(password, saltBytes) {
+async function deriveKey(password, saltBytes, iterations = PBKDF2_ITERATIONS) {
   const material = await crypto.subtle.importKey(
     "raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"],
   );
   return crypto.subtle.deriveKey(
-    { name: "PBKDF2", hash: "SHA-256", salt: saltBytes, iterations: PBKDF2_ITERATIONS },
+    { name: "PBKDF2", hash: "SHA-256", salt: saltBytes, iterations },
     material,
     { name: "AES-GCM", length: 256 },
     false,
     ["encrypt", "decrypt"],
   );
 }
-async function saveWallet(key, saltB64, plaintextObj) {
+async function saveWallet(key, saltB64, plaintextObj, iterations = PBKDF2_ITERATIONS) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv },
@@ -355,7 +383,7 @@ async function saveWallet(key, saltB64, plaintextObj) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify({
     v: 1,
     kdf: "PBKDF2-HMAC-SHA256",
-    iterations: PBKDF2_ITERATIONS,
+    iterations,
     cipher: "AES-GCM-256",
     salt: saltB64,
     iv: bytesToB64(iv),
@@ -366,7 +394,15 @@ async function decryptWithPassword(password) {
   const raw = localStorage.getItem(STORAGE_KEY);
   if (!raw) throw new Error("No stored wallet found on this device.");
   const blob = JSON.parse(raw);
-  const key = await deriveKey(password, b64ToBytes(blob.salt));
+  // Honor the iteration count the blob was written with (legacy
+  // wallets use 210k); reject absurd values from a tampered blob.
+  const iterations = Number.isInteger(blob.iterations)
+    ? blob.iterations
+    : LEGACY_PBKDF2_ITERATIONS;
+  if (iterations < 100_000 || iterations > 2_000_000) {
+    throw new Error("Stored wallet data is not recognized.");
+  }
+  const key = await deriveKey(password, b64ToBytes(blob.salt), iterations);
   let plain;
   try {
     plain = await crypto.subtle.decrypt(
@@ -377,7 +413,10 @@ async function decryptWithPassword(password) {
   } catch {
     throw new Error("Incorrect password.");
   }
-  return { data: JSON.parse(new TextDecoder().decode(plain)), key, saltB64: blob.salt };
+  return {
+    data: JSON.parse(new TextDecoder().decode(plain)),
+    key, saltB64: blob.salt, iterations,
+  };
 }
 function hasStoredWallet() {
   return Boolean(localStorage.getItem(STORAGE_KEY));
@@ -432,6 +471,7 @@ function clearSensitiveState() {
     "create-password", "create-password2", "create-passphrase",
     "import-phrase", "import-passphrase", "import-password", "import-password2",
     "unlock-password", "delete-confirm", "delete-confirm-2",
+    "send-confirm-password",
   ]) {
     const el = $(id);
     if (el) el.value = "";
@@ -514,6 +554,8 @@ function updateAuthContext() {
 function showAuthScreen() {
   show(hasStoredWallet() ? "screen-unlock" : "screen-welcome");
   updateAuthContext();
+  updateConnectState();
+  setText("unlock-autolock", `${autoLockMinutes()} minutes idle`);
 }
 function requestSwap() {
   if (session) { switchTab("swap"); return; }
@@ -527,6 +569,46 @@ $("nav-swap")?.addEventListener("click", (event) => {
   requestSwap();
 });
 
+// --- Connect state (header) ---
+function shortAddress(address) {
+  return address && address.length > 14
+    ? `${address.slice(0, 7)}…${address.slice(-4)}`
+    : address || "";
+}
+function updateConnectState() {
+  const dot = $("connect-dot");
+  const text = $("connect-text");
+  const lockBtn = $("btn-lock-header");
+  if (!dot || !text || !lockBtn) return;
+  if (session) {
+    dot.className = "connect-dot on";
+    text.textContent = `Connected · ${shortAddress(session.wallet.address)}`;
+    lockBtn.classList.remove("hidden");
+  } else if (hasStoredWallet()) {
+    dot.className = "connect-dot locked";
+    text.textContent = "Locked";
+    lockBtn.classList.add("hidden");
+  } else {
+    dot.className = "connect-dot";
+    text.textContent = "No wallet";
+    lockBtn.classList.add("hidden");
+  }
+}
+// Best-effort secret wipe on lock/delete. JS strings cannot be zeroed
+// in place, so secret fields are overwritten and every reference is
+// dropped; the non-extractable CryptoKey is released with the session.
+function wipeSessionSecrets() {
+  if (!session) return;
+  if (session.wallet && typeof session.wallet.seedHex === "string") {
+    session.wallet.seedHex = "0".repeat(session.wallet.seedHex.length);
+  }
+  session.phrase = "";
+  session.passphrase = "";
+  session.wallet = null;
+  session.key = null;
+  session.saltB64 = "";
+}
+
 // --- Session ---
 function renderSessionIdentity() {
   setText("dash-address", session.wallet.address);
@@ -538,11 +620,15 @@ function renderSessionIdentity() {
     setText("faucet-error", `Failed to create QR code: ${errorMessage(err)}`);
   }
 }
-function startSession({ phrase, passphrase, accountIndex, key, saltB64, wallet }) {
+function startSession({ phrase, passphrase, accountIndex, key, saltB64, wallet, keyIterations }) {
   // Derive first: a bad phrase/index must not leave a half-open session.
   const derived = wallet || sdk.walletFromMnemonic(phrase, { passphrase, accountIndex });
   clearSensitiveState();
-  session = { phrase, passphrase, accountIndex, wallet: derived, key, saltB64 };
+  session = {
+    phrase, passphrase, accountIndex, wallet: derived, key, saltB64,
+    keyIterations: keyIterations || PBKDF2_ITERATIONS,
+  };
+  updateConnectState();
   client = new sdk.ZelesClient(rpcUrl());
   renderSessionIdentity();
   $("set-account").value = accountIndex;
@@ -567,24 +653,77 @@ function startSession({ phrase, passphrase, accountIndex, key, saltB64, wallet }
 }
 function lockWallet(message) {
   if (location.hash === "#swap") pendingIntent = "swap";
+  wipeSessionSecrets();
   session = null;
   client = null;
   clearInterval(refreshTimer);
-  clearTimeout(lockTimer);
+  stopAutoLock();
   clearSensitiveState();
+  updateConnectState();
   showAuthScreen();
   if (message) setText("unlock-error", message);
 }
-function startAutoLock() {
+// Idle auto-lock: resets on real activity (throttled), pauses while
+// the tab is hidden, resumes with the remaining time when visible.
+let lockDeadline = 0;
+let lockRemainingMs = null;
+let lastActivityResetAt = 0;
+function autoLockMinutes() {
+  const stored = Number(storedValue("zeles.autoLockMinutes"));
+  return [1, 5, 15, 30].includes(stored) ? stored : DEFAULT_AUTO_LOCK_MINUTES;
+}
+function scheduleAutoLock(ms) {
   clearTimeout(lockTimer);
-  lockTimer = setTimeout(
-    () => lockWallet("Wallet auto-locked after 5 minutes of inactivity."),
-    AUTO_LOCK_MS,
-  );
+  lockDeadline = Date.now() + ms;
+  lockTimer = setTimeout(() => {
+    lockTimer = null;
+    lockRemainingMs = null;
+    lockWallet(
+      `Wallet auto-locked after ${autoLockMinutes()} minute(s) of inactivity.`,
+    );
+  }, ms);
 }
-for (const event of ["pointerdown", "keydown", "touchstart"]) {
-  document.addEventListener(event, () => { if (session) startAutoLock(); }, { passive: true });
+function startAutoLock() {
+  lockRemainingMs = null;
+  scheduleAutoLock(autoLockMinutes() * 60 * 1000);
 }
+function stopAutoLock() {
+  clearTimeout(lockTimer);
+  lockTimer = null;
+  lockRemainingMs = null;
+  lockDeadline = 0;
+}
+function noteActivity() {
+  if (!session || document.hidden) return;
+  const now = Date.now();
+  if (now - lastActivityResetAt < 1000) return; // throttle timer churn
+  lastActivityResetAt = now;
+  scheduleAutoLock(autoLockMinutes() * 60 * 1000);
+}
+for (const event of ["pointerdown", "keydown", "wheel", "touchstart"]) {
+  document.addEventListener(event, noteActivity, { passive: true });
+}
+window.addEventListener("focus", noteActivity);
+document.addEventListener("visibilitychange", () => {
+  if (!session) return;
+  if (document.hidden) {
+    if (lockTimer) {
+      lockRemainingMs = Math.max(0, lockDeadline - Date.now());
+      clearTimeout(lockTimer);
+      lockTimer = null;
+    }
+  } else if (lockRemainingMs !== null) {
+    const remaining = lockRemainingMs;
+    lockRemainingMs = null;
+    if (remaining <= 0) {
+      lockWallet(
+        `Wallet auto-locked after ${autoLockMinutes()} minute(s) of inactivity.`,
+      );
+    } else {
+      scheduleAutoLock(remaining);
+    }
+  }
+});
 
 function applyZelBalance(balance) {
   const text = balance.balance_zel ?? fmtBase(balance.balance_base_units);
@@ -627,8 +766,9 @@ async function refreshDashboard() {
   }
   if (balanceResult.status === "rejected" || healthResult.status === "rejected") {
     setText("dash-error",
-      "Unable to connect to the network. Check your connection, or change the " +
-      "RPC URL in Settings.");
+      "Unable to connect to the network. Reconnecting automatically — " +
+      "check your connection, or change the RPC URL in Settings.");
+    requestEndpointRediscovery();
   }
 }
 
@@ -705,11 +845,34 @@ $("btn-goto-create").addEventListener("click", () => {
   ).join("");
   $("create-step-seed").classList.remove("hidden");
   $("create-step-password").classList.add("hidden");
+  setCreateStep("seed");
+  updateCreateNextState();
   setText("create-error", "");
   setText("create-password-error", "");
   show("screen-create");
   updateAuthContext();
 });
+function setCreateStep(step) {
+  for (const li of document.querySelectorAll("#create-steps li")) {
+    const isCurrent = li.dataset.step === step;
+    if (isCurrent) li.setAttribute("aria-current", "step");
+    else li.removeAttribute("aria-current");
+    li.classList.toggle("done", step === "password" && li.dataset.step === "seed");
+  }
+}
+// Continue stays disabled until the backup acknowledgement is checked
+// and all 3 confirmation words are filled in (values are verified on
+// click, exactly as before).
+function updateCreateNextState() {
+  const noted = $("create-noted")?.checked;
+  const filled = confirmPositions.every(
+    (pos) => $(`confirm-word-${pos}`)?.value.trim(),
+  );
+  const btn = $("btn-create-next");
+  if (btn) btn.disabled = !(noted && filled);
+}
+$("create-noted")?.addEventListener("change", updateCreateNextState);
+$("create-confirm-words")?.addEventListener("input", updateCreateNextState);
 $("btn-create-cancel").addEventListener("click", () => {
   clearSensitiveState();
   show("screen-welcome");
@@ -731,10 +894,14 @@ $("btn-create-next").addEventListener("click", () => {
   setText("create-error", "");
   $("create-step-seed").classList.add("hidden");
   $("create-step-password").classList.remove("hidden");
+  setCreateStep("password");
+  $("create-password")?.focus();
 });
 $("btn-create-back").addEventListener("click", () => {
   $("create-step-password").classList.add("hidden");
   $("create-step-seed").classList.remove("hidden");
+  setCreateStep("seed");
+  updateCreateNextState();
 });
 async function finishCreateOrImport(phrase, passphrase, accountIndex, password) {
   // Derive the wallet BEFORE saving anything: an invalid account index or
@@ -742,10 +909,52 @@ async function finishCreateOrImport(phrase, passphrase, accountIndex, password) 
   const wallet = sdk.walletFromMnemonic(phrase, { passphrase, accountIndex });
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const saltB64 = bytesToB64(salt);
-  const key = await deriveKey(password, salt);
-  await saveWallet(key, saltB64, { phrase, passphrase, accountIndex });
-  startSession({ phrase, passphrase, accountIndex, key, saltB64, wallet });
+  const key = await deriveKey(password, salt, PBKDF2_ITERATIONS);
+  await saveWallet(key, saltB64, { phrase, passphrase, accountIndex }, PBKDF2_ITERATIONS);
+  startSession({
+    phrase, passphrase, accountIndex, key, saltB64, wallet,
+    keyIterations: PBKDF2_ITERATIONS,
+  });
 }
+// Local, advisory strength estimate (length + character classes).
+// The hard rule stays "at least 8 characters" in checkPasswordPair.
+function passwordStrength(password) {
+  if (!password) return { score: 0, label: "" };
+  let score = 0;
+  if (password.length >= 8) score += 1;
+  if (password.length >= 12) score += 1;
+  if (password.length >= 16) score += 1;
+  const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/]
+    .filter((re) => re.test(password)).length;
+  if (classes >= 3) score += 1;
+  if (classes === 4 && password.length >= 12) score += 1;
+  score = Math.min(4, score);
+  const labels = [
+    "Too short — use at least 8 characters.",
+    "Weak — longer is stronger; 12+ characters is a good target.",
+    "Fair — add length or mix letters, numbers, and symbols.",
+    "Good password strength.",
+    "Strong password.",
+  ];
+  return { score, label: labels[score] };
+}
+function wirePasswordMeter(inputId, fillId, labelId) {
+  const input = $(inputId);
+  if (!input) return;
+  const update = () => {
+    const { score, label } = passwordStrength(input.value);
+    const fill = $(fillId);
+    if (fill) {
+      fill.style.width = `${score * 25}%`;
+      fill.dataset.score = String(score);
+    }
+    setText(labelId, label);
+  };
+  input.addEventListener("input", update);
+  update();
+}
+wirePasswordMeter("create-password", "create-pw-fill", "create-password-strength");
+wirePasswordMeter("import-password", "import-pw-fill", "import-password-strength");
 function checkPasswordPair(pwId, pw2Id, errorId) {
   const pw = $(pwId).value;
   if (pw.length < 8) {
@@ -833,12 +1042,27 @@ $("btn-import-finish").addEventListener("click", async () => {
 $("btn-unlock").addEventListener("click", async () => {
   setBusy(["btn-unlock", "btn-delete-wallet"], true);
   try {
-    const { data, key, saltB64 } = await decryptWithPassword($("unlock-password").value);
+    const password = $("unlock-password").value;
+    let { data, key, saltB64, iterations } = await decryptWithPassword(password);
+    if (iterations < PBKDF2_ITERATIONS) {
+      // Transparent upgrade: re-encrypt the same payload under a fresh
+      // salt at the current iteration count. If storage fails, the old
+      // blob still works, so unlock proceeds either way.
+      try {
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const upgradedKey = await deriveKey(password, salt, PBKDF2_ITERATIONS);
+        const upgradedSaltB64 = bytesToB64(salt);
+        await saveWallet(upgradedKey, upgradedSaltB64, data, PBKDF2_ITERATIONS);
+        key = upgradedKey;
+        saltB64 = upgradedSaltB64;
+        iterations = PBKDF2_ITERATIONS;
+      } catch { /* keep the legacy blob and key for this session */ }
+    }
     startSession({
       phrase: data.phrase,
       passphrase: data.passphrase || "",
       accountIndex: data.accountIndex || 0,
-      key, saltB64,
+      key, saltB64, keyIterations: iterations,
     });
   } catch (err) {
     showFormError("unlock-error", errorMessage(err));
@@ -856,17 +1080,20 @@ function deleteWallet(confirmId, errorId) {
   }
   localStorage.removeItem(STORAGE_KEY);
   if (location.hash === "#swap") pendingIntent = "swap";
+  wipeSessionSecrets();
   session = null;
   client = null;
   clearInterval(refreshTimer);
-  clearTimeout(lockTimer);
+  stopAutoLock();
   clearSensitiveState();
+  updateConnectState();
   show("screen-welcome");
   updateAuthContext();
 }
 $("btn-delete-wallet").addEventListener("click", () => deleteWallet("delete-confirm", "delete-error"));
 $("btn-delete-wallet-2").addEventListener("click", () => deleteWallet("delete-confirm-2", "delete-error-2"));
 $("btn-lock").addEventListener("click", () => lockWallet(""));
+$("btn-lock-header")?.addEventListener("click", () => lockWallet(""));
 $("btn-refresh").addEventListener("click", () => {
   refreshDashboard();
   loadTokenBalances();
@@ -916,6 +1143,9 @@ $("btn-send-review").addEventListener("click", () => {
       amount: amount.text, fee: fee.text,
       accountIndex: session.accountIndex,
     };
+    setText("confirm-action", "Send ZEL");
+    setText("confirm-network",
+      `ZELES Testnet${expectedChainId() ? ` (${expectedChainId()})` : ""}`);
     setText("confirm-from", pendingSend.from);
     setText("confirm-to", pendingSend.to);
     setText("confirm-amount", `${pendingSend.amount} ZEL`);
@@ -924,8 +1154,10 @@ $("btn-send-review").addEventListener("click", () => {
     setText("send-error", "");
     setText("send-result", "");
     setText("send-confirm-error", "");
+    $("send-confirm-password").value = "";
     $("send-form").classList.add("hidden");
     $("send-confirm").classList.remove("hidden");
+    $("send-confirm-password").focus();
   } catch (err) {
     setText("send-error", errorMessage(err));
   }
@@ -940,6 +1172,17 @@ $("btn-send-confirm").addEventListener("click", async () => {
     if (!session || session.wallet.address !== snapshot.from) {
       cancelSendReview("");
       throw new Error("The active account changed. Please review the transaction again.");
+    }
+    // Re-entered device password must decrypt this wallet before any
+    // signing happens. The field is cleared either way.
+    const confirmPassword = $("send-confirm-password").value;
+    $("send-confirm-password").value = "";
+    if (!confirmPassword) {
+      throw new Error("Re-enter your wallet password to sign this transaction.");
+    }
+    const { data } = await decryptWithPassword(confirmPassword);
+    if (data.phrase !== session.phrase) {
+      throw new Error("Incorrect password.");
     }
     await assertChainId();
     const result = ensureOutcomeSuccess(
@@ -981,15 +1224,26 @@ $("btn-claim-faucet").addEventListener("click", async () => {
   setText("faucet-result", "");
   setText("faucet-error", "");
   try {
-    const base = faucetUrl().replace(/\/$/, "");
-    let res;
-    try {
-      res = await fetch(`${base}/api/claim`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ address: session.wallet.address }),
-      });
-    } catch {
+    const pinned = query.get("faucet") || storedValue("zeles.faucetUrl");
+    const candidates = pinned
+      ? [faucetUrl()]
+      : [...new Set([
+          faucetUrl(),
+          ...(Array.isArray(DEPLOY_CONFIG.faucetUrls) ? DEPLOY_CONFIG.faucetUrls : []),
+        ].map((u) => validateEndpoint(u)).filter(Boolean))];
+    let res = null;
+    for (const base of candidates) {
+      try {
+        res = await fetch(`${base.replace(/\/$/, "")}/api/claim`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ address: session.wallet.address }),
+        });
+        break; // any HTTP answer is definitive
+      } catch { /* network failure: try the next candidate */ }
+    }
+    if (!res) {
+      requestEndpointRediscovery();
       throw new Error(
         "Could not reach the faucet service. Check your connection, or " +
         "verify the Faucet URL in Settings.",
@@ -2145,6 +2399,18 @@ $("btn-save-settings").addEventListener("click", () => {
   loadHistory();
   if (!$("tab-swap").classList.contains("hidden")) loadSwap(true);
 });
+{
+  const select = $("set-autolock");
+  if (select) {
+    select.value = String(autoLockMinutes());
+    select.addEventListener("change", () => {
+      try { localStorage.setItem("zeles.autoLockMinutes", select.value); } catch { /* private mode */ }
+      setText("autolock-feedback",
+        `Auto-lock set to ${select.value} minute(s) of inactivity.`);
+      if (session && !document.hidden) startAutoLock();
+    });
+  }
+}
 $("btn-switch-account").addEventListener("click", async () => {
   const btn = $("btn-switch-account");
   btn.disabled = true;
@@ -2160,8 +2426,12 @@ $("btn-switch-account").addEventListener("click", async () => {
       phrase: session.phrase,
       passphrase: session.passphrase,
       accountIndex,
-    });
+    }, session.keyIterations);
+    if (session.wallet && typeof session.wallet.seedHex === "string") {
+      session.wallet.seedHex = "0".repeat(session.wallet.seedHex.length);
+    }
     session = { ...session, accountIndex, wallet: newWallet };
+    updateConnectState();
     clearSensitiveState();
     renderSessionIdentity();
     $("set-account").value = accountIndex;
