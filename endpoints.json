@@ -1,13 +1,13 @@
 {
-  "rpcUrl": "https://49ddbfde303ed3.app.lhr.life",
+  "rpcUrl": "https://afabc7ea8f2e66.app.lhr.life",
   "faucetUrl": "https://71df47f3459b48.app.lhr.life",
   "rpcUrls": [
-    "https://49ddbfde303ed3.app.lhr.life",
-    "https://bogbc-2606-54c1-1-cd8--4d2-3c.free.pinggy.net"
+    "https://afabc7ea8f2e66.app.lhr.life",
+    "https://ghill-2606-54c1-1-15c--41a-30.run.pinggy-free.link"
   ],
   "faucetUrls": [
     "https://71df47f3459b48.app.lhr.life",
-    "https://qanzm-2606-54c1-1-daa--1d2-32.free.pinggy.net"
+    "https://gyzrp-2606-54c1-1-230--417-37.run.pinggy-free.link"
   ],
   "chainId": "zeles-testnet-1"
 }

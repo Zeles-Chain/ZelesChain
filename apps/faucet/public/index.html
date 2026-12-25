@@ -760,9 +760,6 @@ html,body{overflow-x:clip}
     document.head.appendChild(script);
   }
   var statusLoading = false;
-  var statusReloadQueued = false;
-  var statusRotateQueued = false;
-  var lastStatusStartBase = "";
   function scheduleStatusRefresh(ms) {
     clearTimeout(statusRetryTimer);
     statusRetryTimer = setTimeout(function () { loadStatus(); }, ms);
@@ -808,98 +805,69 @@ html,body{overflow-x:clip}
     document.getElementById("status-retry")
       .classList.toggle("hidden", serviceState !== "unavailable");
   }
-  // Try each known faucet endpoint in order until one answers OK.
-  // ANY failure moves to the next candidate — network error, timeout,
-  // 429, 404/502/503 from a dead tunnel, or a non-JSON body — because
-  // the first candidate being broken must never wedge the page on
-  // "unavailable" while another candidate is healthy. Only when every
-  // candidate has failed is the service shown as unavailable, and the
-  // next automatic refresh is always scheduled (15s while unavailable,
-  // 30s while healthy) so the page recovers on its own.
-  // options.rotate starts after the base tried first last time, so an
-  // explicit Retry genuinely tries the other candidates first.
-  function loadStatus(options) {
-    var rotate = Boolean(options && options.rotate);
-    if (statusLoading) {
-      // Never drop a reload request (Retry click, fresh endpoints)
-      // just because a round is in flight: queue it for right after.
-      statusReloadQueued = true;
-      if (rotate) statusRotateQueued = true;
-      return;
-    }
+  // Try each known faucet endpoint in order; a network failure or 5xx
+  // moves to the next candidate. Whatever happens, the next automatic
+  // refresh is scheduled (15s while unavailable, 30s while healthy),
+  // so the page recovers on its own when the service comes back.
+  function loadStatus() {
+    if (statusLoading) return;
     statusLoading = true;
     var candidates = apiCandidates();
-    if (rotate && lastStatusStartBase && candidates.length > 1) {
-      var startAt = candidates.indexOf(lastStatusStartBase);
-      if (startAt !== -1) {
-        candidates = candidates.slice(startAt + 1)
-          .concat(candidates.slice(0, startAt + 1));
-      }
-    }
-    lastStatusStartBase = candidates[0] || "";
     var index = 0;
-    var lastErrorMessage = "";
-    function finish() {
-      statusLoading = false;
-      updateClaimButton();
-      if (statusReloadQueued) {
-        var queuedRotate = statusRotateQueued;
-        statusReloadQueued = false;
-        statusRotateQueued = false;
-        clearTimeout(statusRetryTimer);
-        loadStatus({ rotate: queuedRotate });
-      }
-    }
     function attempt() {
       var base = candidates[index];
       fetchWithTimeout(base + "/api/status", {}, 6000).then(function (res) {
-        return res.json().catch(function () { return null; })
-          .then(function (data) {
-            return { ok: res.ok && data && typeof data === "object",
-              status: res.status, data: data || {} };
-          });
+        return res.json().catch(function () { return {}; })
+          .then(function (data) { return { ok: res.ok, status: res.status, data: data }; });
       }).then(function (r) {
+        if (!r.ok && r.status >= 500 && index < candidates.length - 1) {
+          index += 1;
+          attempt();
+          return;
+        }
+        statusLoading = false;
+        var d = (r.data && typeof r.data === "object") ? r.data : {};
         if (r.ok) {
           apiBase = base;
           serviceState = "available";
-          statusData = r.data;
-          captchaEnabled = Boolean(r.data.captcha_enabled);
-          if (hasField(r.data.cooldown_secs)) cooldownSecs = Number(r.data.cooldown_secs) || 0;
-          document.getElementById("invite-row").hidden = !r.data.dev_mode_enabled;
-          if (captchaEnabled && r.data.turnstile_site_key) loadTurnstile(r.data.turnstile_site_key);
-          if (hasField(r.data.amount_zel)) {
-            document.getElementById("claim-amount-value").textContent = fmtAmount(r.data.amount_zel);
+          statusData = d;
+          captchaEnabled = Boolean(d.captcha_enabled);
+          if (hasField(d.cooldown_secs)) cooldownSecs = Number(d.cooldown_secs) || 0;
+          document.getElementById("invite-row").hidden = !d.dev_mode_enabled;
+          if (captchaEnabled && d.turnstile_site_key) loadTurnstile(d.turnstile_site_key);
+          if (hasField(d.amount_zel)) {
+            document.getElementById("claim-amount-value").textContent = fmtAmount(d.amount_zel);
             document.getElementById("claim-amount-sub").textContent =
-              "per claim" + (hasField(r.data.cooldown_secs)
-                ? " \u00b7 every " + fmtCooldown(r.data.cooldown_secs) + " per address & IP" : "");
+              "per claim" + (hasField(d.cooldown_secs)
+                ? " · every " + fmtCooldown(d.cooldown_secs) + " per address & IP" : "");
           }
-          renderStatus(r.data, "");
+          renderStatus(d, "");
           scheduleStatusRefresh(30000);
-          finish();
+        } else {
+          serviceState = "unavailable";
+          renderStatus(statusData, sanitizeMsg(d.error) ||
+            "The faucet service is currently unavailable. Retrying automatically…");
+          document.getElementById("claim-amount-sub").textContent =
+            "The faucet service is currently unavailable. Retrying automatically…";
+          scheduleStatusRefresh(15000);
+          if (window.ZELES_REDISCOVER_ENDPOINTS) window.ZELES_REDISCOVER_ENDPOINTS();
+        }
+        updateClaimButton();
+      }).catch(function () {
+        if (index < candidates.length - 1) {
+          index += 1;
+          attempt();
           return;
         }
-        if (r.data && r.data.error) lastErrorMessage = sanitizeMsg(r.data.error);
-        index += 1;
-        if (index < candidates.length) { attempt(); return; }
+        statusLoading = false;
         serviceState = "unavailable";
-        renderStatus(statusData, lastErrorMessage ||
-          "The faucet service is currently unavailable. Retrying automatically\u2026");
+        renderStatus(statusData,
+          "The faucet service is currently unavailable. Retrying automatically…");
         document.getElementById("claim-amount-sub").textContent =
-          "The faucet service is currently unavailable. Retrying automatically\u2026";
+          "The faucet service is currently unavailable. Retrying automatically…";
         scheduleStatusRefresh(15000);
         if (window.ZELES_REDISCOVER_ENDPOINTS) window.ZELES_REDISCOVER_ENDPOINTS();
-        finish();
-      }).catch(function () {
-        index += 1;
-        if (index < candidates.length) { attempt(); return; }
-        serviceState = "unavailable";
-        renderStatus(statusData, lastErrorMessage ||
-          "The faucet service is currently unavailable. Retrying automatically\u2026");
-        document.getElementById("claim-amount-sub").textContent =
-          "The faucet service is currently unavailable. Retrying automatically\u2026";
-        scheduleStatusRefresh(15000);
-        if (window.ZELES_REDISCOVER_ENDPOINTS) window.ZELES_REDISCOVER_ENDPOINTS();
-        finish();
+        updateClaimButton();
       });
     }
     attempt();
@@ -909,17 +877,7 @@ html,body{overflow-x:clip}
     serviceState = "loading";
     renderStatus(statusData, "");
     updateClaimButton();
-    // A real retry: force a fresh discovery round (re-read the
-    // published faucetUrls, re-probe every candidate) and only then
-    // load status, starting from a different candidate than the one
-    // that just failed. Without the forced round this button just
-    // re-tried the same stale URLs and appeared to do nothing.
-    var rediscover = window.ZELES_REDISCOVER_ENDPOINTS
-      ? window.ZELES_REDISCOVER_ENDPOINTS(true)
-      : Promise.resolve();
-    Promise.resolve(rediscover).catch(function () {}).then(function () {
-      loadStatus({ rotate: true });
-    });
+    loadStatus();
   });
   // Endpoint discovery found a (possibly new) healthy faucet: refresh
   // against it right away instead of waiting for the next retry tick.
@@ -967,12 +925,9 @@ html,body{overflow-x:clip}
     claiming = true;
     btn.classList.add("is-loading");
     updateClaimButton();
-    // Walk the candidate list when an endpoint cannot have processed
-    // the claim: network failure, a 5xx, or a non-JSON answer (dead
-    // tunnel error page). A definitive JSON answer from the faucet
-    // itself (success, cooldown, captcha, rejection) is never retried
-    // against another endpoint; the server-side cooldown also stops
-    // any double credit if a claim did land before a 5xx.
+    // Walk the candidate list on network failure only. An HTTP answer
+    // (success, cooldown, rejection) is definitive and never retried
+    // against another endpoint.
     var candidates = apiCandidates();
     if (apiBase && candidates.indexOf(apiBase) > 0) {
       candidates = [apiBase].concat(candidates.filter(function (c) { return c !== apiBase; }));
@@ -983,14 +938,10 @@ html,body{overflow-x:clip}
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       }, 20000).then(function (res) {
-        return res.json().catch(function () { return null; })
+        return res.json().catch(function () { return {}; })
           .then(function (data) {
-            var definitive = data && typeof data === "object" && res.status < 500;
-            if (!definitive && index < candidates.length - 1) {
-              return claimAttempt(index + 1);
-            }
             apiBase = candidates[index];
-            return { ok: res.ok && Boolean(data), data: data || {} };
+            return { ok: res.ok, data: data };
           });
       }).catch(function (err) {
         if (index < candidates.length - 1) return claimAttempt(index + 1);

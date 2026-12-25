@@ -33,12 +33,8 @@
   var REMOTE = "https://raw.githubusercontent.com/Zeles-Chain/ZelesChain/main/endpoints.json";
   var CACHE_RPC = "zeles.endpoints.rpcUrl";
   var CACHE_FAUCET = "zeles.endpoints.faucetUrl";
-  var FETCH_TIMEOUT_MS = 4000;
-  // The faucet /api/status proxies an RPC round-trip through a tunnel,
-  // so a healthy candidate can legitimately take several seconds.
-  // Probing with too short a timeout marks every candidate dead and
-  // leaves pages stuck on a stale endpoint.
-  var PROBE_TIMEOUT_MS = 6000;
+  var FETCH_TIMEOUT_MS = 2500;
+  var PROBE_TIMEOUT_MS = 2500;
   var READY_CAP_MS = 3500;
   var REDISCOVER_MS = 30000;
   var MIN_ROUND_GAP_MS = 4000;
@@ -96,41 +92,28 @@
       return r.json();
     });
   }
-  // Probe score for one candidate:
-  //   2 = status endpoint answered OK (and the chain matches when
-  //       both sides name one) — genuinely healthy;
-  //   1 = 429: the service is up but rate-limiting, so it must never
-  //       outrank a candidate that answered OK (pages treat a 429
-  //       status as unavailable, so picking it first while a healthy
-  //       candidate exists wedges them on "unavailable");
-  //   0 = dead, wrong chain, or a non-JSON answer (dead tunnels often
-  //       serve an HTML error page, sometimes even with a 200).
+  // A candidate is healthy when its status endpoint answers in time
+  // (429 still proves the service is up) and, when both sides name a
+  // chain, the chain matches the one this site is configured for.
   function probe(base, path, chainId) {
     return fetchWithTimeout(base + path, PROBE_TIMEOUT_MS).then(function (r) {
-      if (r.status === 429) return 1;
-      if (!r.ok) return 0;
+      if (r.status === 429) return true;
+      if (!r.ok) return false;
       return r.json().catch(function () { return null; }).then(function (data) {
-        if (!data || typeof data !== "object") return 0;
+        if (!data || typeof data !== "object") return false;
         var reported = data.chain_id || data.chainId || "";
-        if (chainId && reported && reported !== chainId) return 0;
-        return 2;
+        if (chainId && reported && reported !== chainId) return false;
+        return true;
       });
-    }).catch(function () { return 0; });
+    }).catch(function () { return false; });
   }
   function pickHealthy(candidates, path, chainId) {
     if (!candidates.length) return Promise.resolve("");
     return Promise.all(candidates.map(function (c) {
       return probe(c, path, chainId);
-    })).then(function (scores) {
-      var best = 0;
+    })).then(function (results) {
       for (var i = 0; i < candidates.length; i++) {
-        if (scores[i] > best) best = scores[i];
-      }
-      if (!best) return "";
-      // Earliest candidate with the best score wins, so published
-      // order still decides between equally healthy endpoints.
-      for (var j = 0; j < candidates.length; j++) {
-        if (scores[j] === best) return candidates[j];
+        if (results[i]) return candidates[i];
       }
       return "";
     });
@@ -180,22 +163,11 @@
 
   var inFlight = null;
   var lastRoundAt = 0;
-  // force=true is an explicit user Retry: bypass the throttle so the
-  // retry really re-reads the published endpoints and re-probes,
-  // instead of handing back the same stale config. A forced call
-  // during a running round queues one fresh round after it, since
-  // that round may have started before the endpoints rotated.
-  function discover(force) {
+  function discover() {
     if (localHost) return Promise.resolve(config);
-    if (inFlight) {
-      return force
-        ? inFlight.then(function () { return discover(true); })
-        : inFlight;
-    }
+    if (inFlight) return inFlight;
     var now = Date.now();
-    if (!force && now - lastRoundAt < MIN_ROUND_GAP_MS) {
-      return Promise.resolve(config);
-    }
+    if (now - lastRoundAt < MIN_ROUND_GAP_MS) return Promise.resolve(config);
     lastRoundAt = now;
 
     var base = "";
@@ -242,18 +214,18 @@
         var faucetUrl = picked[1];
         if (rpcUrl) cacheSet(CACHE_RPC, rpcUrl);
         if (faucetUrl) cacheSet(CACHE_FAUCET, faucetUrl);
-        // Nothing probed healthy: keep the published candidate order
-        // as-is. Promoting the previously active (stale, possibly
-        // dead) endpoint to the front would make every page burn a
-        // full timeout on it before failing over to a candidate that
-        // might answer on the page's longer timeout. The singular
-        // field falls back to the first published candidate, and
-        // only to the old value when there are no candidates at all.
-        var rpcList = rpcUrl ? activeFirst(rpcUrl, rpcCandidates) : rpcCandidates;
-        var faucetList = faucetUrl ? activeFirst(faucetUrl, faucetCandidates) : faucetCandidates;
-        if (!rpcUrl) rpcUrl = rpcCandidates[0] || (valid(config.rpcUrl) ? norm(config.rpcUrl) : "");
-        if (!faucetUrl) faucetUrl = faucetCandidates[0] || (valid(config.faucetUrl) ? norm(config.faucetUrl) : "");
-        apply(rpcUrl, faucetUrl, rpcList, faucetList, chainId);
+        // Nothing healthy: keep the current endpoint rather than
+        // flapping to a dead candidate; on first load, surface the
+        // best candidate so pages have something to retry against
+        // while periodic discovery keeps looking.
+        if (!rpcUrl) rpcUrl = valid(config.rpcUrl) ? norm(config.rpcUrl) : (rpcCandidates[0] || "");
+        if (!faucetUrl) faucetUrl = valid(config.faucetUrl) ? norm(config.faucetUrl) : (faucetCandidates[0] || "");
+        apply(
+          rpcUrl, faucetUrl,
+          activeFirst(rpcUrl, rpcCandidates),
+          activeFirst(faucetUrl, faucetCandidates),
+          chainId
+        );
         return config;
       });
     }).catch(function () {
@@ -265,11 +237,8 @@
   }
 
   // Pages call this after a failed fetch so recovery starts now
-  // instead of at the next periodic round. Pass true for an explicit
-  // user Retry, which must not be throttled into a no-op.
-  window.ZELES_REDISCOVER_ENDPOINTS = function (force) {
-    return discover(force === true);
-  };
+  // instead of at the next periodic round.
+  window.ZELES_REDISCOVER_ENDPOINTS = function () { return discover(); };
 
   if (localHost) {
     window.ZELES_ENDPOINTS_READY = Promise.resolve(config);

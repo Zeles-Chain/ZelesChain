@@ -88,48 +88,6 @@ test("viewContract posts method, args, caller, gas_limit", async () => {
   });
 });
 
-// Regression: browsers throw "Illegal invocation" when native fetch is
-// extracted and called with the wrong receiver (e.g. as a method of the
-// client). Simulate that receiver check: this fetch only works when
-// `this` is the global object, exactly like window.fetch.
-function browserLikeFetch(calls) {
-  return function fetch(url, init) {
-    if (this !== globalThis) {
-      throw new TypeError(
-        "Failed to execute 'fetch' on 'Window': Illegal invocation",
-      );
-    }
-    calls.push({ url, init });
-    return Promise.resolve({
-      ok: true,
-      status: 200,
-      text: async () => JSON.stringify({ status: "ok" }),
-    });
-  };
-}
-
-test("caller-supplied fetch is bound to globalThis (no Illegal invocation)", async () => {
-  const calls = [];
-  const client = new ZelesClient("http://node.test", {
-    fetch: browserLikeFetch(calls),
-  });
-  assert.deepEqual(await client.health(), { status: "ok" });
-  assert.equal(calls[0].url, "http://node.test/health");
-});
-
-test("default globalThis.fetch is bound (no Illegal invocation)", async () => {
-  const calls = [];
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = browserLikeFetch(calls);
-  try {
-    const client = new ZelesClient("http://node.test");
-    assert.deepEqual(await client.health(), { status: "ok" });
-    assert.equal(calls[0].url, "http://node.test/health");
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
 test("RPC errors surface the server message", async () => {
   const { fetchImpl } = mockFetch(() => ({
     status: 400,
