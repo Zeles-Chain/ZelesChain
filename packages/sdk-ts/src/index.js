@@ -803,7 +803,17 @@ export class ZelesClient {
       throw new Error("baseUrl RPC wajib diisi");
     }
     this.baseUrl = baseUrl.replace(/\/+$/, "");
-    this.fetchImpl = options.fetch ?? globalThis.fetch;
+    // Native browser fetch must run with the global object as `this`:
+    // extracting it (`const f = window.fetch`) and calling it as a
+    // method of this client (`this.fetchImpl(...)`) throws
+    // "Illegal invocation" in browsers. Bind whatever fetch we were
+    // given — the platform default or a caller-supplied one — to
+    // globalThis so the receiver is always correct. Arrow-function
+    // mocks ignore the receiver, so tests are unaffected.
+    const fetchImpl = options.fetch ?? globalThis.fetch;
+    this.fetchImpl = typeof fetchImpl === "function"
+      ? fetchImpl.bind(globalThis)
+      : fetchImpl;
     this.timeoutMs = options.timeoutMs ?? 15_000;
     // Jendela cek status tx setelah submit ambigu sebelum kiriman identik.
     this.submitConfirmTimeoutMs = options.submitConfirmTimeoutMs ?? 10_000;

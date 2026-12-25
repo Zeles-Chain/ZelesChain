@@ -601,3 +601,17 @@ button.connect-lock:hover{background:#FF6B00;border-color:#FF6B00;transform:none
 .account-picker{display:grid;gap:8px;margin:10px 0}
 .account-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .account-row.active{font-weight:600}
+.account-row.active button[data-pick-account]{border-color:var(--accent);
+  background:var(--accent-soft);color:var(--accent-deep);opacity:1}
+/* Copy feedback toast: fixed, high-contrast, impossible to miss. */
+.copy-toast{position:fixed;left:50%;bottom:28px;z-index:200;
+  transform:translate(-50%,16px);opacity:0;pointer-events:none;
+  display:flex;align-items:center;gap:9px;max-width:min(92vw,420px);
+  padding:14px 22px;border-radius:999px;background:var(--ink);
+  color:var(--bg);font:700 15px/1.3 var(--sans);text-align:center;
+  box-shadow:var(--shadow-lift);transition:opacity .22s var(--ease),
+  transform .22s var(--ease)}
+.copy-toast::before{content:"";flex:none;width:9px;height:9px;
+  border-radius:50%;background:var(--ok)}
+.copy-toast.is-error::before{background:var(--danger)}
+.copy-toast.show{opacity:1;transform:translate(-50%,0)}
