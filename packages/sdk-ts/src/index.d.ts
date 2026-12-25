@@ -110,6 +110,7 @@ export type TxKind =
   | "delegate"
   | "undelegate"
   | "claim_reward"
+  | "unjail"
   | "deploy_contract"
   | "call_contract";
 
@@ -192,7 +193,13 @@ export interface ContractSendOptions {
 export declare class ZelesClient {
   constructor(
     baseUrl?: string,
-    options?: { fetch?: typeof fetch; timeoutMs?: number },
+    options?: {
+      fetch?: typeof fetch;
+      timeoutMs?: number;
+      submitConfirmTimeoutMs?: number;
+      waitFinalTimeoutMs?: number;
+      pollIntervalMs?: number;
+    },
   );
   readonly baseUrl: string;
 
@@ -246,6 +253,8 @@ export declare class ZelesClient {
     validator: string,
     options?: SendOptions,
   ): Promise<SubmitResult>;
+  /** Unjail validator sendiri setelah masa jail downtime selesai. */
+  unjail(wallet: Wallet, options?: SendOptions): Promise<SubmitResult>;
   deployContract(
     wallet: Wallet,
     codeBytes: Uint8Array | string,
@@ -268,6 +277,61 @@ export declare class ZelesClient {
     spender: string,
     amountBaseUnits: string | bigint,
     options?: ContractSendOptions,
+  ): Promise<SubmitResult>;
+  tokenAllowance(token: string, owner: string, spender: string): Promise<bigint>;
+  resetAllowance(
+    wallet: Wallet,
+    token: string,
+    spender: string,
+    options?: ContractSendOptions,
+  ): Promise<SubmitResult>;
+  withExactAllowance(
+    wallet: Wallet,
+    approvals: Array<{
+      token: string;
+      spender: string;
+      amountBaseUnits: string | bigint;
+    }>,
+    execute: () => Promise<SubmitResult>,
+    options?: ContractSendOptions,
+  ): Promise<SubmitResult>;
+  swapTokenForZelWithAllowance(
+    wallet: Wallet,
+    amm: string,
+    token: string,
+    tokenInBaseUnits: string | bigint,
+    minOutBaseUnits: string | bigint,
+    options?: ContractSendOptions & { deadlineHeight?: number },
+  ): Promise<SubmitResult>;
+  swapPoolWithAllowance(
+    wallet: Wallet,
+    amm: string,
+    aIn: boolean,
+    amountBaseUnits: string | bigint,
+    minOutBaseUnits: string | bigint,
+    options?: ContractSendOptions & {
+      deadlineHeight?: number;
+      tokenInAddress?: string;
+    },
+  ): Promise<SubmitResult>;
+  addLiquidityWithAllowance(
+    wallet: Wallet,
+    amm: string,
+    token: string,
+    zelInStr: string,
+    tokenInBaseUnits: string | bigint,
+    minLpBaseUnits: string | bigint,
+    options?: ContractSendOptions & { deadlineHeight?: number },
+  ): Promise<SubmitResult>;
+  addLiquidityTokensWithAllowance(
+    wallet: Wallet,
+    amm: string,
+    tokenA: string,
+    tokenB: string,
+    amountABaseUnits: string | bigint,
+    amountBBaseUnits: string | bigint,
+    minLpBaseUnits: string | bigint,
+    options?: ContractSendOptions & { deadlineHeight?: number },
   ): Promise<SubmitResult>;
   swapZelForToken(
     wallet: Wallet,

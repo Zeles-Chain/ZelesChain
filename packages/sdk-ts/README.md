@@ -100,14 +100,31 @@ offset})`, `validators()`, `staking(address)`, `latestBlock()`,
 `block(height)`, `blocks({limit, before})`, `tx(txId)`, `submitTx(tx)`,
 `waitFinal(txId, {timeoutMs, intervalMs})`, `contractInfo(address)`,
 `viewContract(address, method, argsObj, {caller, gasLimit})`, dan metode
-kirim `transfer` / `delegate` / `undelegate` / `claimReward` /
-`deployContract` / `callContract`. Metode kirim mengambil `chain_id` dari
-`/health` dan nonce dari `/balance`, menandatangani lokal, menunggu final
-(poll `/tx` bila `pending`), mengulang sampai dua kali bila node menolak
-karena nonce tertinggal, dan mengembalikan `{tx_id, status, height,
-block_hash, outcome}`. Fee transfer/staking default `DRAFT_DEFAULT_FEE_ZEL`;
-fee deploy/call default `contractMaxFeeBaseUnits(gasLimit)`. Error RPC
-dilempar sebagai `Error` dengan pesan server.
+kirim `transfer` / `delegate` / `undelegate` / `claimReward` / `unjail`
+(validator jailed downtime meng-unjail dirinya setelah masa jail; jail
+double-sign permanen) / `deployContract` / `callContract`, plus helper
+swap AMM. Metode kirim mengambil `chain_id` dari `/health` dan nonce dari
+`/balance`, menandatangani lokal, menunggu final (poll `/tx` bila
+`pending`), mengulang sampai dua kali hanya bila node menolak nonce
+secara definitif, dan mengembalikan `{tx_id, status, height, block_hash,
+outcome}`. Fee transfer/staking default `DRAFT_DEFAULT_FEE_ZEL`; fee
+deploy/call default `contractMaxFeeBaseUnits(gasLimit)`.
+
+Timeout submit yang ambigu (respons hilang padahal transaksi mungkin
+sudah diterima) tidak pernah di-retry sebagai operasi baru: SDK mengecek
+status tx_id yang dihitung lokal, lalu bila belum final mengirim ulang
+transaksi yang sama persis sekali (mempool mendedup tx_id identik). Bila
+status tetap tidak pasti, error membawa `ambiguous: true` dan `tx_id` —
+cek `GET /tx/{tx_id}` sebelum mengirim ulang apa pun, jangan memakai
+nonce baru.
+
+Untuk swap/add-liquidity sisi token, pakai varian `*WithAllowance`
+(`swapPoolWithAllowance`, `swapTokenForZelWithAllowance`,
+`addLiquidityWithAllowance`, `addLiquidityTokensWithAllowance`) atau
+`withExactAllowance`: approve persis sebesar kebutuhan, dan sisa
+allowance apa pun (mis. swap gagal setelah approve) di-reset ke 0
+sesudahnya. `tokenAllowance`/`resetAllowance` tersedia untuk cek/reset
+manual.
 
 ## Peringatan keamanan: `seedHex`
 

@@ -11,8 +11,30 @@ use zeles_sdk::{
 };
 use zeles_types::{format_zel_amount, parse_zel_amount, DoubleSignEvidence, Vote, VoteKind};
 
+/// Keterangan jail untuk daftar validator, mis.
+/// " [JAILED downtime, unjail mulai height 1234]" / " [JAILED permanen]".
+fn jail_suffix(validator: &serde_json::Value) -> String {
+    if validator.get("jailed").and_then(|v| v.as_bool()) != Some(true) {
+        return String::new();
+    }
+    if validator.get("jail_permanent").and_then(|v| v.as_bool()) == Some(true) {
+        return " [JAILED permanen: double-sign]".to_string();
+    }
+    let reason = validator
+        .get("jail_reason")
+        .and_then(|v| v.as_str())
+        .unwrap_or("downtime");
+    match validator
+        .get("jailed_until_height")
+        .and_then(|v| v.as_u64())
+    {
+        Some(until) => format!(" [JAILED {reason}, unjail mulai height {until}]"),
+        None => format!(" [JAILED {reason}, dapat di-unjail]"),
+    }
+}
+
 fn usage() -> &'static str {
-    "Penggunaan:\n  zeles key new <file.sk> [--account N] [--passphrase-env VAR]\n  zeles key restore <file.sk> [--account N] [--passphrase-env VAR]  (seed phrase dibaca dari stdin)\n  zeles key address <file.sk>\n  zeles key show <file.sk>\n  zeles health [--rpc URL]\n  zeles balance <zel...> [--rpc URL]\n  zeles transfer --key <file.sk> --to <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles validators [--rpc URL]\n  zeles staking <zel...> [--rpc URL]\n  zeles delegate --key <file.sk> --validator <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles undelegate --key <file.sk> --validator <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles claim-reward --key <file.sk> --validator <zel...> [--fee <ZEL>] [--rpc URL]\n  zeles deploy --key <file.sk> --wasm <file.wasm> [--init-args '<JSON>'] [--attached <ZEL>] [--gas N] [--fee <ZEL>] [--rpc URL]\n  zeles call --key <file.sk> --contract <zel...> --method <nama> [--args '<JSON>'] [--attached <ZEL>] [--gas N] [--fee <ZEL>] [--rpc URL]\n  zeles view --contract <zel...> --method <nama> [--args '<JSON>'] [--rpc URL]\n  zeles contract <zel...> [--rpc URL]\n  zeles test-double-sign --key <file.sk> [--rpc URL]  (TEST ONLY)\n  zeles --version"
+    "Penggunaan:\n  zeles key new <file.sk> [--account N] [--passphrase-env VAR]\n  zeles key restore <file.sk> [--account N] [--passphrase-env VAR]  (seed phrase dibaca dari stdin)\n  zeles key address <file.sk>\n  zeles key show <file.sk>\n  zeles health [--rpc URL]\n  zeles balance <zel...> [--rpc URL]\n  zeles transfer --key <file.sk> --to <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles validators [--rpc URL]\n  zeles staking <zel...> [--rpc URL]\n  zeles delegate --key <file.sk> --validator <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles undelegate --key <file.sk> --validator <zel...> --amount <ZEL> [--fee <ZEL>] [--rpc URL]\n  zeles claim-reward --key <file.sk> --validator <zel...> [--fee <ZEL>] [--rpc URL]\n  zeles unjail --key <file.sk> [--fee <ZEL>] [--rpc URL]  (validator jailed downtime, setelah masa jail)\n  zeles deploy --key <file.sk> --wasm <file.wasm> [--init-args '<JSON>'] [--attached <ZEL>] [--gas N] [--fee <ZEL>] [--rpc URL]\n  zeles call --key <file.sk> --contract <zel...> --method <nama> [--args '<JSON>'] [--attached <ZEL>] [--gas N] [--fee <ZEL>] [--rpc URL]\n  zeles view --contract <zel...> --method <nama> [--args '<JSON>'] [--rpc URL]\n  zeles contract <zel...> [--rpc URL]\n  zeles test-double-sign --key <file.sk> [--rpc URL]  (TEST ONLY)\n  zeles --version"
 }
 
 fn flag(args: &[String], name: &str) -> Option<String> {
@@ -297,11 +319,7 @@ fn run() -> Result<(), String> {
                             .get("total_stake_zel")
                             .and_then(|v| v.as_str())
                             .unwrap_or("-"),
-                        if validator.get("jailed").and_then(|v| v.as_bool()) == Some(true) {
-                            " [JAILED]"
-                        } else {
-                            ""
-                        }
+                        jail_suffix(validator)
                     );
                 }
             }
@@ -364,6 +382,25 @@ fn run() -> Result<(), String> {
                 .claim_reward(&keypair, &validator, fee)
                 .map_err(|error| error.to_string())?;
             println!("Reward dari validator {validator} di-claim");
+            println!("tx_id: {}", result.tx_id);
+            println!("height: {}", result.height.unwrap_or(0));
+            Ok(())
+        }
+        Some("unjail") => {
+            let key_path = flag(&args, "--key")
+                .map(PathBuf::from)
+                .ok_or_else(|| format!("--key wajib diisi\n{}", usage()))?;
+            let fee_text = flag(&args, "--fee").unwrap_or_else(|| "0".to_string());
+            let fee = parse_zel_amount(&fee_text).map_err(|error| error.to_string())?;
+            let keypair = load_key_file(&key_path).map_err(|error| error.to_string())?;
+            let client = rpc_client(&args)?;
+            let result = client
+                .unjail(&keypair, fee)
+                .map_err(|error| error.to_string())?;
+            println!(
+                "Validator {} di-unjail, masuk kembali active set",
+                keypair.address()
+            );
             println!("tx_id: {}", result.tx_id);
             println!("height: {}", result.height.unwrap_or(0));
             Ok(())

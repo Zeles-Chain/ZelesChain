@@ -347,6 +347,45 @@ header.top img.logo{height:36px;border:1px solid rgba(255,255,255,.16)}
 .stat .stat-value{white-space:nowrap;overflow-wrap:normal;word-break:keep-all}
 .claim-amount .amount-big{white-space:nowrap}
 @media(max-width:720px){.card{border-radius:22px}.stat .stat-value{font-size:18px}}
+
+/* ---------- professional app scale ---------- */
+body{font-size:14.5px;line-height:1.55}
+header.top{top:10px;min-height:58px;margin:10px clamp(10px,2.5vw,28px) 0;padding:6px 10px 6px 16px;gap:12px}
+header.top img.logo{width:132px;height:26px;max-width:none;object-fit:cover;object-position:50% 38%;background:#000;border:none;border-radius:6px;padding:0}
+header.top .app-title{font-size:14px}
+header.top .app-nav{font-size:13.5px}
+header.top .app-nav a{padding:7px 12px}
+header.top .theme-btn{width:34px;height:34px;margin-left:4px}
+main{max-width:1120px;padding:28px clamp(16px,3vw,28px) 64px}
+.card{border-radius:20px;padding:26px;margin-bottom:16px}
+h1{font-size:30px;margin-bottom:10px}
+h2{font-size:20px;margin-bottom:8px}
+.lede{font-size:15px;line-height:1.6}
+.faucet-hero{margin:4px 0 20px}
+.faucet-hero h1{font-size:34px}
+.claim-amount{border-radius:16px;padding:20px 22px;margin-bottom:20px}
+.claim-amount .token-icon{width:38px;height:38px}
+.claim-amount .amount-big{font-size:36px}
+.claim-btn{padding:14px 22px;font-size:15px;margin-top:20px}
+label{margin:16px 0 6px}
+input,textarea,select{padding:11px 14px;font-size:15px;border-radius:12px}
+button,.btn{padding:11px 22px;font-size:14px;margin:16px 8px 0 0}
+.stat{padding:14px 16px;border-radius:14px}
+.stat .stat-value{font-size:19px}
+table{font-size:13.5px}
+th,td{padding:11px 14px}
+.foot{padding:22px clamp(16px,3vw,28px)}
+@media (max-width:720px){
+  header.top{top:8px;margin:8px 8px 0;border-radius:24px;padding:8px 10px;gap:8px}
+  header.top img.logo{width:112px;height:22px}
+  main{padding:18px 12px 52px}
+  .card{padding:20px 16px;border-radius:18px}
+  .faucet-hero h1{font-size:27px}
+  h1{font-size:25px}
+  input,textarea,select{font-size:16px}
+}
+html,body{overflow-x:clip}
+@media(max-width:720px){.top-inner{flex-wrap:wrap;height:auto;padding-top:8px;padding-bottom:8px}}
 </style>
 </head>
 <body>

@@ -27,8 +27,8 @@ use zeles_consensus::{ValidatorInfo, ValidatorSet};
 use zeles_runtime::{EntryPoint, ExecutionContext};
 use zeles_types::{
     contract_address, contract_code_hash, hex_decode, hex_encode, sha3_256, Account, Block,
-    ChainParams, ContractInfo, Delegation, DoubleSignEvidence, GenesisConfig, TransferTx, TxKind,
-    TxOutcome, UnbondingEntry, Validator, DRAFT_CONTRACT_BASE_FEE_BASE_UNITS,
+    ChainParams, ContractInfo, Delegation, DoubleSignEvidence, GenesisConfig, JailReason,
+    TransferTx, TxKind, TxOutcome, UnbondingEntry, Validator, DRAFT_CONTRACT_BASE_FEE_BASE_UNITS,
     DRAFT_GAS_PRICE_BASE_UNITS, DRAFT_MAX_CONTRACT_IO_BYTES, DRAFT_MAX_GAS_PER_BLOCK,
     DRAFT_MAX_GAS_PER_TX, DRAFT_STORAGE_DEPOSIT_PER_CODE_BYTE, STATE_ROOT_DOMAIN,
 };
@@ -209,6 +209,20 @@ impl Snapshot {
             parts.extend_from_slice(&validator.self_stake.to_le_bytes());
             parts.extend_from_slice(&validator.pending_reward.to_le_bytes());
             parts.push(u8::from(validator.jailed));
+            // Field jail v2 hanya ikut root bila tercatat, agar state root
+            // snapshot lama (jailed tanpa alasan/until) tidak berubah.
+            if validator.jail_reason.is_some() || validator.jailed_until_height.is_some() {
+                parts.extend_from_slice(b"jail-v2");
+                parts.extend_from_slice(
+                    validator
+                        .jail_reason
+                        .map(|r| r.as_str())
+                        .unwrap_or("")
+                        .as_bytes(),
+                );
+                parts.push(0);
+                parts.extend_from_slice(&validator.jailed_until_height.unwrap_or(0).to_le_bytes());
+            }
             parts.extend_from_slice(&validator.missed_blocks.to_le_bytes());
             parts.extend_from_slice(&validator.slashed_total.to_le_bytes());
         }
@@ -267,6 +281,23 @@ pub struct StakingInfo {
     pub address: String,
     pub is_validator: bool,
     pub jailed: bool,
+    /// Alasan jail ("downtime"/"double_sign"); None bila tidak jailed
+    /// atau jail lama tanpa catatan alasan (diperlakukan downtime).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jail_reason: Option<JailReason>,
+    /// Height paling awal unjail dapat masuk block (jail downtime).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jailed_until_height: Option<u64>,
+    /// Jail permanen double-sign: unjail tidak akan pernah diterima.
+    #[serde(default)]
+    pub jail_permanent: bool,
+    /// Unjail dapat masuk block berikutnya (masa jail lewat, bukan
+    /// permanen, self-stake cukup).
+    #[serde(default)]
+    pub unjail_eligible: bool,
+    /// Self-stake minimum untuk unjail (base unit, parameter chain).
+    #[serde(with = "zeles_types::u128_string", default)]
+    pub min_validator_self_stake_base_units: u128,
     #[serde(with = "zeles_types::u128_string")]
     pub self_stake: u128,
     #[serde(with = "zeles_types::u128_string")]
@@ -403,6 +434,8 @@ impl State {
                             self_stake: validator.stake,
                             pending_reward: 0,
                             jailed: false,
+                            jail_reason: None,
+                            jailed_until_height: None,
                             missed_blocks: 0,
                             slashed_total: 0,
                         },
@@ -718,10 +751,19 @@ impl State {
             .collect();
         let pending_reward = validator.map(|v| v.pending_reward).unwrap_or(0)
             + delegations.iter().map(|d| d.pending_reward).sum::<u128>();
+        let next_height = self.latest_height()? + 1;
+        let min_self_stake = self.snapshot.params.min_validator_self_stake_base_units;
         Ok(StakingInfo {
             address: address.to_string(),
             is_validator: validator.is_some(),
             jailed: validator.map(|v| v.jailed).unwrap_or(false),
+            jail_reason: validator.and_then(|v| v.jail_reason),
+            jailed_until_height: validator.and_then(|v| v.jailed_until_height),
+            jail_permanent: validator.map(|v| v.jail_permanent()).unwrap_or(false),
+            unjail_eligible: validator
+                .map(|v| v.unjail_eligible_at(next_height, min_self_stake))
+                .unwrap_or(false),
+            min_validator_self_stake_base_units: min_self_stake,
             self_stake: validator.map(|v| v.self_stake).unwrap_or(0),
             total_stake_as_validator: self.snapshot.validator_total_stake(address),
             delegations,
@@ -797,8 +839,13 @@ impl State {
             for missed in missed_once {
                 if let Some(validator) = snapshot.validators.get_mut(&missed) {
                     validator.missed_blocks += 1;
-                    if validator.missed_blocks >= snapshot.params.downtime_jail_threshold {
+                    if validator.missed_blocks >= snapshot.params.downtime_jail_threshold
+                        && !validator.jailed
+                    {
                         validator.jailed = true;
+                        validator.jail_reason = Some(JailReason::Downtime);
+                        validator.jailed_until_height =
+                            Some(height + snapshot.params.downtime_jail_min_blocks);
                     }
                 }
             }
@@ -1119,6 +1166,12 @@ impl State {
         if self.has_tx(&tx.tx_id().map_err(StateError::Invalid)?) {
             return invalid("transaksi sudah final");
         }
+        if tx.kind == TxKind::Unjail {
+            // Tolak sejak mempool dengan alasan jelas (terlalu dini,
+            // permanen, bukan validator) agar transaksi tidak menggantung
+            // pending dan memblokir nonce validator.
+            validate_unjail(&self.snapshot, tx, self.latest_height()? + 1)?;
+        }
         if tx.is_contract_tx() {
             validate_contract_tx_shape(tx).map_err(StateError::Invalid)?;
             match tx.kind {
@@ -1333,6 +1386,10 @@ fn apply_evidence(
         validator.self_stake -= cut;
         validator.slashed_total += cut;
         validator.jailed = true;
+        // Double-sign permanen, termasuk menimpa jail downtime yang
+        // sedang berjalan: tidak ada jalur unjail untuk validator ini.
+        validator.jail_reason = Some(JailReason::DoubleSign);
+        validator.jailed_until_height = None;
         slashed += cut;
     }
     for delegation in snapshot
@@ -1346,6 +1403,52 @@ fn apply_evidence(
     }
     snapshot.burned += slashed;
     snapshot.processed_evidence.insert(evidence_id);
+    Ok(())
+}
+
+/// Memvalidasi prasyarat transaksi unjail terhadap snapshot pada block
+/// `height` (height block yang akan memuat transaksi ini).
+///
+/// Aturan: hanya validator jailed itu sendiri (`from == to`), amount 0,
+/// jail bukan double-sign (permanen), masa jail minimum sudah lewat
+/// (`height >= jailed_until_height`; jail lama tanpa catatan dianggap
+/// sudah lewat), dan self-stake memenuhi minimum parameter chain.
+fn validate_unjail(snapshot: &Snapshot, tx: &TransferTx, height: u64) -> Result<()> {
+    if tx.amount != 0 {
+        return invalid("unjail tidak membawa amount");
+    }
+    if tx.from != tx.to {
+        return invalid(
+            "unjail hanya dapat dikirim validator itu sendiri (from harus sama dengan to)",
+        );
+    }
+    let validator = snapshot
+        .validators
+        .get(&tx.from)
+        .ok_or_else(|| StateError::Invalid(format!("{} bukan validator", tx.from)))?;
+    if !validator.jailed {
+        return invalid(format!("validator {} tidak sedang di-jail", tx.from));
+    }
+    if validator.jail_permanent() {
+        return invalid(format!(
+            "validator {} di-jail permanen karena double-sign dan tidak dapat di-unjail",
+            tx.from
+        ));
+    }
+    let until = validator.jailed_until_height.unwrap_or(0);
+    if height < until {
+        return invalid(format!(
+            "masa jail validator {} belum selesai: unjail paling awal pada height {until}, block ini {height}",
+            tx.from
+        ));
+    }
+    let min_self_stake = snapshot.params.min_validator_self_stake_base_units;
+    if validator.self_stake < min_self_stake {
+        return invalid(format!(
+            "self-stake validator {} {} base unit di bawah minimum unjail {} base unit",
+            tx.from, validator.self_stake, min_self_stake
+        ));
+    }
     Ok(())
 }
 
@@ -1495,6 +1598,18 @@ fn apply_tx(
                 return invalid("saldo + reward tidak cukup untuk fee");
             }
             account.balance = available - tx.fee;
+        }
+        TxKind::Unjail => {
+            validate_unjail(snapshot, tx, height)?;
+            debit(snapshot, tx.fee)?;
+            if let Some(validator) = snapshot.validators.get_mut(&tx.from) {
+                validator.jailed = false;
+                validator.jail_reason = None;
+                validator.jailed_until_height = None;
+                // Reset hitungan missed agar satu block terlewat setelah
+                // unjail tidak langsung menjail lagi.
+                validator.missed_blocks = 0;
+            }
         }
         TxKind::DeployContract | TxKind::CallContract => {
             unreachable!("transaksi contract ditangani apply_contract_tx")
@@ -2233,6 +2348,231 @@ mod tests {
             .filter(|(validator, _)| validator.jailed)
             .count();
         assert!(jailed >= 1, "validator yang sering absen harus di-jail");
+        let _ = std::fs::remove_dir_all(&fixture.dir);
+    }
+
+    fn signed_unjail(keypair: &KeypairZeles, to: &str, nonce: u64) -> TransferTx {
+        let mut tx = TransferTx::unsigned_kind(
+            TxKind::Unjail,
+            DRAFT_TESTNET_CHAIN_ID,
+            keypair.address(),
+            to,
+            0,
+            0,
+            nonce,
+        );
+        keypair.sign_tx(&mut tx).unwrap();
+        tx
+    }
+
+    fn jail_downtime(fixture: &mut Phase2Fixture, index: usize, until_height: u64) -> String {
+        let address = fixture.validators[index].address().to_string();
+        let validator = fixture.state.snapshot.validators.get_mut(&address).unwrap();
+        validator.jailed = true;
+        validator.jail_reason = Some(JailReason::Downtime);
+        validator.jailed_until_height = Some(until_height);
+        validator.missed_blocks = 10;
+        address
+    }
+
+    #[test]
+    fn unjail_after_jail_period_rejoins_active_set() {
+        let mut fixture = phase2_state("unjail-ok");
+        // Jail downtime sampai height 2; block berikutnya adalah height 1.
+        let address = jail_downtime(&mut fixture, 0, 2);
+        assert!(!fixture.state.active_validator_set().is_validator(&address));
+        assert!(
+            !fixture
+                .state
+                .staking_info(&address)
+                .unwrap()
+                .unjail_eligible
+        );
+        // Block kosong height 1, lalu unjail masuk block height 2.
+        apply_candidate(&mut fixture, vec![], vec![], 0, 1_900_000_000);
+        assert!(
+            fixture
+                .state
+                .staking_info(&address)
+                .unwrap()
+                .unjail_eligible
+        );
+        let key = KeypairZeles::from_seed([0x21; 32]);
+        let tx = signed_unjail(&key, &address, 0);
+        apply_candidate(&mut fixture, vec![tx], vec![], 0, 1_900_000_001);
+        let info = fixture.state.staking_info(&address).unwrap();
+        assert!(!info.jailed);
+        assert!(fixture.state.active_validator_set().is_validator(&address));
+        assert_eq!(fixture.state.active_validator_set().validators.len(), 4);
+        // Hitungan missed direset agar tidak langsung jail lagi.
+        assert_eq!(
+            fixture.state.snapshot().validators[&address].missed_blocks,
+            0
+        );
+        assert_eq!(
+            fixture.state.snapshot().total_accounted() + fixture.state.snapshot().burned,
+            DRAFT_TOTAL_SUPPLY_BASE_UNITS
+        );
+        let _ = std::fs::remove_dir_all(&fixture.dir);
+    }
+
+    #[test]
+    fn unjail_rejected_before_jail_period_ends() {
+        let mut fixture = phase2_state("unjail-early");
+        let address = jail_downtime(&mut fixture, 0, 100);
+        let key = KeypairZeles::from_seed([0x21; 32]);
+        let tx = signed_unjail(&key, &address, 0);
+        // Ditolak sejak mempool dengan alasan masa jail.
+        let error = fixture.state.validate_tx_for_mempool(&tx).unwrap_err();
+        assert!(error.to_string().contains("masa jail"), "{error}");
+        // Dan ditolak saat membangun block; nonce tidak terpakai.
+        let proposer_addr = proposer(&fixture, 0);
+        let built = fixture
+            .state
+            .build_candidate(vec![tx], vec![], &proposer_addr, 0, 1_900_000_000)
+            .unwrap();
+        assert!(built.block.transactions.is_empty());
+        assert_eq!(built.rejected.len(), 1);
+        assert!(built.rejected[0].1.contains("masa jail"));
+        assert!(fixture.state.staking_info(&address).unwrap().jailed);
+        assert_eq!(fixture.state.account(&address).unwrap().nonce, 0);
+        let _ = std::fs::remove_dir_all(&fixture.dir);
+    }
+
+    #[test]
+    fn unjail_rejected_for_double_sign_permanent() {
+        let mut fixture = phase2_state("unjail-double-sign");
+        let bad = fixture.validators[1].address().to_string();
+        let bad_key = KeypairZeles::from_seed([0x22; 32]);
+        let make_vote = |hash: &str| {
+            let mut vote = Vote::unsigned(
+                DRAFT_TESTNET_CHAIN_ID,
+                1,
+                0,
+                VoteKind::Prevote,
+                hash,
+                bad.clone(),
+            );
+            bad_key.sign_vote(&mut vote).unwrap();
+            vote
+        };
+        let evidence = DoubleSignEvidence {
+            vote_a: make_vote(&"aa".repeat(32)),
+            vote_b: make_vote(&"bb".repeat(32)),
+        };
+        apply_candidate(&mut fixture, vec![], vec![evidence], 0, 1_900_000_000);
+        let info = fixture.state.staking_info(&bad).unwrap();
+        assert!(info.jailed && info.jail_permanent && !info.unjail_eligible);
+        assert_eq!(info.jail_reason, Some(JailReason::DoubleSign));
+        // Lewati masa jail downtime berapa pun: tetap ditolak permanen.
+        for i in 0..3 {
+            apply_candidate(&mut fixture, vec![], vec![], 0, 1_900_000_010 + i);
+        }
+        let tx = signed_unjail(&bad_key, &bad, 0);
+        let error = fixture.state.validate_tx_for_mempool(&tx).unwrap_err();
+        assert!(error.to_string().contains("permanen"), "{error}");
+        let proposer_addr = proposer(&fixture, 0);
+        let built = fixture
+            .state
+            .build_candidate(vec![tx], vec![], &proposer_addr, 0, 1_900_000_020)
+            .unwrap();
+        assert!(built.block.transactions.is_empty());
+        assert!(built.rejected[0].1.contains("permanen"));
+        assert!(!fixture.state.active_validator_set().is_validator(&bad));
+        let _ = std::fs::remove_dir_all(&fixture.dir);
+    }
+
+    #[test]
+    fn unjail_rejected_for_non_validator_and_for_others() {
+        let mut fixture = phase2_state("unjail-non-validator");
+        let jailed = jail_downtime(&mut fixture, 0, 0);
+        // Non-validator meng-unjail dirinya: ditolak.
+        let user_tx = signed_unjail(&fixture.user, fixture.user.address(), 0);
+        let error = fixture.state.validate_tx_for_mempool(&user_tx).unwrap_err();
+        assert!(error.to_string().contains("bukan validator"), "{error}");
+        // Validator lain tidak dapat meng-unjail validator jailed.
+        let other_key = KeypairZeles::from_seed([0x22; 32]);
+        let for_other = signed_unjail(&other_key, &jailed, 0);
+        let error = fixture
+            .state
+            .validate_tx_for_mempool(&for_other)
+            .unwrap_err();
+        assert!(error.to_string().contains("itu sendiri"), "{error}");
+        // Validator yang tidak jailed juga ditolak.
+        let active = fixture.validators[1].address().to_string();
+        let not_jailed = signed_unjail(&other_key, &active, 0);
+        let error = fixture
+            .state
+            .validate_tx_for_mempool(&not_jailed)
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("tidak sedang di-jail"),
+            "{error}"
+        );
+        let _ = std::fs::remove_dir_all(&fixture.dir);
+    }
+
+    #[test]
+    fn unjail_legacy_jailed_without_reason_recovers() {
+        // Snapshot lama: jailed=true tanpa alasan/until (validator downtime
+        // yang sudah lama jailed sebelum mekanisme unjail ada).
+        let mut fixture = phase2_state("unjail-legacy");
+        let address = fixture.validators[3].address().to_string();
+        {
+            let validator = fixture.state.snapshot.validators.get_mut(&address).unwrap();
+            validator.jailed = true;
+            validator.missed_blocks = 10;
+        }
+        assert!(
+            fixture
+                .state
+                .staking_info(&address)
+                .unwrap()
+                .unjail_eligible
+        );
+        let key = KeypairZeles::from_seed([0x24; 32]);
+        let tx = signed_unjail(&key, &address, 0);
+        apply_candidate(&mut fixture, vec![tx], vec![], 0, 1_900_000_000);
+        assert!(fixture.state.active_validator_set().is_validator(&address));
+        let _ = std::fs::remove_dir_all(&fixture.dir);
+    }
+
+    #[test]
+    fn unjail_rejected_insufficient_self_stake() {
+        let mut fixture = phase2_state("unjail-low-stake");
+        let address = jail_downtime(&mut fixture, 0, 0);
+        fixture
+            .state
+            .snapshot
+            .validators
+            .get_mut(&address)
+            .unwrap()
+            .self_stake = 1;
+        let key = KeypairZeles::from_seed([0x21; 32]);
+        let tx = signed_unjail(&key, &address, 0);
+        let error = fixture.state.validate_tx_for_mempool(&tx).unwrap_err();
+        assert!(error.to_string().contains("self-stake"), "{error}");
+        let _ = std::fs::remove_dir_all(&fixture.dir);
+    }
+
+    #[test]
+    fn downtime_jail_records_reason_and_until_height() {
+        let mut fixture = phase2_state("downtime-jail-record");
+        fixture.state.snapshot.params.downtime_jail_threshold = 1;
+        fixture.state.snapshot.params.downtime_jail_min_blocks = 7;
+        apply_candidate(&mut fixture, vec![], vec![], 40, 1_900_000_000);
+        let jailed: Vec<_> = fixture
+            .state
+            .validators()
+            .into_iter()
+            .filter(|(validator, _)| validator.jailed)
+            .collect();
+        assert!(!jailed.is_empty());
+        for (validator, _) in jailed {
+            assert_eq!(validator.jail_reason, Some(JailReason::Downtime));
+            // Jail terjadi di block height 1, unjail paling awal height 8.
+            assert_eq!(validator.jailed_until_height, Some(8));
+        }
         let _ = std::fs::remove_dir_all(&fixture.dir);
     }
 

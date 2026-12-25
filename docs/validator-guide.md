@@ -110,6 +110,22 @@ tahu satu validator untuk mulai sinkron.
 - **Jangan menjalankan dua node dengan kunci validator yang sama**
   bersamaan. Vote ganda pada height yang sama adalah double-sign dan
   terkena slashing + jail oleh protokol.
+- **Jail downtime & unjail**: validator yang melewatkan proposer
+  berturut-turut melewati ambang draft (10 block) di-jail keluar dari
+  active set. Setelah masa jail minimum draft (300 block, ±10 menit)
+  dan node kembali online/sinkron, validator itu sendiri mengirim
+  transaksi unjail untuk masuk kembali:
+  `zeles unjail --key node.sk --rpc http://127.0.0.1:26657`
+  (atau tombol Unjail di tab Staking web wallet). Syarat: self-stake
+  minimal draft 1.000 ZEL; hitungan missed direset. Status jail, alasan,
+  dan height unjail paling awal terlihat di `GET /validators` dan
+  `GET /staking/{address}` (`jail_reason`, `jailed_until_height`,
+  `unjail_eligible`). Validator yang sudah jailed sebelum mekanisme ini
+  ada (tanpa catatan alasan) dapat langsung unjail setelah upgrade.
+- **Jail double-sign permanen**: bukti double-sign memotong stake
+  (draft 5%, dibakar) dan menjail validator selamanya; transaksi unjail
+  selalu ditolak. Jangan pernah menjalankan dua node dengan kunci yang
+  sama.
 - **Monitoring sederhana**: pantau `/health` (height bertambah),
   log node (proposal/vote), dan ruang disk folder data.
 - **Upgrade**: sepakati versi bersama lingkaran Anda, hentikan node,

@@ -95,27 +95,26 @@ ensureSuccess(await client.wrapZel(wallet, wzel, "500000"), "Wrap ZEL");
 
 // Pool 1: ZEL/ZUSD (native) 1,000,000 / 1,000,000.
 const ammZel = await deploy(AMM_WASM, { token: zusd }, "AMM ZEL/ZUSD");
-ensureSuccess(await client.approveToken(wallet, zusd, ammZel, POOL_ZUSD_MAIN), "Approve ZUSD pool ZEL");
 ensureSuccess(
-  await client.addLiquidity(wallet, ammZel, "1000000", POOL_ZUSD_MAIN, "0"),
+  await client.addLiquidityWithAllowance(wallet, ammZel, zusd, "1000000", POOL_ZUSD_MAIN, "0"),
   "Likuiditas ZEL/ZUSD",
 );
 
 // Pool 2: WZEL/ZUSD (token-token) 500,000 / 500,000.
 const ammWzel = await deploy(AMM_WASM, { token_a: wzel, token_b: zusd }, "AMM WZEL/ZUSD");
-ensureSuccess(await client.approveToken(wallet, wzel, ammWzel, POOL_WZEL), "Approve WZEL");
-ensureSuccess(await client.approveToken(wallet, zusd, ammWzel, POOL_ZUSD_WZEL), "Approve ZUSD pool WZEL");
 ensureSuccess(
-  await client.addLiquidityTokens(wallet, ammWzel, POOL_WZEL, POOL_ZUSD_WZEL, "0"),
+  await client.addLiquidityTokensWithAllowance(
+    wallet, ammWzel, wzel, zusd, POOL_WZEL, POOL_ZUSD_WZEL, "0",
+  ),
   "Likuiditas WZEL/ZUSD",
 );
 
 // Pool 3: WBTC/ZUSD (token-token) 10 / 1,000,000 (1 WBTC = 100,000 ZUSD).
 const ammWbtc = await deploy(AMM_WASM, { token_a: wbtc, token_b: zusd }, "AMM WBTC/ZUSD");
-ensureSuccess(await client.approveToken(wallet, wbtc, ammWbtc, POOL_WBTC), "Approve WBTC");
-ensureSuccess(await client.approveToken(wallet, zusd, ammWbtc, POOL_ZUSD_WBTC), "Approve ZUSD pool WBTC");
 ensureSuccess(
-  await client.addLiquidityTokens(wallet, ammWbtc, POOL_WBTC, POOL_ZUSD_WBTC, "0"),
+  await client.addLiquidityTokensWithAllowance(
+    wallet, ammWbtc, wbtc, zusd, POOL_WBTC, POOL_ZUSD_WBTC, "0",
+  ),
   "Likuiditas WBTC/ZUSD",
 );
 

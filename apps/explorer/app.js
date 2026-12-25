@@ -155,6 +155,7 @@ const KIND_LABELS = {
   delegate: "Delegate",
   undelegate: "Undelegate",
   claim_reward: "Claim reward",
+  unjail: "Unjail",
   deploy_contract: "Deploy contract",
   call_contract: "Call contract",
 };
@@ -172,18 +173,18 @@ const ICONS = {
 
 // ---------- RPC ----------
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function rpcGet(path) {
+async function rpcGet(path, { attempts = 3, timeoutMs = 10_000 } = {}) {
   if (!RPC_URL) {
     throw new Error("Network endpoint is unavailable right now. Please retry in a moment.");
   }
   // The tunnel RPC is flaky: time out each attempt at 10s and retry
   // transient failures (network, timeout, 429, 5xx) with backoff.
   let lastError = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     if (attempt > 0) await sleep(attempt === 1 ? 700 : 1600);
     let res;
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 10_000);
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
       res = await fetch(`${RPC_URL}${path}`, { signal: ctl.signal });
     } catch {
@@ -199,8 +200,8 @@ async function rpcGet(path) {
   }
   throw lastError || new Error("Network request failed. Please try again shortly.");
 }
-async function rpcGetOptional(path) {
-  try { return await rpcGet(path); } catch { return null; }
+async function rpcGetOptional(path, opts) {
+  try { return await rpcGet(path, opts); } catch { return null; }
 }
 function loadSwapConfig() {
   if (!swapConfigPromise) {
@@ -370,84 +371,133 @@ function tokensPoolsPanel(config) {
 
 // ---------- home ----------
 async function loadNetwork() {
-  const network = await rpcGetOptional("/network");
+  const network = await rpcGetOptional("/network", { attempts: 2, timeoutMs: 8_000 });
   if (network) return network;
   const [health, validators] = await Promise.all([
-    rpcGet("/health"),
-    rpcGetOptional("/validators"),
+    rpcGet("/health", { attempts: 2, timeoutMs: 8_000 }),
+    rpcGetOptional("/validators", { attempts: 1, timeoutMs: 8_000 }),
   ]);
   return { ...health, validators: validators?.validators };
 }
 async function renderHome(token = routeToken) {
   if (homeInFlight) { homeQueuedToken = token; return; }
   homeInFlight = true;
+  const FAST = { attempts: 2, timeoutMs: 8_000 };
   try {
-    const [network, blocksData, txsData, validatorsData, swapConfig] = await Promise.all([
-      loadNetwork(),
-      rpcGetOptional(`/blocks?limit=${PAGE_SIZE}`),
-      rpcGetOptional(`/txs?limit=${PAGE_SIZE}`),
-      rpcGetOptional("/validators"),
-      loadSwapConfig(),
-    ]);
+    // Render the shell immediately and fill each section as its data
+    // arrives: the tunnel RPC can take seconds per request, so waiting
+    // for every request before painting left a skeleton for a minute.
+    if (!homeMounted && isCurrent(token)) {
+      app.innerHTML = `
+      <div class="stat-strip reveal" id="home-stats" aria-label="Network statistics">
+        <div class="stat"><div class="value num">…</div><div class="label">Block height</div></div>
+        <div class="stat"><div class="value num">…</div><div class="label">Active validators</div></div>
+        <div class="stat"><div class="value num">…</div><div class="label">Total stake</div></div>
+        <div class="stat"><div class="value num"><img class="token-icon" src="icons/zel.svg" alt="" onerror="this.remove()">1,000,000,000<small>ZEL</small></div><div class="label">Total supply</div></div>
+        <div class="stat"><div class="value num">≥ 2/3<small>of stake</small></div><div class="label">Finality</div></div>
+      </div>
+      <p class="live-line"><span class="live-dot" aria-hidden="true"></span>
+        <span>Live</span><span class="sep">·</span><span>updates every 5 seconds</span>
+        <span id="home-latest-age"></span></p>
+      <div class="two-col">
+        <section class="card flush reveal reveal-1">
+          <div class="card-head"><h2>${ICONS.block}Latest blocks</h2>
+            <a class="view-all" href="#/blocks">View all <span class="arr">→</span></a></div>
+          <div id="home-blocks">${emptyState("Loading blocks…")}</div>
+        </section>
+        <section class="card flush reveal reveal-2">
+          <div class="card-head"><h2>${ICONS.tx}Latest transactions</h2>
+            <a class="view-all" href="#/txs">View all <span class="arr">→</span></a></div>
+          <div id="home-txs">${emptyState("Loading transactions…")}</div>
+        </section>
+      </div>
+      <section class="card flush reveal reveal-3" style="margin-top:18px">
+        <div class="card-head"><h2>${ICONS.validator}Validators</h2>
+          <a class="view-all" href="#/validators">View all <span class="arr">→</span></a></div>
+        <div id="home-validators">${emptyState("Loading validators…")}</div>
+      </section>
+      <div id="home-pools"></div>`;
+      homeMounted = true;
+    }
+    const setHtml = (id, html) => {
+      if (!isCurrent(token)) return;
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = html;
+    };
+    const sectionError = (label) => `<div class="empty"><div class="empty-title">${label} unavailable right now.</div>
+      <div><button type="button" class="retry-btn" data-retry>Retry</button></div></div>`;
+
+    const networkP = loadNetwork().catch(() => null);
+    const blocksP = rpcGetOptional(`/blocks?limit=${PAGE_SIZE}`, FAST);
+    const txsP = rpcGetOptional(`/txs?limit=${PAGE_SIZE}`, FAST);
+    const validatorsP = rpcGetOptional("/validators", FAST);
+    const swapP = loadSwapConfig();
+
+    const [network, blocksData, txsData, validatorsData, swapConfig] =
+      await Promise.all([
+        networkP.then((network) => {
+          if (network && isCurrent(token)) {
+            const active = network.validators_active ?? "—";
+            const total = network.validators_total ?? "—";
+            const height = network.latest_height ?? network.height ?? "—";
+            const chainLabel = document.getElementById("chain-id-label");
+            if (chainLabel && network.chain_id) chainLabel.textContent = network.chain_id;
+            const moved = prevHeight !== null && Number(height) !== Number(prevHeight);
+            setHtml("home-stats", `
+              <div class="stat${moved ? " pulse" : ""}"><div class="value num">${esc(fmtInt(height))}</div><div class="label">Block height</div></div>
+              <div class="stat"><div class="value num">${esc(active)}<small>/ ${esc(total)}</small></div><div class="label">Active validators</div></div>
+              <div class="stat"><div class="value num">${esc(fmtZel(network, "total_stake_zel", "total_stake_base_units"))}<small>ZEL</small></div><div class="label">Total stake</div></div>
+              <div class="stat"><div class="value num"><img class="token-icon" src="icons/zel.svg" alt="" onerror="this.remove()">1,000,000,000<small>ZEL</small></div><div class="label">Total supply</div></div>
+              <div class="stat"><div class="value num">≥ 2/3<small>of stake</small></div><div class="label">Finality</div></div>`);
+            prevHeight = height;
+          }
+          return network;
+        }),
+        blocksP.then((data) => {
+          const blocks = Array.isArray(data) ? data : data?.blocks || null;
+          if (blocks) {
+            setHtml("home-blocks", blockTable(blocks.slice(0, 10),
+              { highlightNew: seenBlockHeights.size > 0 }));
+            if (blocks[0]) setHtml("home-latest-age",
+              `<span class="sep">·</span><span>latest block ${ageCell(blocks[0].timestamp_unix ?? blocks[0].timestamp)}</span>`);
+            blocks.forEach((b) => seenBlockHeights.add(Number(b.height)));
+          } else if (!seenBlockHeights.size) {
+            setHtml("home-blocks", sectionError("Blocks"));
+          }
+          return data;
+        }),
+        txsP.then((data) => {
+          const txs = data?.transactions || null;
+          if (txs) {
+            setHtml("home-txs", txs.length
+              ? txTable(txs.slice(0, 10), { highlightNew: seenTxIds.size > 0 })
+              : emptyState("No transactions yet.", "Claim from the faucet to create the first one."));
+            txs.forEach((t) => { if (t.tx_id) seenTxIds.add(t.tx_id); });
+          } else if (!seenTxIds.size) {
+            setHtml("home-txs", sectionError("Transactions"));
+          }
+          return data;
+        }),
+        validatorsP.then((data) => {
+          const validators = data?.validators || null;
+          if (validators) {
+            validatorCache = validators;
+            setHtml("home-validators", validatorsTable(validators));
+          } else if (!validatorCache) {
+            setHtml("home-validators", sectionError("Validators"));
+          }
+          return data;
+        }),
+        swapP.then((config) => {
+          setHtml("home-pools", tokensPoolsPanel(config));
+          return config;
+        }),
+      ]);
     if (!isCurrent(token)) return;
-    const validators = validatorsData?.validators || network.validators || [];
-    if (Array.isArray(validatorsData?.validators)) validatorCache = validators;
-    const active = network.validators_active
-      ?? validators.filter((v) => !v.jailed).length;
-    const totalValidators = network.validators_total ?? validators.length;
-    const blocks = Array.isArray(blocksData) ? blocksData : blocksData?.blocks || [];
-    const txs = txsData?.transactions || [];
-    const height = network.latest_height ?? network.height ?? blocks[0]?.height ?? "—";
-    const chainLabel = document.getElementById("chain-id-label");
-    if (chainLabel && network.chain_id) chainLabel.textContent = network.chain_id;
-
-    // Skip the re-render entirely when nothing visible changed; relative
-    // times keep ticking on their own.
-    const signature = [height, txs[0]?.tx_id ?? "", txs.length,
-      network.total_stake_base_units ?? "", active, totalValidators].join("|");
-    if (homeMounted && signature === homeSignature) return;
-    const heightMoved = prevHeight !== null && Number(height) !== Number(prevHeight);
-    const highlight = homeMounted;
-    homeSignature = signature;
-
-    app.innerHTML = `
-    <div class="stat-strip${homeMounted ? "" : " reveal"}" aria-label="Network statistics">
-      <div class="stat${heightMoved ? " pulse" : ""}"><div class="value num">${esc(fmtInt(height))}</div><div class="label">Block height</div></div>
-      <div class="stat"><div class="value num">${esc(active)}<small>/ ${esc(totalValidators)}</small></div><div class="label">Active validators</div></div>
-      <div class="stat"><div class="value num">${esc(fmtZel(network, "total_stake_zel", "total_stake_base_units"))}<small>ZEL</small></div><div class="label">Total stake</div></div>
-      <div class="stat"><div class="value num"><img class="token-icon" src="icons/zel.svg" alt="" onerror="this.remove()">1,000,000,000<small>ZEL</small></div><div class="label">Total supply</div></div>
-      <div class="stat"><div class="value num">≥ 2/3<small>of stake</small></div><div class="label">Finality</div></div>
-    </div>
-    <p class="live-line"><span class="live-dot" aria-hidden="true"></span>
-      <span>Live</span><span class="sep">·</span><span>updates every 5 seconds</span>
-      ${blocks[0] ? `<span class="sep">·</span><span>latest block ${ageCell(blocks[0].timestamp_unix ?? blocks[0].timestamp)}</span>` : ""}</p>
-    <div class="two-col">
-      <section class="card flush${homeMounted ? "" : " reveal reveal-1"}">
-        <div class="card-head"><h2>${ICONS.block}Latest blocks</h2>
-          <a class="view-all" href="#/blocks">View all <span class="arr">→</span></a></div>
-        ${blockTable(blocks.slice(0, 10), { highlightNew: highlight })}
-      </section>
-      <section class="card flush${homeMounted ? "" : " reveal reveal-2"}">
-        <div class="card-head"><h2>${ICONS.tx}Latest transactions</h2>
-          <a class="view-all" href="#/txs">View all <span class="arr">→</span></a></div>
-        ${txs.length ? txTable(txs.slice(0, 10), { highlightNew: highlight })
-          : emptyState("No transactions yet.", "Claim from the faucet to create the first one.")}
-      </section>
-    </div>
-    <section class="card flush${homeMounted ? "" : " reveal reveal-3"}" style="margin-top:18px">
-      <div class="card-head"><h2>${ICONS.validator}Validators</h2>
-        <a class="view-all" href="#/validators">View all <span class="arr">→</span></a></div>
-      ${validatorsTable(validators)}
-    </section>
-    ${tokensPoolsPanel(swapConfig)}`;
-
-    blocks.forEach((b) => seenBlockHeights.add(Number(b.height)));
-    txs.forEach((t) => { if (t.tx_id) seenTxIds.add(t.tx_id); });
-    prevHeight = height;
-    homeMounted = true;
-  } catch (err) {
-    if (isCurrent(token) && !homeMounted) {
-      app.innerHTML = errorCard("Failed to load network", err);
+    if (!network && !blocksData && !txsData && !validatorsData) {
+      homeMounted = false;
+      app.innerHTML = errorCard("Failed to load network",
+        new Error("Unable to connect to the network. Please try again shortly."));
     }
   } finally {
     homeInFlight = false;

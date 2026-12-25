@@ -548,6 +548,10 @@ fn handle_inner(
                     "contract": contract,
                     "is_validator": staking.is_validator,
                     "jailed": staking.jailed,
+                    "jail_reason": staking.jail_reason.map(|r| r.as_str()),
+                    "jailed_until_height": staking.jailed_until_height,
+                    "jail_permanent": staking.jail_permanent,
+                    "unjail_eligible": staking.unjail_eligible,
                     "pending_reward_base_units": staking.pending_reward.to_string(),
                     "pending_reward_zel": format_zel_amount(staking.pending_reward),
                 }),
@@ -702,6 +706,8 @@ fn handle_inner(
             Err(error) => state_error_response(error),
         },
         (Method::Get, ["validators"]) => {
+            let next_height = state.latest_height().unwrap_or(0) + 1;
+            let min_self_stake = state.params().min_validator_self_stake_base_units;
             let validators: Vec<serde_json::Value> = state
                 .validators()
                 .into_iter()
@@ -714,6 +720,11 @@ fn handle_inner(
                         "total_stake_zel": format_zel_amount(total_stake),
                         "pending_reward_base_units": validator.pending_reward.to_string(),
                         "jailed": validator.jailed,
+                        "jail_reason": validator.jail_reason.map(|r| r.as_str()),
+                        "jailed_until_height": validator.jailed_until_height,
+                        "jail_permanent": validator.jail_permanent(),
+                        "unjail_eligible": validator
+                            .unjail_eligible_at(next_height, min_self_stake),
                         "missed_blocks": validator.missed_blocks,
                         "slashed_total_base_units": validator.slashed_total.to_string(),
                     })
@@ -735,6 +746,12 @@ fn handle_inner(
                     "address": info.address,
                     "is_validator": info.is_validator,
                     "jailed": info.jailed,
+                    "jail_reason": info.jail_reason.map(|r| r.as_str()),
+                    "jailed_until_height": info.jailed_until_height,
+                    "jail_permanent": info.jail_permanent,
+                    "unjail_eligible": info.unjail_eligible,
+                    "min_validator_self_stake_base_units":
+                        info.min_validator_self_stake_base_units.to_string(),
                     "self_stake_base_units": info.self_stake.to_string(),
                     "total_stake_as_validator_base_units":
                         info.total_stake_as_validator.to_string(),

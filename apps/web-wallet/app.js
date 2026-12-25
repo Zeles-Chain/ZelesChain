@@ -237,6 +237,18 @@ const ERROR_TRANSLATIONS = [
   [/nonce tidak valid/i, "Invalid nonce. Please refresh and try again."],
   [/tanda tangan tidak valid/i, "Invalid signature."],
   [/validator tidak ditemukan/i, "Validator not found."],
+  [/di-jail permanen karena double-sign/,
+    "This validator is permanently jailed for double-signing and cannot be unjailed."],
+  [/masa jail validator \S+ belum selesai: unjail paling awal pada height (\d+), block ini (\d+)/,
+    "The jail period is not over yet: unjail is possible from block height $1 (current block $2)."],
+  [/self-stake validator .* di bawah minimum unjail/,
+    "Validator self-stake is below the minimum required to unjail."],
+  [/tidak sedang di-jail/, "This validator is not currently jailed."],
+  [/bukan validator/, "This address is not a validator."],
+  [/status transaksi (\S+) tidak pasti setelah timeout submit.*/s,
+    "The status of transaction $1 is uncertain after a submit timeout. Do not resubmit; check the transaction status first."],
+  [/cleanup allowance gagal: (.*)/s,
+    "The operation completed but allowance cleanup failed: $1"],
   [/(?:contract|kontrak) tidak ditemukan/i, "Contract not found."],
   [/^tidak dikenal$/, "Unknown error."],
 ];
@@ -452,6 +464,7 @@ function clearSensitiveState() {
     '<tr><td colspan="4"><span class="skeleton w60"></span><span class="skeleton w40"></span></td></tr>';
   $("my-staking").innerHTML =
     '<span class="skeleton w60"></span><span class="skeleton w40"></span>';
+  $("unjail-panel")?.classList.add("hidden");
   $("history-body").innerHTML =
     '<tr><td colspan="6"><span class="skeleton w80"></span><span class="skeleton w60"></span><span class="skeleton w40"></span></td></tr>';
   historyState = { loaded: 0, total: null };
@@ -1037,7 +1050,11 @@ async function loadValidators() {
         <td class="mono" title="${escapeHtml(v.address)}"><img class="token-icon" src="icons/validator.svg" alt="">${escapeHtml(shortAddr(v.address))}</td>
         <td>${escapeHtml(fmtZelField(v, "total_stake_zel", "total_stake_base_units"))} ZEL</td>
         <td>${v.jailed
-          ? '<span class="badge jailed">jailed</span>'
+          ? `<span class="badge jailed">jailed${v.jail_permanent
+              ? " · permanent"
+              : v.jailed_until_height
+                ? ` · until #${escapeHtml(String(v.jailed_until_height))}`
+                : ""}</span>`
           : '<span class="badge active">active</span>'}</td>
         <td><button type="button" class="secondary small" data-validator="${escapeHtml(v.address)}">Select</button></td>
       </tr>`).join("")
@@ -1087,12 +1104,56 @@ async function loadMyStaking() {
         </tr>`).join("")}</tbody></table></div>`;
     }
     $("my-staking").innerHTML = html;
+    updateUnjailPanel(info);
   } catch (err) {
     if (!loadCurrent("staking", token)) return;
     $("my-staking").innerHTML =
       `<p class="error">Failed to load staking positions: ${escapeHtml(errorMessage(err))}</p>`;
   }
 }
+function updateUnjailPanel(info) {
+  const panel = $("unjail-panel");
+  if (!panel) return;
+  const show = Boolean(info?.is_validator && info?.jailed);
+  panel.classList.toggle("hidden", !show);
+  if (!show) return;
+  const btn = $("btn-unjail");
+  if (info.jail_permanent) {
+    setText("unjail-text",
+      "Your validator is permanently jailed for double-signing and cannot rejoin the active set.");
+    btn.disabled = true;
+  } else if (info.unjail_eligible) {
+    setText("unjail-text",
+      "Your validator is jailed for downtime and the jail period is over. " +
+      "Unjail to rejoin the active set (the fee above applies).");
+    btn.disabled = false;
+  } else {
+    setText("unjail-text",
+      `Your validator is jailed for downtime. Unjail becomes available at block height ` +
+      `${info.jailed_until_height ?? "—"} once the minimum jail period ends and self-stake is sufficient.`);
+    btn.disabled = true;
+  }
+}
+$("btn-unjail")?.addEventListener("click", async () => {
+  const btn = $("btn-unjail");
+  btn.disabled = true;
+  setText("stake-result", "");
+  setText("stake-error", "");
+  try {
+    const fee = parseZelChecked($("stake-fee").value, "Fee");
+    await assertChainId();
+    const result = await client.unjail(session.wallet, { feeZelStr: fee.text });
+    ensureOutcomeSuccess(result, "Unjail");
+    $("stake-result").innerHTML = txSuccessHtml("Unjail", result);
+    refreshDashboard();
+    loadValidators();
+    loadMyStaking();
+    loadHistory();
+  } catch (err) {
+    setText("stake-error", `Unjail failed: ${errorMessage(err)}`);
+    loadMyStaking();
+  }
+});
 async function stakeAction(action) {
   const buttons = ["btn-delegate", "btn-undelegate", "btn-claim-reward"];
   setBusy(buttons, true);
@@ -1794,13 +1855,12 @@ $("btn-swap").addEventListener("click", async () => {
       if (!sdk.isValidAddress(inMeta.address || "")) {
         throw new Error(`${inSymbol} token is not configured on this network.`);
       }
-      setText("swap-result", `Approving the pool to pull ${inSymbol}…`);
-      ensureOutcomeSuccess(
-        await client.approveToken(session.wallet, inMeta.address, pool.amm, amountIn),
-        "Approve",
-      );
-      result = await client.swapPool(
-        session.wallet, pool.amm, aIn, amountIn, minOut, { deadlineHeight },
+      setText("swap-result", `Approving the pool to pull exactly ${inSymbol}…`);
+      // Exact-amount approve; any residual allowance is reset to 0
+      // afterwards, including when the swap itself fails.
+      result = await client.swapPoolWithAllowance(
+        session.wallet, pool.amm, aIn, amountIn, minOut,
+        { deadlineHeight, tokenInAddress: inMeta.address },
       );
     }
     ensureOutcomeSuccess(result, "Swap");
@@ -1873,33 +1933,28 @@ $("btn-add-liquidity").addEventListener("click", async () => {
     }
     const minLp = (estimatedLp * (10000n - bps)) / 10000n;
     await assertChainId();
-    setText("liq-result", "Approving the pool to pull tokens…");
-    if (!baseMeta.native) {
-      if (!sdk.isValidAddress(baseMeta.address || "")) {
-        throw new Error(`${pool.base} token is not configured on this network.`);
-      }
-      ensureOutcomeSuccess(
-        await client.approveToken(session.wallet, baseMeta.address, pool.amm, aIn),
-        `Approve ${pool.base}`,
-      );
-    }
+    setText("liq-result", "Approving the pool to pull exactly the tokens added…");
     if (!sdk.isValidAddress(quoteMeta.address || "")) {
       throw new Error(`${pool.quote} token is not configured on this network.`);
     }
-    ensureOutcomeSuccess(
-      await client.approveToken(session.wallet, quoteMeta.address, pool.amm, bIn),
-      `Approve ${pool.quote}`,
-    );
+    // Exact-amount approvals; residual allowance is reset to 0 afterwards,
+    // including when adding liquidity fails.
     const result = ensureOutcomeSuccess(
       baseMeta.native
-        ? await client.addLiquidity(
-            session.wallet, pool.amm, aText, bIn, minLp,
+        ? await client.addLiquidityWithAllowance(
+            session.wallet, pool.amm, quoteMeta.address, aText, bIn, minLp,
             { deadlineHeight: await swapDeadline() },
           )
-        : await client.addLiquidityTokens(
-            session.wallet, pool.amm, aIn, bIn, minLp,
-            { deadlineHeight: await swapDeadline() },
-          ),
+        : await (async () => {
+            if (!sdk.isValidAddress(baseMeta.address || "")) {
+              throw new Error(`${pool.base} token is not configured on this network.`);
+            }
+            return client.addLiquidityTokensWithAllowance(
+              session.wallet, pool.amm, baseMeta.address, quoteMeta.address,
+              aIn, bIn, minLp,
+              { deadlineHeight: await swapDeadline() },
+            );
+          })(),
       "Add liquidity",
     );
     $("liq-result").innerHTML = txSuccessHtml("Liquidity added", result);
@@ -1955,6 +2010,7 @@ const KIND_LABELS = {
   delegate: "Delegate",
   undelegate: "Undelegate",
   claim_reward: "Claim reward",
+  unjail: "Unjail",
   deploy_contract: "Deploy contract",
   call_contract: "Call contract",
 };

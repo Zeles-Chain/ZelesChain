@@ -338,3 +338,43 @@ footer{margin-top:8px}
   .card,.stat-strip{border-radius:22px}
   .search-band{padding:36px 0 24px}
 }
+
+/* ---------- professional app scale ---------- */
+body{font-size:14.5px}
+header.top{top:10px;margin:10px clamp(10px,2.5vw,28px) 0}
+.top-inner{max-width:1120px;height:56px;padding:0 20px;gap:12px}
+header.top img.logo{width:132px;height:26px;max-width:none;object-fit:cover;object-position:50% 38%;background:#000;border:none;border-radius:6px;padding:0}
+header.top .app-title{font-size:14px}
+header.top .app-nav{font-size:13.5px}
+header.top .app-nav a{padding:7px 12px}
+header.top .theme-btn{width:34px;height:34px}
+main{max-width:1120px;padding:10px clamp(16px,3vw,28px) 64px}
+h1{font-size:30px}
+.search-band{padding:36px 0 24px}
+.search-band .sub{font-size:15px;margin-bottom:20px}
+.search-row{border-radius:16px}
+.search-row input{padding:9px 8px;font-size:14px}
+.search-row button{padding:10px 20px;border-radius:12px;font-size:14px}
+.card,.stat-strip{border-radius:20px}
+.card{padding:22px;margin-bottom:16px}
+.card.flush>.card-head{padding:18px 22px 14px}
+.stat{padding:16px 20px}
+.stat .value{font-size:20px}
+table{font-size:13.5px}
+th,td{padding:11px 14px}
+.card.flush th:first-child,.card.flush td:first-child{padding-left:22px}
+.card.flush th:last-child,.card.flush td:last-child{padding-right:22px}
+.balance-line{font-size:36px}
+.page-head{margin:28px 0 18px}
+.token-cell{padding:16px 22px}
+.foot{max-width:1120px;padding:22px clamp(16px,3vw,28px)}
+@media (max-width:760px){
+  header.top{top:8px;margin:8px 8px 0;border-radius:24px}
+  .top-inner{height:52px;padding:0 14px}
+  header.top img.logo{width:112px;height:22px}
+  main{padding:6px 12px 52px}
+  .search-band{padding:26px 0 20px}
+  h1{font-size:25px}
+  .card{padding:18px 16px;border-radius:18px}
+  .balance-line{font-size:30px}
+}

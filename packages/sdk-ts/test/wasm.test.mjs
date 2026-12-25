@@ -171,6 +171,7 @@ test("client transfer signs locally, retries nonce, waits final", { skip }, asyn
   const recipient = walletFromSeedHex("09".repeat(32)); // TEST ONLY
   const submitted = [];
   let submitAttempts = 0;
+  let acceptedTxId = null;
   const fetchImpl = async (url, init) => {
     const path = url.replace("http://node.test", "");
     const reply = (status, body) => ({
@@ -191,9 +192,13 @@ test("client transfer signs locally, retries nonce, waits final", { skip }, asyn
       if (submitAttempts === 1) {
         return reply(400, { error: "nonce tidak cocok: diharapkan 5" });
       }
-      return reply(202, { tx_id: txId(tx), status: "pending" });
+      acceptedTxId = txId(tx);
+      return reply(202, { tx_id: acceptedTxId, status: "pending" });
     }
     if (path.startsWith("/tx/")) {
+      if (path.slice(4) !== acceptedTxId) {
+        return reply(404, { error: "transaksi tidak ditemukan" });
+      }
       return reply(200, {
         tx_id: path.slice(4),
         height: 9,
@@ -221,4 +226,179 @@ test("client transfer signs locally, retries nonce, waits final", { skip }, asyn
     block_hash: "beef",
     outcome: null,
   });
+});
+
+// --- Timeout submit ambigu & allowance residual ---
+
+function ambiguousFetchMock(sender, behavior) {
+  const state = { posts: [], balanceCalls: 0, accepted: false };
+  const fetchImpl = async (url, init) => {
+    const path = url.replace("http://node.test", "");
+    const reply = (status, body) => ({
+      ok: status >= 200 && status < 300,
+      status,
+      text: async () => JSON.stringify(body),
+    });
+    if (path === "/health") {
+      return reply(200, { status: "ok", chain_id: DRAFT_TESTNET_CHAIN_ID });
+    }
+    if (path === `/balance/${sender.address}`) {
+      state.balanceCalls += 1;
+      return reply(200, { address: sender.address, nonce: 4 });
+    }
+    if (path === "/tx" && init.method === "POST") {
+      state.posts.push(init.body);
+      return behavior.onPost(state, reply);
+    }
+    if (path.startsWith("/tx/")) {
+      if (behavior.isFinal(state)) {
+        return reply(200, {
+          tx_id: path.slice(4),
+          height: 11,
+          block_hash: "beef",
+          tx: JSON.parse(state.posts[0]),
+          outcome: null,
+        });
+      }
+      return reply(404, { error: "transaksi tidak ditemukan" });
+    }
+    return reply(404, { error: `endpoint tidak ditemukan: ${path}` });
+  };
+  return { state, fetchImpl };
+}
+
+const fastClient = (fetchImpl) =>
+  new ZelesClient("http://node.test", {
+    fetch: fetchImpl,
+    submitConfirmTimeoutMs: 40,
+    waitFinalTimeoutMs: 200,
+    pollIntervalMs: 5,
+  });
+
+test("ambiguous submit timeout: status checked, no resubmit when final", { skip }, async () => {
+  await initWasm();
+  const sender = walletFromSeedHex(TEST_ONLY_SEED_HEX);
+  const recipient = walletFromSeedHex("09".repeat(32)); // TEST ONLY
+  const { state, fetchImpl } = ambiguousFetchMock(sender, {
+    // Respons submit hilang (timeout) padahal tx diterima & final.
+    onPost: () => { throw new Error("The operation was aborted due to timeout"); },
+    isFinal: () => true,
+  });
+  const result = await fastClient(fetchImpl).transfer(sender, recipient.address, "1");
+  assert.equal(result.status, "final");
+  assert.equal(result.height, 11);
+  assert.equal(state.posts.length, 1, "tidak ada kiriman kedua");
+  assert.equal(state.balanceCalls, 1, "nonce tidak diambil ulang");
+});
+
+test("ambiguous submit timeout: identical tx resubmitted, never rebuilt", { skip }, async () => {
+  await initWasm();
+  const sender = walletFromSeedHex(TEST_ONLY_SEED_HEX);
+  const recipient = walletFromSeedHex("09".repeat(32)); // TEST ONLY
+  const { state, fetchImpl } = ambiguousFetchMock(sender, {
+    onPost: (st, reply) => {
+      if (st.posts.length === 1) throw new Error("network timeout");
+      st.accepted = true;
+      return reply(202, { tx_id: txId(JSON.parse(st.posts[0])), status: "pending" });
+    },
+    isFinal: (st) => st.accepted,
+  });
+  const result = await fastClient(fetchImpl).transfer(sender, recipient.address, "1");
+  assert.equal(result.status, "final");
+  assert.equal(state.posts.length, 2);
+  assert.equal(state.posts[0], state.posts[1], "kiriman kedua identik persis (tx_id/nonce sama)");
+  assert.equal(state.balanceCalls, 1, "tidak membangun ulang dengan nonce baru");
+});
+
+test("ambiguous submit never confirmed: error carries tx_id, no nonce rebuild", { skip }, async () => {
+  await initWasm();
+  const sender = walletFromSeedHex(TEST_ONLY_SEED_HEX);
+  const recipient = walletFromSeedHex("09".repeat(32)); // TEST ONLY
+  const { state, fetchImpl } = ambiguousFetchMock(sender, {
+    onPost: () => { throw new Error("network timeout"); },
+    isFinal: () => false,
+  });
+  await assert.rejects(
+    () => fastClient(fetchImpl).transfer(sender, recipient.address, "1"),
+    (error) => {
+      assert.equal(error.ambiguous, true);
+      assert.equal(error.tx_id, txId(JSON.parse(state.posts[0])));
+      assert.match(error.message, /tidak pasti/);
+      return true;
+    },
+  );
+  assert.equal(state.posts.length, 2, "hanya kiriman asli + identik");
+  assert.equal(state.posts[0], state.posts[1]);
+  assert.equal(state.balanceCalls, 1);
+});
+
+test("unjail signs kind unjail to self with zero amount", { skip }, async () => {
+  await initWasm();
+  const validator = walletFromSeedHex(TEST_ONLY_SEED_HEX);
+  const { state, fetchImpl } = ambiguousFetchMock(validator, {
+    onPost: (st, reply) => {
+      st.accepted = true;
+      return reply(202, { tx_id: txId(JSON.parse(st.posts[0])), status: "pending" });
+    },
+    isFinal: (st) => st.accepted,
+  });
+  const result = await fastClient(fetchImpl).unjail(validator);
+  assert.equal(result.status, "final");
+  const tx = JSON.parse(state.posts[0]);
+  assert.equal(tx.kind, "unjail");
+  assert.equal(tx.from, validator.address);
+  assert.equal(tx.to, validator.address);
+  assert.equal(tx.amount, "0");
+});
+
+test("withExactAllowance resets residual allowance when operation fails", { skip }, async () => {
+  await initWasm();
+  const wallet = walletFromSeedHex(TEST_ONLY_SEED_HEX);
+  const client = new ZelesClient("http://node.test", {
+    fetch: async () => { throw new Error("fetch tidak boleh dipakai di test ini"); },
+  });
+  const calls = [];
+  client.approveToken = async (_w, token, spender, amount) => {
+    calls.push(["approve", token, spender, String(amount)]);
+    return { tx_id: "a", status: "final", outcome: { status: "success" } };
+  };
+  client.tokenAllowance = async () => 500n; // sisa penuh: swap gagal menarik
+  client.resetAllowance = async (_w, token, spender) => {
+    calls.push(["reset", token, spender]);
+    return { tx_id: "b", status: "final", outcome: { status: "success" } };
+  };
+  await assert.rejects(
+    () =>
+      client.withExactAllowance(
+        wallet,
+        [{ token: "zel-token", spender: "zel-pool", amountBaseUnits: 500n }],
+        async () => { throw new Error("swap gagal: slippage"); },
+      ),
+    /swap gagal: slippage/,
+  );
+  assert.deepEqual(calls, [
+    ["approve", "zel-token", "zel-pool", "500"],
+    ["reset", "zel-token", "zel-pool"],
+  ]);
+});
+
+test("withExactAllowance leaves zero residual untouched on success", { skip }, async () => {
+  await initWasm();
+  const wallet = walletFromSeedHex(TEST_ONLY_SEED_HEX);
+  const client = new ZelesClient("http://node.test", {
+    fetch: async () => { throw new Error("fetch tidak boleh dipakai di test ini"); },
+  });
+  let resets = 0;
+  client.approveToken = async () => ({
+    tx_id: "a", status: "final", outcome: { status: "success" },
+  });
+  client.tokenAllowance = async () => 0n; // pool menarik persis amount
+  client.resetAllowance = async () => { resets += 1; };
+  const result = await client.withExactAllowance(
+    wallet,
+    [{ token: "zel-token", spender: "zel-pool", amountBaseUnits: 500n }],
+    async () => ({ tx_id: "swap", status: "final", outcome: { status: "success" } }),
+  );
+  assert.equal(result.tx_id, "swap");
+  assert.equal(resets, 0);
 });

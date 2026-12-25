@@ -495,3 +495,73 @@ html[data-theme="dark"] .slippage-presets button.active{background:var(--accent-
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;
     transition-duration:.01ms!important;scroll-behavior:auto!important}
 }
+
+/* ---------- professional app scale ---------- */
+body{font-size:14.5px;line-height:1.55}
+header.top{top:10px;min-height:58px;margin:10px clamp(10px,2.5vw,28px) 0;padding:6px 10px 6px 16px;gap:12px}
+header.top img.logo{width:132px;height:26px;max-width:none;object-fit:cover;object-position:50% 38%;background:#000;border:none;border-radius:6px;padding:0}
+header.top .app-title{font-size:14px}
+header.top .app-nav{font-size:13.5px}
+header.top .app-nav a{padding:7px 12px}
+header.top .theme-btn{width:34px;height:34px;margin-left:4px}
+main{max-width:1120px;padding:28px clamp(16px,3vw,28px) 64px}
+.card{border-radius:20px;padding:26px;margin-bottom:16px}
+.sub-panel{border-radius:16px;padding:20px;margin-top:16px}
+h1{font-size:30px;margin-bottom:10px}
+h2{font-size:20px;margin-bottom:8px}
+h3{font-size:15px;margin:22px 0 6px}
+.lede{font-size:15px;line-height:1.6}
+.eyebrow{margin-bottom:8px}
+.panel-head{margin-bottom:16px}
+.auth-shell{max-width:980px;margin:8px auto 0;gap:16px}
+.auth-aside{border-radius:20px;padding:28px}
+.auth-aside h2{font-size:26px;line-height:1.15;margin-bottom:10px}
+.auth-aside .aside-lede{font-size:14px;line-height:1.6}
+.auth-points{padding-top:18px}
+.auth-points li{padding:9px 0;font-size:13.5px}
+.auth-main h1{font-size:28px}
+.auth-actions{gap:10px;margin-top:20px}
+.auth-actions button{padding:13px 22px;font-size:15px}
+.seed-grid{grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:7px;margin:14px 0}
+.seed-grid .word{padding:8px 10px;font-size:13px;border-radius:10px}
+label{margin:16px 0 6px}
+input,textarea,select{padding:11px 14px;font-size:15px;border-radius:12px}
+button,.btn{padding:11px 22px;font-size:14px;margin:16px 8px 0 0}
+.btn-row button{margin-top:16px}
+table{font-size:13.5px}
+th,td{padding:11px 14px}
+.balance-panel{border-radius:20px;padding:28px}
+.balance-big{font-size:44px}
+.quick-actions{margin-top:18px}
+.quick-actions button{padding:13px 6px 11px;border-radius:16px;font-size:13px}
+.quick-actions .quick-icon{width:36px;height:36px}
+.token-row{padding:11px 8px;gap:12px}
+.token-row .token-icon{width:34px;height:34px}
+nav.tabs{top:76px;margin-bottom:16px}
+nav.tabs button{padding:9px 16px;font-size:13.5px}
+.swap-side{border-radius:16px;padding:18px}
+.swap-amount-input,.swap-receive-amount{font-size:30px;padding-top:10px}
+.token-chip{font-size:14.5px;padding:5px 14px 5px 6px}
+.token-chip .token-icon{width:26px;height:26px}
+.flip-btn{width:46px;height:46px}
+.swap-stage{grid-template-columns:minmax(0,1fr) 48px minmax(0,1fr)}
+.quote-box{border-radius:16px;padding:4px 18px;margin-top:16px}
+.quote-row{padding:10px 0;font-size:13.5px}
+.swap-cta #btn-swap{padding:14px 22px;font-size:15px}
+.foot{padding:22px clamp(16px,3vw,28px)}
+@media (max-width:720px){
+  header.top{top:8px;margin:8px 8px 0;border-radius:24px;padding:8px 10px;gap:8px}
+  header.top img.logo{width:112px;height:22px}
+  main{padding:18px 12px 52px}
+  .card{padding:20px 16px;border-radius:18px}
+  .auth-aside{padding:22px}
+  .auth-aside h2{font-size:23px}
+  .auth-main h1{font-size:24px}
+  h1{font-size:25px}
+  .balance-big{font-size:36px}
+  nav.tabs{top:118px}
+  .swap-stage{grid-template-columns:minmax(0,1fr)}
+  input,textarea,select{font-size:16px}
+}
+
+html,body{overflow-x:clip}

@@ -54,6 +54,13 @@ pub const DRAFT_FEE_REWARD_BPS: u64 = 8_000;
 pub const DRAFT_DOUBLE_SIGN_SLASH_BPS: u64 = 500;
 /// DRAFT: jumlah block berturut-turut yang dilewatkan proposer sebelum jail.
 pub const DRAFT_DOWNTIME_JAIL_THRESHOLD: u64 = 10;
+/// DRAFT: masa jail minimum validator downtime dalam block sebelum dapat
+/// mengirim transaksi unjail (300 block ≈ 10 menit pada target 2 detik/block).
+/// Jail double-sign bersifat permanen dan tidak memakai masa ini.
+pub const DRAFT_DOWNTIME_JAIL_MIN_BLOCKS: u64 = 300;
+/// DRAFT: self-stake minimum (base unit) agar validator dapat unjail dan
+/// masuk kembali ke active set: 1.000 ZEL.
+pub const DRAFT_MIN_VALIDATOR_SELF_STAKE_BASE_UNITS: u128 = 1_000 * 1_000_000_000;
 /// DRAFT: batas transaksi per block.
 pub const DRAFT_MAX_TXS_PER_BLOCK: usize = 250;
 /// DRAFT: batas ukuran kode WASM contract (512 KB).
@@ -291,6 +298,10 @@ pub enum TxKind {
     Delegate,
     Undelegate,
     ClaimReward,
+    /// Validator jailed (downtime) meminta masuk kembali ke active set.
+    /// `from == to == alamat validator`, `amount == 0`; hanya dapat
+    /// dikirim validator itu sendiri setelah masa jail minimum.
+    Unjail,
     DeployContract,
     CallContract,
 }
@@ -302,6 +313,7 @@ impl TxKind {
             TxKind::Delegate => "delegate",
             TxKind::Undelegate => "undelegate",
             TxKind::ClaimReward => "claim_reward",
+            TxKind::Unjail => "unjail",
             TxKind::DeployContract => "deploy_contract",
             TxKind::CallContract => "call_contract",
         }
@@ -540,6 +552,16 @@ pub struct ChainParams {
     pub double_sign_slash_bps: u64,
     #[serde(default = "default_downtime_jail_threshold")]
     pub downtime_jail_threshold: u64,
+    /// Masa jail minimum downtime (block) sebelum unjail. Default serde
+    /// agar genesis/snapshot lama tanpa field ini tetap terbaca.
+    #[serde(default = "default_downtime_jail_min_blocks")]
+    pub downtime_jail_min_blocks: u64,
+    /// Self-stake minimum (base unit) untuk unjail/masuk active set.
+    #[serde(
+        with = "u128_string",
+        default = "default_min_validator_self_stake_base_units"
+    )]
+    pub min_validator_self_stake_base_units: u128,
 }
 
 fn default_unbonding_secs() -> u64 {
@@ -554,6 +576,12 @@ fn default_double_sign_slash_bps() -> u64 {
 fn default_downtime_jail_threshold() -> u64 {
     DRAFT_DOWNTIME_JAIL_THRESHOLD
 }
+fn default_downtime_jail_min_blocks() -> u64 {
+    DRAFT_DOWNTIME_JAIL_MIN_BLOCKS
+}
+fn default_min_validator_self_stake_base_units() -> u128 {
+    DRAFT_MIN_VALIDATOR_SELF_STAKE_BASE_UNITS
+}
 
 impl Default for ChainParams {
     fn default() -> Self {
@@ -562,6 +590,8 @@ impl Default for ChainParams {
             fee_reward_bps: DRAFT_FEE_REWARD_BPS,
             double_sign_slash_bps: DRAFT_DOUBLE_SIGN_SLASH_BPS,
             downtime_jail_threshold: DRAFT_DOWNTIME_JAIL_THRESHOLD,
+            downtime_jail_min_blocks: DRAFT_DOWNTIME_JAIL_MIN_BLOCKS,
+            min_validator_self_stake_base_units: DRAFT_MIN_VALIDATOR_SELF_STAKE_BASE_UNITS,
         }
     }
 }
@@ -577,7 +607,33 @@ impl ChainParams {
         if self.downtime_jail_threshold == 0 {
             return Err("downtime_jail_threshold harus lebih dari 0".into());
         }
+        if self.downtime_jail_min_blocks == 0 {
+            return Err("downtime_jail_min_blocks harus lebih dari 0".into());
+        }
+        if self.min_validator_self_stake_base_units == 0 {
+            return Err("min_validator_self_stake_base_units harus lebih dari 0".into());
+        }
         Ok(())
+    }
+}
+
+/// Alasan validator di-jail.
+///
+/// `Downtime` dapat di-unjail setelah masa jail minimum; `DoubleSign`
+/// permanen (tidak ada jalur unjail di protokol).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JailReason {
+    Downtime,
+    DoubleSign,
+}
+
+impl JailReason {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            JailReason::Downtime => "downtime",
+            JailReason::DoubleSign => "double_sign",
+        }
     }
 }
 
@@ -593,10 +649,37 @@ pub struct Validator {
     pub pending_reward: u128,
     #[serde(default)]
     pub jailed: bool,
+    /// Alasan jail. `None` pada validator jailed berarti jail lama
+    /// (snapshot sebelum field ini ada, ketika jail hanya downtime yang
+    /// tercatat tanpa alasan): diperlakukan sebagai downtime yang masa
+    /// jailnya sudah lewat agar validator lama dapat pulih lewat unjail.
+    /// Jail double-sign baru selalu mencatat `DoubleSign` (permanen).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jail_reason: Option<JailReason>,
+    /// Height block paling awal transaksi unjail dapat masuk block
+    /// (jail downtime). `None` untuk jail permanen/jail lama.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jailed_until_height: Option<u64>,
     #[serde(default)]
     pub missed_blocks: u64,
     #[serde(with = "u128_string", default)]
     pub slashed_total: u128,
+}
+
+impl Validator {
+    /// Jail permanen (double-sign): tidak dapat di-unjail.
+    pub fn jail_permanent(&self) -> bool {
+        self.jailed && self.jail_reason == Some(JailReason::DoubleSign)
+    }
+
+    /// Apakah unjail dapat masuk block pada `height` dengan syarat
+    /// self-stake minimum `min_self_stake` (base unit).
+    pub fn unjail_eligible_at(&self, height: u64, min_self_stake: u128) -> bool {
+        self.jailed
+            && !self.jail_permanent()
+            && height >= self.jailed_until_height.unwrap_or(0)
+            && self.self_stake >= min_self_stake
+    }
 }
 
 /// Delegasi dari satu delegator ke satu validator.

@@ -600,6 +600,7 @@ const TX_KINDS = new Set([
   "delegate",
   "undelegate",
   "claim_reward",
+  "unjail",
   "deploy_contract",
   "call_contract",
 ]);
@@ -753,6 +754,30 @@ function encodeContractArgs(argsObj) {
 }
 
 /**
+ * Error RPC dengan penanda ambigu: `ambiguous === true` berarti status
+ * transaksi tidak pasti (timeout/transport setelah submit mungkin sudah
+ * diterima node) dan `tx_id` mengidentifikasi transaksi yang harus dicek
+ * statusnya sebelum mengirim ulang apa pun. Jangan retry operasi dengan
+ * nonce baru atas error ambigu (risiko double-submit/double-spend).
+ */
+function rpcError(message, { status = null, ambiguous = false, txId = null } = {}) {
+  const error = new Error(message);
+  error.status = status;
+  error.ambiguous = ambiguous;
+  if (txId) error.tx_id = txId;
+  return error;
+}
+
+function ensureContractSuccess(result, label) {
+  if (result?.outcome?.status === "failed") {
+    throw new Error(
+      `${label} gagal on-chain (tx_id ${result.tx_id}): ${result.outcome.error || "revert"}`,
+    );
+  }
+  return result;
+}
+
+/**
  * Klien RPC HTTP JSON ZELES. Metode baca jalan tanpa WASM; metode kirim
  * (transfer/staking/contract) menandatangani lokal lewat WASM sehingga
  * kunci tidak pernah meninggalkan perangkat.
@@ -769,7 +794,9 @@ function encodeContractArgs(argsObj) {
 export class ZelesClient {
   /**
    * @param {string} [baseUrl] default DRAFT_DEFAULT_RPC
-   * @param {{fetch?: Function, timeoutMs?: number}} [options]
+   * @param {{fetch?: Function, timeoutMs?: number,
+   *   submitConfirmTimeoutMs?: number, waitFinalTimeoutMs?: number,
+   *   pollIntervalMs?: number}} [options]
    */
   constructor(baseUrl = DRAFT_DEFAULT_RPC, options = {}) {
     if (typeof baseUrl !== "string" || baseUrl === "") {
@@ -778,6 +805,10 @@ export class ZelesClient {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
     this.fetchImpl = options.fetch ?? globalThis.fetch;
     this.timeoutMs = options.timeoutMs ?? 15_000;
+    // Jendela cek status tx setelah submit ambigu sebelum kiriman identik.
+    this.submitConfirmTimeoutMs = options.submitConfirmTimeoutMs ?? 10_000;
+    this.waitFinalTimeoutMs = options.waitFinalTimeoutMs ?? 60_000;
+    this.pollIntervalMs = options.pollIntervalMs ?? 300;
   }
 
   async request(method, path, body) {
@@ -793,9 +824,10 @@ export class ZelesClient {
       }
       response = await this.fetchImpl(`${this.baseUrl}${path}`, init);
     } catch (error) {
-      throw new Error(
-        `gagal terhubung ke RPC ${this.baseUrl}: ${error.message}`,
-      );
+      // Timeout/transport: request mungkin sudah sampai ke node.
+      throw rpcError(`gagal terhubung ke RPC ${this.baseUrl}: ${error.message}`, {
+        ambiguous: true,
+      });
     }
     let value = null;
     const text = await response.text();
@@ -803,7 +835,9 @@ export class ZelesClient {
       try {
         value = JSON.parse(text);
       } catch {
-        throw new Error(`respons RPC bukan JSON: ${text.slice(0, 200)}`);
+        throw rpcError(`respons RPC bukan JSON: ${text.slice(0, 200)}`, {
+          ambiguous: true,
+        });
       }
     }
     if (!response.ok) {
@@ -811,7 +845,12 @@ export class ZelesClient {
         value && typeof value.error === "string"
           ? value.error
           : `RPC error ${response.status}`;
-      throw new Error(message);
+      // 5xx dapat terjadi setelah node menerima transaksi (ambigu);
+      // 4xx adalah penolakan definitif sebelum diterima.
+      throw rpcError(message, {
+        status: response.status,
+        ambiguous: response.status >= 500,
+      });
     }
     return value;
   }
@@ -876,9 +915,24 @@ export class ZelesClient {
     return this.request("GET", `/tx/${encodeURIComponent(txIdValue)}`);
   }
 
-  /** POST /tx untuk transaksi yang sudah ditandatangani. */
-  submitTx(tx) {
-    return this.request("POST", "/tx", tx);
+  /**
+   * POST /tx untuk transaksi yang sudah ditandatangani.
+   * Error ambigu (timeout/transport) membawa `tx_id` dan `ambiguous: true`:
+   * cek status tx_id itu sebelum mengirim ulang apa pun.
+   */
+  async submitTx(tx) {
+    let id = null;
+    try {
+      id = txId(tx);
+    } catch {
+      // WASM belum dimuat: tx_id tidak dapat dihitung lokal.
+    }
+    try {
+      return await this.request("POST", "/tx", tx);
+    } catch (error) {
+      if (id && !error.tx_id) error.tx_id = id;
+      throw error;
+    }
   }
 
   /** GET /contract/{address} */
@@ -913,7 +967,10 @@ export class ZelesClient {
    * Mengembalikan `{tx_id, status:"final", height, block_hash, outcome}`.
    */
   async waitFinal(txIdValue, options = {}) {
-    const { timeoutMs = 60_000, intervalMs = 300 } = options ?? {};
+    const {
+      timeoutMs = this.waitFinalTimeoutMs,
+      intervalMs = this.pollIntervalMs,
+    } = options ?? {};
     const deadline = Date.now() + timeoutMs;
     let lastError = null;
     for (;;) {
@@ -930,8 +987,10 @@ export class ZelesClient {
         lastError = error;
       }
       if (Date.now() >= deadline) {
-        throw new Error(
-          `transaksi ${txIdValue} belum final sebelum timeout: ${lastError?.message ?? "tidak dikenal"}`,
+        throw rpcError(
+          `transaksi ${txIdValue} belum final sebelum timeout: ${lastError?.message ?? "tidak dikenal"}; ` +
+            `statusnya tidak pasti, cek GET /tx/${txIdValue} sebelum mengirim ulang apa pun`,
+          { ambiguous: true, txId: txIdValue },
         );
       }
       await sleep(intervalMs);
@@ -940,7 +999,14 @@ export class ZelesClient {
 
   /**
    * Jalur kirim bersama: chain_id + nonce segar per percobaan, retry
-   * nonce sampai dua kali, tunggu final.
+   * hanya untuk penolakan nonce definitif, tunggu final.
+   *
+   * Timeout submit yang ambigu TIDAK pernah di-retry sebagai operasi
+   * baru: tx_id dihitung lokal sebelum submit, statusnya dicek
+   * (`GET /tx/{tx_id}`), dan bila belum final transaksi yang sama persis
+   * dikirim ulang sekali (mempool node mendedup tx_id identik dan
+   * menolak tx yang sudah final, jadi tidak dapat double-submit).
+   * Bila tetap tidak pasti, error ambigu membawa tx_id.
    */
   async send(wallet, makeParams) {
     requireWasm();
@@ -953,11 +1019,21 @@ export class ZelesClient {
         nonce: account.nonce,
         ...makeParams(),
       });
+      const id = txId(tx);
       let submitted;
       try {
         submitted = await this.submitTx(tx);
       } catch (error) {
+        if (error.ambiguous) {
+          return this.recoverAmbiguousSubmit(tx, id, error);
+        }
         if (attempt < 2 && /nonce/i.test(error.message)) {
+          // Penolakan definitif: pastikan tx ini memang belum final
+          // sebelum memakai nonce segar untuk percobaan berikutnya.
+          const existing = await this.tx(id).catch(() => null);
+          if (existing && existing.status !== "pending") {
+            return normalizeSubmitResult({ ...existing, status: "final" }, id);
+          }
           lastNonceError = error;
           await sleep(500);
           continue;
@@ -970,6 +1046,39 @@ export class ZelesClient {
       return normalizeSubmitResult(submitted, submitted?.tx_id);
     }
     throw lastNonceError ?? new Error("gagal mengirim transaksi");
+  }
+
+  /** Pemulihan submit ambigu: cek status tx_id, lalu kiriman identik. */
+  async recoverAmbiguousSubmit(tx, id, cause) {
+    try {
+      return await this.waitFinal(id, { timeoutMs: this.submitConfirmTimeoutMs });
+    } catch {
+      // Belum final/terkonfirmasi: lanjut ke kiriman identik.
+    }
+    try {
+      const submitted = await this.submitTx(tx);
+      if (submitted?.status === "pending") {
+        return this.waitFinal(submitted.tx_id);
+      }
+      return normalizeSubmitResult(submitted, submitted?.tx_id);
+    } catch (error) {
+      // Kiriman identik ditolak definitif (mis. sudah final/nonce lewat)
+      // atau gagal ambigu lagi: cek status tx_id sekali lagi.
+      try {
+        return await this.waitFinal(id, {
+          timeoutMs: error.ambiguous
+            ? this.waitFinalTimeoutMs
+            : this.submitConfirmTimeoutMs,
+        });
+      } catch {
+        throw rpcError(
+          `status transaksi ${id} tidak pasti setelah timeout submit (${cause.message}); ` +
+            `kiriman identik juga tidak terkonfirmasi (${error.message}). ` +
+            `Jangan kirim ulang operasi dengan nonce baru; cek GET /tx/${id} terlebih dahulu`,
+          { ambiguous: true, txId: id },
+        );
+      }
+    }
   }
 
   /**
@@ -1026,6 +1135,21 @@ export class ZelesClient {
     return this.send(wallet, () => ({
       kind: "claim_reward",
       to: validator,
+      amountBaseUnits: 0n,
+      feeBaseUnits,
+    }));
+  }
+
+  /**
+   * Unjail validator sendiri setelah masa jail downtime selesai.
+   * Hanya validator jailed itu sendiri; jail double-sign permanen.
+   */
+  unjail(wallet, options = {}) {
+    const { feeZelStr = DRAFT_DEFAULT_FEE_ZEL } = options ?? {};
+    const feeBaseUnits = parseZelAmount(feeZelStr);
+    return this.send(wallet, () => ({
+      kind: "unjail",
+      to: wallet.address,
       amountBaseUnits: 0n,
       feeBaseUnits,
     }));
@@ -1112,7 +1236,12 @@ export class ZelesClient {
     return this.viewContract(token, "balance_of", { address });
   }
 
-  /** Approve spender (mis. pool AMM) menarik token ZRC-20. */
+  /**
+   * Approve spender (mis. pool AMM) menarik token ZRC-20 sebesar persis
+   * amountBaseUnits (menimpa allowance lama). Bila operasi sesudah
+   * approve gagal, allowance tetap ada: pakai withExactAllowance /
+   * varian *WithAllowance agar sisa otomatis di-reset ke 0.
+   */
   approveToken(wallet, token, spender, amountBaseUnits, options = {}) {
     return this.callContract(
       wallet,
@@ -1121,6 +1250,75 @@ export class ZelesClient {
       { spender, amount: String(amountBaseUnits) },
       { gasLimit: 2_000_000, ...options },
     );
+  }
+
+  /** Allowance ZRC-20 saat ini (bigint base unit) owner→spender. */
+  async tokenAllowance(token, owner, spender) {
+    const result = await this.viewContract(token, "allowance", { owner, spender });
+    const allowance = result?.return_json?.allowance;
+    if (typeof allowance !== "string" || !/^[0-9]+$/.test(allowance)) {
+      throw new Error("respons allowance token tidak valid");
+    }
+    return BigInt(allowance);
+  }
+
+  /** Reset allowance spender ke 0 agar tidak ada sisa yang dapat ditarik. */
+  resetAllowance(wallet, token, spender, options = {}) {
+    return this.approveToken(wallet, token, spender, 0n, options);
+  }
+
+  /**
+   * Jalankan operasi dengan allowance persis kebutuhan + jaminan tidak
+   * ada sisa allowance berbahaya sesudahnya:
+   * approve persis tiap {token, spender, amountBaseUnits}, jalankan
+   * execute(), lalu apa pun hasilnya allowance dicek dan sisa > 0
+   * di-reset ke 0. Menutup kasus swap gagal setelah approve berhasil.
+   * Bila reset gagal padahal operasi sukses, error menyebut tx_id.
+   */
+  async withExactAllowance(wallet, approvals, execute, options = {}) {
+    const approved = [];
+    let outcome;
+    let failure = null;
+    try {
+      for (const { token, spender, amountBaseUnits } of approvals) {
+        ensureContractSuccess(
+          await this.approveToken(wallet, token, spender, amountBaseUnits, options),
+          "Approve",
+        );
+        approved.push({ token, spender });
+      }
+      outcome = ensureContractSuccess(await execute(), "Operasi");
+    } catch (error) {
+      failure = error;
+    }
+    const cleanupErrors = [];
+    for (const { token, spender } of approved) {
+      try {
+        const residual = await this.tokenAllowance(token, wallet.address, spender);
+        if (residual > 0n) {
+          ensureContractSuccess(
+            await this.resetAllowance(wallet, token, spender, options),
+            "Reset allowance",
+          );
+        }
+      } catch (error) {
+        cleanupErrors.push(
+          `sisa allowance untuk spender ${spender} gagal di-reset: ${error.message}`,
+        );
+      }
+    }
+    if (cleanupErrors.length) {
+      const cleanup = cleanupErrors.join("; ");
+      if (!failure) {
+        throw new Error(
+          `operasi final (tx_id ${outcome.tx_id}) tetapi cleanup allowance gagal: ${cleanup}. ` +
+            "Reset allowance manual ke 0 sebelum memakai spender ini lagi",
+        );
+      }
+      throw new Error(`${failure.message}; cleanup allowance juga gagal: ${cleanup}`);
+    }
+    if (failure) throw failure;
+    return outcome;
   }
 
   /** Swap ZEL menjadi token pool. minOutBaseUnits = proteksi slippage. */
@@ -1228,6 +1426,54 @@ export class ZelesClient {
         deadline_height: deadlineHeight,
       },
       { gasLimit: 5_000_000, ...rest },
+    );
+  }
+
+  /** Swap token→ZEL dengan approve persis + reset sisa allowance. */
+  swapTokenForZelWithAllowance(wallet, amm, token, tokenInBaseUnits, minOutBaseUnits, options = {}) {
+    return this.withExactAllowance(
+      wallet,
+      [{ token, spender: amm, amountBaseUnits: tokenInBaseUnits }],
+      () => this.swapTokenForZel(wallet, amm, tokenInBaseUnits, minOutBaseUnits, options),
+    );
+  }
+
+  /**
+   * Swap pool generik dengan approve persis + reset sisa allowance.
+   * options.tokenInAddress: alamat token sisi masuk; kosongkan bila sisi
+   * masuk native ZEL (options.attachedZelStr).
+   */
+  swapPoolWithAllowance(wallet, amm, aIn, amountBaseUnits, minOutBaseUnits, options = {}) {
+    const { tokenInAddress, ...rest } = options ?? {};
+    const approvals = tokenInAddress
+      ? [{ token: tokenInAddress, spender: amm, amountBaseUnits }]
+      : [];
+    return this.withExactAllowance(wallet, approvals, () =>
+      this.swapPool(wallet, amm, aIn, amountBaseUnits, minOutBaseUnits, rest),
+    );
+  }
+
+  /** Tambah likuiditas ZEL+token dengan approve persis + reset sisa. */
+  addLiquidityWithAllowance(wallet, amm, token, zelInStr, tokenInBaseUnits, minLpBaseUnits, options = {}) {
+    return this.withExactAllowance(
+      wallet,
+      [{ token, spender: amm, amountBaseUnits: tokenInBaseUnits }],
+      () => this.addLiquidity(wallet, amm, zelInStr, tokenInBaseUnits, minLpBaseUnits, options),
+    );
+  }
+
+  /** Tambah likuiditas token-token: approve persis kedua token + reset sisa. */
+  addLiquidityTokensWithAllowance(wallet, amm, tokenA, tokenB, amountABaseUnits, amountBBaseUnits, minLpBaseUnits, options = {}) {
+    return this.withExactAllowance(
+      wallet,
+      [
+        { token: tokenA, spender: amm, amountBaseUnits: amountABaseUnits },
+        { token: tokenB, spender: amm, amountBaseUnits: amountBBaseUnits },
+      ],
+      () =>
+        this.addLiquidityTokens(
+          wallet, amm, amountABaseUnits, amountBBaseUnits, minLpBaseUnits, options,
+        ),
     );
   }
 
