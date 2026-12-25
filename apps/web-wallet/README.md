@@ -15,7 +15,7 @@ di `/assets/zeles-logo.png`, karena `app.js` mengimpor SDK dari
 
 Konfigurasi runtime (query mengalahkan localStorage mengalahkan default):
 
-| Pengaturan | Query | localStorage | Default |
+| Settings | Query | localStorage | Default |
 | --- | --- | --- | --- |
 | RPC node | `?rpc=` | `zeles.rpcUrl` | `DRAFT_DEFAULT_RPC` dari SDK |
 | Explorer | `?explorer=` | `zeles.explorerUrl` | `../explorer/` |
@@ -30,19 +30,19 @@ Konfigurasi runtime (query mengalahkan localStorage mengalahkan default):
   indeks akun.
 - Dashboard: status RPC (chain_id, height), alamat + salin + QR code lokal
   (`qr.js`, byte mode EC M, tanpa library), saldo, nonce, auto-refresh 5 detik.
-- Kirim ZEL dengan validasi checksum alamat langsung, fee yang bisa diubah
+- Send ZEL dengan validasi checksum alamat langsung, fee yang bisa diubah
   (default dari SDK), layar konfirmasi sebelum tanda tangan, link explorer.
-- Terima: alamat + QR + klaim faucet (`POST {faucet}/api/claim`).
+- Receive: alamat + QR + klaim faucet (`POST {faucet}/api/claim`).
 - Staking: daftar validator, delegate/undelegate/claim reward, posisi saya
   (delegasi, pending reward, unbonding).
 - Swap: tukar ZEL ⇄ ZUSD di pool AMM (estimasi, harga, price impact,
   toleransi slippage), tambah/tarik likuiditas, saldo ZEL/ZUSD/LP.
   Alamat pool dan token dibaca dari `../swap-config.json` (di-seed
-  `scripts/devnet.sh`) dan dapat ditimpa di Pengaturan.
+  `scripts/devnet.sh`) dan dapat ditimpa di Settings.
 - Contract: view read-only, call dengan konfirmasi, deploy dari file `.wasm`
   dan menampilkan alamat contract hasil deploy.
-- Riwayat transaksi dari RPC dengan link explorer.
-- Pengaturan: URL RPC/explorer/faucet, ganti indeks akun (derive ulang dari
+- History transaksi dari RPC dengan link explorer.
+- Settings: URL RPC/explorer/faucet, ganti indeks akun (derive ulang dari
   seed tersimpan), ekspor seed phrase dengan password ulang.
 
 ## Keamanan
@@ -57,7 +57,7 @@ Konfigurasi runtime (query mengalahkan localStorage mengalahkan default):
   selama sesi terbuka.
 - Auto-lock setelah 5 menit tanpa aktivitas + tombol "Kunci sekarang".
   Mengunci membuang seed dari memori tab.
-- Hapus wallet dari perangkat wajib mengetik `HAPUS`.
+- Hapus wallet dari perangkat wajib mengetik `DELETE`.
 - Password yang lupa tidak bisa dipulihkan; pulihkan dari seed phrase.
 - Passphrase BIP39 mengubah seed menjadi wallet berbeda. Wallet tidak
   menampilkan passphrase saat ekspor — pengguna harus mengingatnya sendiri.

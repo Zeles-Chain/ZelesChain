@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ZELES Faucet — Testnet</title>
-<meta name="description" content="ZELES Faucet: dapatkan ZEL Testnet untuk wallet, staking, dan smart contract.">
+<meta name="description" content="ZELES Faucet: get Testnet ZEL for your wallet, staking, and smart contracts.">
 <style>
   :root { --orange: #ff6b00; --bg: #000; --surface: #111; --border: #2c2c2c;
           --text: #f5f5f5; --muted: #b8b8b8; --danger: #ff5252; --ok: #4caf7d; }
@@ -54,7 +54,7 @@
     <div><span class="logo">ZELES</span> <strong>Faucet</strong> <span class="net-badge">ZELES Testnet</span></div>
     <div class="tagline">Post-Quantum. Proof-of-Stake. Built to Last.</div>
   </div>
-  <nav class="app-nav" aria-label="Navigasi ZELES">
+  <nav class="app-nav" aria-label="ZELES navigation">
     <a id="nav-wallet" href="../wallet/">Wallet</a>
     <a href="./" aria-current="page">Faucet</a>
     <a id="nav-explorer" href="../explorer/">Explorer</a>
@@ -63,34 +63,34 @@
 <main>
 
   <section class="card">
-    <h1 style="margin-top:0">Faucet Testnet</h1>
-    <p>Dapatkan ZEL Testnet untuk wallet, staking, dan smart contract.</p>
-    <div id="status"><p class="hint">Memuat status faucet…</p></div>
+    <h1 style="margin-top:0">Testnet Faucet</h1>
+    <p>Get Testnet ZEL for your wallet, staking, and smart contracts.</p>
+    <div id="status"><p class="hint">Loading faucet status…</p></div>
   </section>
 
   <section class="card">
     <form id="claim-form">
-      <label for="address">Alamat ZELES Anda (zel…)</label>
+      <label for="address">Your ZELES address (zel…)</label>
       <input id="address" type="text" autocomplete="off" spellcheck="false"
              placeholder="zel…" required>
       <p id="address-hint" class="hint"></p>
       <div id="invite-row" hidden>
-        <label for="invite-code">Kode undangan developer (opsional)</label>
+        <label for="invite-code">Developer invite code (optional)</label>
         <input id="invite-code" type="text" autocomplete="off" spellcheck="false"
-               placeholder="Isi bila Anda punya kode undangan">
+               placeholder="Enter if you have an invite code">
       </div>
       <div id="turnstile-box"></div>
-      <button id="claim-btn" type="submit">Klaim ZEL</button>
+      <button id="claim-btn" type="submit">Claim ZEL</button>
     </form>
     <p id="result" class="ok" role="status"></p>
     <p id="error" class="error" role="alert"></p>
-    <p class="hint">Belum punya alamat? Buat wallet di
+    <p class="hint">No address yet? Create a wallet in
       <a id="wallet-link" href="../wallet/">ZELES Wallet</a>.</p>
   </section>
 </main>
 <footer>
   ZELES CHAIN — Post-Quantum. Proof-of-Stake. Built to Last.<br>
-  ZELES Testnet · Token testnet untuk pengembangan.
+  ZELES Testnet · Testnet token for development.
 </footer>
 <script>
 (function () {
@@ -98,7 +98,7 @@
   var query = new URLSearchParams(location.search);
   var explorerBase = (query.get("explorer") || "../explorer/").replace(/#.*$/, "");
   if (!explorerBase.endsWith("/")) explorerBase += "/";
-  // Wallet/Explorer disajikan di origin statis (port 18080); faucet di port sendiri.
+  // Wallet/Explorer are served from the static origin (port 18080); the faucet has its own port.
   if (location.port && location.port !== "18080") {
     var staticBase = location.protocol + "//" + location.hostname + ":18080";
     document.getElementById("nav-wallet").href = staticBase + "/wallet/";
@@ -120,12 +120,12 @@
     });
   }
   function fmtCooldown(secs) {
-    if (secs >= 3600) return Math.round(secs / 360) / 10 + " jam";
-    if (secs >= 60) return Math.round(secs / 60) + " menit";
-    return secs + " detik";
+    if (secs >= 3600) return Math.round(secs / 360) / 10 + " hours";
+    if (secs >= 60) return Math.round(secs / 60) + " minutes";
+    return secs + " seconds";
   }
   function loadTurnstile(siteKey) {
-    // Script eksternal HANYA dimuat bila faucet dikonfigurasi captcha.
+    // The external script is loaded ONLY when the faucet is configured with a captcha.
     var script = document.createElement("script");
     script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
     script.async = true;
@@ -144,27 +144,27 @@
       if (captchaEnabled && d.turnstile_site_key) loadTurnstile(d.turnstile_site_key);
       var rows = "";
       if (d.chain_id) rows += "<tr><th>Chain</th><td>" + esc(d.chain_id) + "</td></tr>";
-      if (d.faucet_address) rows += "<tr><th>Alamat faucet</th><td class='mono'>" + esc(d.faucet_address) + "</td></tr>";
-      if (d.balance_zel !== undefined) rows += "<tr><th>Saldo faucet</th><td>" + esc(d.balance_zel) + " ZEL</td></tr>";
-      rows += "<tr><th>Klaim publik</th><td>" + esc(d.amount_zel) + " ZEL per " +
-        esc(fmtCooldown(d.cooldown_secs)) + " (per alamat &amp; IP)</td></tr>";
-      rows += "<tr><th>Batas saldo penerima</th><td>maks " + esc(d.max_balance_zel) + " ZEL</td></tr>";
-      rows += "<tr><th>Sisa budget hari ini</th><td>" + esc(d.daily_remaining_zel) + " ZEL</td></tr>";
-      if (d.dev_mode_enabled) rows += "<tr><th>Klaim developer</th><td>" + esc(d.dev_amount_zel) + " ZEL (allowlist/kode undangan)</td></tr>";
-      rows += "<tr><th>Captcha</th><td>" + (captchaEnabled ? "Aktif" : "Nonaktif") + "</td></tr>";
+      if (d.faucet_address) rows += "<tr><th>Faucet address</th><td class='mono'>" + esc(d.faucet_address) + "</td></tr>";
+      if (d.balance_zel !== undefined) rows += "<tr><th>Faucet balance</th><td>" + esc(d.balance_zel) + " ZEL</td></tr>";
+      rows += "<tr><th>Public claim</th><td>" + esc(d.amount_zel) + " ZEL per " +
+        esc(fmtCooldown(d.cooldown_secs)) + " (per address &amp; IP)</td></tr>";
+      rows += "<tr><th>Recipient balance limit</th><td>max " + esc(d.max_balance_zel) + " ZEL</td></tr>";
+      rows += "<tr><th>Remaining budget today</th><td>" + esc(d.daily_remaining_zel) + " ZEL</td></tr>";
+      if (d.dev_mode_enabled) rows += "<tr><th>Developer claim</th><td>" + esc(d.dev_amount_zel) + " ZEL (allowlist/invite code)</td></tr>";
+      rows += "<tr><th>Captcha</th><td>" + (captchaEnabled ? "Enabled" : "Disabled") + "</td></tr>";
       statusEl.innerHTML = (r.ok ? "" :
-        "<p class='error'>" + esc(d.error || "Layanan faucet sedang tidak tersedia. Coba lagi sebentar.") + "</p>") +
+        "<p class='error'>" + esc(d.error || "The faucet service is currently unavailable. Please try again shortly.") + "</p>") +
         "<table>" + rows + "</table>";
     }).catch(function () {
-      statusEl.innerHTML = "<p class='error'>Layanan faucet sedang tidak tersedia. Coba lagi sebentar.</p>";
+      statusEl.innerHTML = "<p class='error'>The faucet service is currently unavailable. Please try again shortly.</p>";
     });
   }
   addressEl.addEventListener("input", function () {
     var v = addressEl.value.trim();
     hintEl.textContent = !v ? "" :
       (/^zel[0-9a-f]{68}$/.test(v)
-        ? "Format alamat oke (checksum dicek server)."
-        : "Alamat harus zel + 68 karakter hex kecil.");
+        ? "Address format looks good (checksum is checked by the server)."
+        : "Address must be zel + 68 lowercase hex characters.");
   });
   document.getElementById("claim-form").addEventListener("submit", function (event) {
     event.preventDefault();
@@ -172,7 +172,7 @@
     errorEl.textContent = "";
     var address = addressEl.value.trim();
     if (!/^zel[0-9a-f]{68}$/.test(address)) {
-      errorEl.textContent = "Alamat tidak valid: harus zel + 68 karakter hex kecil.";
+      errorEl.textContent = "Invalid address: it must be zel + 68 lowercase hex characters.";
       return;
     }
     var payload = { address: address };
@@ -181,7 +181,7 @@
     if (captchaEnabled) {
       var token = window.turnstile && window.turnstile.getResponse();
       if (!token) {
-        errorEl.textContent = "Selesaikan captcha terlebih dahulu.";
+        errorEl.textContent = "Please complete the captcha first.";
         return;
       }
       payload.captcha_token = token;
@@ -196,19 +196,19 @@
     }).then(function (r) {
       if (!r.ok) {
         var retry = r.data.retry_after_secs
-          ? " Coba lagi dalam " + fmtCooldown(r.data.retry_after_secs) + "."
+          ? " Try again in " + fmtCooldown(r.data.retry_after_secs) + "."
           : "";
-        errorEl.textContent = (r.data.error || "Klaim belum berhasil. Coba lagi sebentar.") + retry;
+        errorEl.textContent = (r.data.error || "Claim was not successful. Please try again shortly.") + retry;
         if (window.turnstile) window.turnstile.reset();
         return;
       }
-      resultEl.innerHTML = "Berhasil. " + esc(r.data.amount_zel) +
-        " ZEL terkirim. Tx <span class='mono'>" + esc(r.data.tx_id) + "</span> " +
+      resultEl.innerHTML = "Success. " + esc(r.data.amount_zel) +
+        " ZEL sent. Tx <span class='mono'>" + esc(r.data.tx_id) + "</span> " +
         "<a href='" + esc(explorerBase + "#/tx/" + encodeURIComponent(r.data.tx_id)) +
-        "' target='_blank' rel='noopener'>Lihat di explorer</a>";
+        "' target='_blank' rel='noopener'>View in explorer</a>";
       loadStatus();
     }).catch(function () {
-      errorEl.textContent = "Layanan faucet sedang tidak tersedia. Coba lagi sebentar.";
+      errorEl.textContent = "The faucet service is currently unavailable. Please try again shortly.";
     }).finally(function () {
       btn.disabled = false;
     });

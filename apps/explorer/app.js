@@ -1,6 +1,6 @@
-// ZELES Explorer — fetch langsung ke RPC node, tanpa SDK/WASM,
-// supaya tetap jalan walau modul kripto belum dibangun. Semua data dari RPC
-// di-escape sebelum masuk HTML (anti-XSS).
+// ZELES Explorer — fetches directly from the RPC node, without SDK/WASM,
+// so it keeps working even if the crypto module is not built. All RPC data
+// is escaped before entering HTML (anti-XSS).
 
 const query = new URLSearchParams(location.search);
 const RPC_URL = (query.get("rpc") || localStorage.getItem("zeles.rpcUrl")
@@ -15,12 +15,12 @@ if (faucetNav && location.hostname) faucetNav.href = `${location.protocol}//${lo
 
 let refreshTimer = null;
 let sdkIsValidAddress = null;
-// Validasi checksum alamat memakai util non-kripto SDK bila tersedia;
-// bila SDK belum disajikan, explorer tetap jalan dengan cek format saja
-// dan RPC yang memutuskan.
+// Address checksum validation uses the SDK non-crypto util when available;
+// if the SDK is not served yet, the explorer still works with a format check
+// and lets the RPC decide.
 import("../sdk/index.js")
   .then((sdk) => { if (typeof sdk.isValidAddress === "function") sdkIsValidAddress = sdk.isValidAddress; })
-  .catch(() => { /* fetch mandiri tetap jalan */ });
+  .catch(() => { /* standalone fetch keeps working */ });
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({
@@ -32,7 +32,7 @@ function short(value, head = 10, tail = 6) {
   return s.length > head + tail + 1 ? `${s.slice(0, head)}…${s.slice(-tail)}` : s;
 }
 function copyBtn(value) {
-  return `<button type="button" class="secondary small" data-copy="${esc(value)}">Salin</button>`;
+  return `<button type="button" class="secondary small" data-copy="${esc(value)}">Copy</button>`;
 }
 function addrLink(address) {
   if (!address) return "—";
@@ -60,13 +60,13 @@ function fmtZel(obj, zelKey, baseKey) {
 function fmtTime(unixSecs) {
   if (!unixSecs) return "—";
   const d = new Date(Number(unixSecs) * 1000);
-  return Number.isNaN(d.getTime()) ? String(unixSecs) : d.toLocaleString("id-ID");
+  return Number.isNaN(d.getTime()) ? String(unixSecs) : d.toLocaleString("en-US");
 }
 const KIND_LABELS = {
   transfer: "Transfer",
   delegate: "Delegate",
   undelegate: "Undelegate",
-  claim_reward: "Klaim reward",
+  claim_reward: "Claim reward",
   deploy_contract: "Deploy contract",
   call_contract: "Call contract",
 };
@@ -76,11 +76,11 @@ async function rpcGet(path) {
   try {
     res = await fetch(`${RPC_URL}${path}`);
   } catch {
-    throw new Error("Tidak dapat terhubung ke jaringan. Coba lagi sebentar.");
+    throw new Error("Unable to connect to the network. Please try again shortly.");
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || "Permintaan ke jaringan gagal. Coba lagi sebentar.");
+    throw new Error(data.error || "Network request failed. Please try again shortly.");
   }
   return data;
 }
@@ -95,16 +95,16 @@ async function rpcGetOptional(path) {
 function errorCard(title, err) {
   return `<section class="card"><h1>${esc(title)}</h1>
     <p class="error">${esc(err.message || err)}</p>
-    <p><a href="#/">Kembali ke beranda</a></p></section>`;
+    <p><a href="#/">Back to home</a></p></section>`;
 }
 function outcomeBadge(outcome) {
   if (!outcome) return '<span class="badge">final</span>';
   return outcome.status === "failed"
-    ? '<span class="badge jailed">gagal</span>'
-    : '<span class="badge active">sukses</span>';
+    ? '<span class="badge jailed">failed</span>'
+    : '<span class="badge active">success</span>';
 }
 function txRows(records) {
-  if (!records.length) return '<tr><td colspan="7">Tidak ada transaksi.</td></tr>';
+  if (!records.length) return '<tr><td colspan="7">No transactions.</td></tr>';
   return records.map((record) => {
     const tx = record.tx || {};
     const outcome = record.outcome;
@@ -122,11 +122,11 @@ function txRows(records) {
 }
 function txTable(records) {
   return `<div class="table-scroll"><table>
-    <thead><tr><th>Tx</th><th>Jenis</th><th>Dari</th><th>Ke</th><th>Jumlah</th><th>Fee</th><th>Outcome</th></tr></thead>
+    <thead><tr><th>Tx</th><th>Type</th><th>From</th><th>To</th><th>Amount</th><th>Fee</th><th>Outcome</th></tr></thead>
     <tbody>${txRows(records)}</tbody></table></div>`;
 }
 function validatorsTable(validators) {
-  if (!validators.length) return '<p class="hint">Belum ada validator.</p>';
+  if (!validators.length) return '<p class="hint">No validators yet.</p>';
   return `<div class="table-scroll"><table>
     <thead><tr><th>Validator</th><th>Total stake</th><th>Self-stake</th><th>Pending reward</th><th>Status</th></tr></thead>
     <tbody>${validators.map((v) => `<tr>
@@ -134,15 +134,15 @@ function validatorsTable(validators) {
       <td>${esc(fmtZel(v, "total_stake_zel", "total_stake_base_units"))} ZEL</td>
       <td>${esc(fmtBase(v.self_stake_base_units))} ZEL</td>
       <td>${esc(fmtBase(v.pending_reward_base_units))} ZEL</td>
-      <td>${v.jailed ? '<span class="badge jailed">jailed</span>' : '<span class="badge active">aktif</span>'}</td>
+      <td>${v.jailed ? '<span class="badge jailed">jailed</span>' : '<span class="badge active">active</span>'}</td>
     </tr>`).join("")}</tbody></table></div>`;
 }
 
-// --- Beranda ---
+// --- Home ---
 async function loadNetwork() {
   const network = await rpcGetOptional("/network");
   if (network) return network;
-  // Fallback endpoint lama bila /network belum ada di node.
+  // Fallback to older endpoints if /network is not on the node yet.
   const [health, validators] = await Promise.all([
     rpcGet("/health"),
     rpcGetOptional("/validators"),
@@ -164,7 +164,7 @@ async function renderHome() {
     if (totalStake === null && validators.length) {
       let sum = 0n;
       for (const v of validators) {
-        try { sum += BigInt(v.total_stake_base_units ?? 0); } catch { /* abaikan */ }
+        try { sum += BigInt(v.total_stake_base_units ?? 0); } catch { /* ignore */ }
       }
       totalStake = fmtBase(sum);
     }
@@ -172,20 +172,20 @@ async function renderHome() {
     const height = network.latest_height ?? network.height ?? blocks[0]?.height ?? "—";
     app.innerHTML = `
     <section class="card">
-      <h1>Status jaringan</h1>
+      <h1>Network status</h1>
       <div class="stat-grid">
         <div class="stat"><div class="value">${esc(network.chain_id ?? "—")}</div><div class="label">Chain ID</div></div>
-        <div class="stat"><div class="value">${esc(height)}</div><div class="label">Height terakhir</div></div>
-        <div class="stat"><div class="value">${validators.length ? `${active}/${validators.length}` : "—"}</div><div class="label">Validator aktif / total</div></div>
+        <div class="stat"><div class="value">${esc(height)}</div><div class="label">Latest height</div></div>
+        <div class="stat"><div class="value">${validators.length ? `${active}/${validators.length}` : "—"}</div><div class="label">Active validators / total</div></div>
         <div class="stat"><div class="value">${esc(totalStake ?? "—")} ZEL</div><div class="label">Total stake</div></div>
         <div class="stat"><div class="value">≥ 2/3</div><div class="label">Finality (stake prevote + precommit)</div></div>
       </div>
-      <p class="hint">Halaman ini refresh otomatis tiap 5 detik (jeda saat tab tersembunyi).</p>
+      <p class="hint">This page refreshes automatically every 5 seconds (paused while the tab is hidden).</p>
     </section>
     <section class="card">
-      <h2>Block terakhir</h2>
+      <h2>Latest blocks</h2>
       ${blocks.length ? `<div class="table-scroll"><table>
-        <thead><tr><th>Height</th><th>Waktu</th><th>Proposer</th><th>Tx</th><th>Hash</th></tr></thead>
+        <thead><tr><th>Height</th><th>Time</th><th>Proposer</th><th>Tx</th><th>Hash</th></tr></thead>
         <tbody>${blocks.map((b) => `<tr>
           <td><a href="#/block/${esc(b.height)}">${esc(b.height)}</a></td>
           <td>${esc(fmtTime(b.timestamp_unix ?? b.timestamp))}</td>
@@ -193,15 +193,15 @@ async function renderHome() {
           <td>${esc(b.tx_count ?? b.tx_ids?.length ?? b.transactions?.length ?? 0)}</td>
           <td><span class="mono" title="${esc(b.hash)}">${esc(short(b.hash))}</span>${b.hash ? copyBtn(b.hash) : ""}</td>
         </tr>`).join("")}</tbody></table></div>`
-      : '<p class="hint">Data block belum tersedia.</p>'}
+      : '<p class="hint">Block data is not available yet.</p>'}
     </section>
     <section class="card">
-      <h2>Validator</h2>
+      <h2>Validators</h2>
       ${validatorsTable(validators)}
-      <p><a href="#/validators">Lihat semua validator</a> · <a href="../wallet/">Buka wallet</a></p>
+      <p><a href="#/validators">View all validators</a> · <a href="../wallet/">Open wallet</a></p>
     </section>`;
   } catch (err) {
-    app.innerHTML = errorCard("Gagal memuat jaringan", err);
+    app.innerHTML = errorCard("Failed to load network", err);
   }
 }
 
@@ -220,29 +220,29 @@ async function renderBlock(height) {
       <h1>Block ${esc(block.height)}</h1>
       <div class="table-scroll"><table class="kv">
         <tr><th>Hash</th><td class="mono">${esc(block.hash)} ${block.hash ? copyBtn(block.hash) : ""}</td></tr>
-        <tr><th>Hash sebelumnya</th><td class="mono">${esc(block.prev_hash ?? "—")}</td></tr>
-        <tr><th>Waktu</th><td>${esc(fmtTime(block.timestamp_unix ?? block.timestamp))}</td></tr>
+        <tr><th>Previous hash</th><td class="mono">${esc(block.prev_hash ?? "—")}</td></tr>
+        <tr><th>Time</th><td>${esc(fmtTime(block.timestamp_unix ?? block.timestamp))}</td></tr>
         <tr><th>Proposer</th><td>${block.proposer ? addrLink(block.proposer) : "—"}</td></tr>
         <tr><th>Round</th><td>${esc(block.round ?? "—")}</td></tr>
         <tr><th>State root</th><td class="mono">${esc(block.state_root ?? "—")}</td></tr>
-        <tr><th>Jumlah tx</th><td>${esc(block.tx_ids?.length ?? records.length)}</td></tr>
-        <tr><th>Precommit</th><td>${esc(block.precommits?.length ?? "—")} vote</td></tr>
+        <tr><th>Transactions</th><td>${esc(block.tx_ids?.length ?? records.length)}</td></tr>
+        <tr><th>Precommits</th><td>${esc(block.precommits?.length ?? "—")} votes</td></tr>
       </table></div>
       <p>
-        ${Number(block.height) > 0 ? `<a href="#/block/${Number(block.height) - 1}">← Block sebelumnya</a> ·` : ""}
-        <a href="#/block/${Number(block.height) + 1}">Block berikutnya →</a>
+        ${Number(block.height) > 0 ? `<a href="#/block/${Number(block.height) - 1}">← Previous block</a> ·` : ""}
+        <a href="#/block/${Number(block.height) + 1}">Next block →</a>
       </p>
     </section>
     <section class="card">
-      <h2>Transaksi di block ini</h2>
+      <h2>Transactions in this block</h2>
       ${txTable(records)}
     </section>`;
   } catch (err) {
-    app.innerHTML = errorCard(`Block ${height} tidak ditemukan`, err);
+    app.innerHTML = errorCard(`Block ${height} not found`, err);
   }
 }
 
-// --- Transaksi ---
+// --- Transaction ---
 function hexToTextMaybe(hex) {
   if (!hex || typeof hex !== "string" || hex.length % 2 !== 0) return null;
   try {
@@ -264,7 +264,7 @@ async function renderTx(txId) {
     const returnText = outcome?.return_value ? hexToTextMaybe(outcome.return_value) : null;
     app.innerHTML = `
     <section class="card">
-      <h1>Transaksi</h1>
+      <h1>Transaction</h1>
       <p class="mono">${esc(record.tx_id || txId)} ${copyBtn(record.tx_id || txId)}</p>
       <div class="table-scroll"><table class="kv">
         <tr><th>Status</th><td>${outcomeBadge(outcome)}</td></tr>
@@ -272,30 +272,30 @@ async function renderTx(txId) {
           ? `<a href="#/block/${esc(record.height)}">${esc(record.height)}</a>` : "—"}</td></tr>
         <tr><th>Block hash</th><td class="mono">${esc(record.block_hash ?? "—")}</td></tr>
         <tr><th>Chain ID</th><td>${esc(tx.chain_id ?? "—")}</td></tr>
-        <tr><th>Jenis</th><td>${esc(KIND_LABELS[tx.kind] || tx.kind || "transfer")}</td></tr>
-        <tr><th>Dari</th><td>${addrLink(tx.from)}</td></tr>
-        <tr><th>Ke</th><td>${addrLink(tx.to)}</td></tr>
-        <tr><th>Jumlah / lampiran</th><td>${esc(fmtBase(tx.amount))} ZEL</td></tr>
-        <tr><th>Fee (batas)</th><td>${esc(fmtBase(tx.fee))} ZEL</td></tr>
+        <tr><th>Type</th><td>${esc(KIND_LABELS[tx.kind] || tx.kind || "transfer")}</td></tr>
+        <tr><th>From</th><td>${addrLink(tx.from)}</td></tr>
+        <tr><th>To</th><td>${addrLink(tx.to)}</td></tr>
+        <tr><th>Amount / attached</th><td>${esc(fmtBase(tx.amount))} ZEL</td></tr>
+        <tr><th>Fee (limit)</th><td>${esc(fmtBase(tx.fee))} ZEL</td></tr>
         <tr><th>Nonce</th><td>${esc(tx.nonce ?? "—")}</td></tr>
-        ${tx.method ? `<tr><th>Method contract</th><td class="mono">${esc(tx.method)}</td></tr>` : ""}
+        ${tx.method ? `<tr><th>Contract method</th><td class="mono">${esc(tx.method)}</td></tr>` : ""}
         ${tx.gas_limit ? `<tr><th>Gas limit</th><td>${esc(tx.gas_limit)}</td></tr>` : ""}
       </table></div>
       <details>
-        <summary>Public key &amp; signature (ML-DSA-44, panjang)</summary>
+        <summary>Public key &amp; signature (ML-DSA-44, long)</summary>
         <p class="hint">Public key</p><pre class="out">${esc(tx.public_key ?? "—")}</pre>
         <p class="hint">Signature</p><pre class="out">${esc(tx.signature ?? "—")}</pre>
-        ${tx.contract_code ? `<p class="hint">Kode contract (hex, ${esc(tx.contract_code.length / 2)} byte)</p><pre class="out">${esc(short(tx.contract_code, 256, 0))}…</pre>` : ""}
-        ${tx.contract_args ? `<p class="hint">Argumen contract (hex)</p><pre class="out">${esc(tx.contract_args)}</pre>` : ""}
+        ${tx.contract_code ? `<p class="hint">Contract code (hex, ${esc(tx.contract_code.length / 2)} bytes)</p><pre class="out">${esc(short(tx.contract_code, 256, 0))}…</pre>` : ""}
+        ${tx.contract_args ? `<p class="hint">Contract arguments (hex)</p><pre class="out">${esc(tx.contract_args)}</pre>` : ""}
       </details>
     </section>
     ${outcome ? `<section class="card">
       <h2>Outcome</h2>
       <div class="table-scroll"><table class="kv">
         <tr><th>Status</th><td>${outcomeBadge(outcome)} ${esc(outcome.status ?? "")}</td></tr>
-        <tr><th>Gas terpakai</th><td>${esc(outcome.gas_used ?? "—")}</td></tr>
-        <tr><th>Fee terpotong</th><td>${esc(fmtBase(outcome.fee_charged))} ZEL</td></tr>
-        ${outcome.contract_address ? `<tr><th>Alamat contract</th><td>${addrLink(outcome.contract_address)}</td></tr>` : ""}
+        <tr><th>Gas used</th><td>${esc(outcome.gas_used ?? "—")}</td></tr>
+        <tr><th>Fee charged</th><td>${esc(fmtBase(outcome.fee_charged))} ZEL</td></tr>
+        ${outcome.contract_address ? `<tr><th>Contract address</th><td>${addrLink(outcome.contract_address)}</td></tr>` : ""}
         ${outcome.error ? `<tr><th>Error</th><td class="error">${esc(outcome.error)}</td></tr>` : ""}
       </table></div>
       ${outcome.return_value ? `<h3>Return value</h3>
@@ -305,11 +305,11 @@ async function renderTx(txId) {
       ${outcome.events?.length ? `<h3>Events</h3><pre class="out">${esc(outcome.events.join("\n"))}</pre>` : ""}
     </section>` : ""}`;
   } catch (err) {
-    app.innerHTML = errorCard("Transaksi tidak ditemukan", err);
+    app.innerHTML = errorCard("Transaction not found", err);
   }
 }
 
-// --- Alamat ---
+// --- Address ---
 async function renderAddress(address, offset) {
   try {
     const [info, staking, contract, txsData] = await Promise.all([
@@ -319,7 +319,7 @@ async function renderAddress(address, offset) {
       rpcGetOptional(`/address/${encodeURIComponent(address)}/txs?limit=${PAGE_SIZE}&offset=${offset}`),
     ]);
     if (!info && !staking && !contract && !txsData) {
-      throw new Error("Alamat tidak ditemukan.");
+      throw new Error("Address not found.");
     }
     const balance = info ? fmtZel(info, "balance_zel", "balance_base_units") : "—";
     const isContract = Boolean(info?.is_contract || contract);
@@ -329,42 +329,42 @@ async function renderAddress(address, offset) {
     const total = txsData?.total ?? records.length;
     app.innerHTML = `
     <section class="card">
-      <h1>${isContract ? "Contract" : "Alamat"}</h1>
+      <h1>${isContract ? "Contract" : "Address"}</h1>
       <p class="mono">${esc(address)} ${copyBtn(address)}</p>
       <div class="balance-big">${esc(balance)} ZEL</div>
       <div class="table-scroll"><table class="kv">
         <tr><th>Nonce</th><td>${esc(info?.nonce ?? "—")}</td></tr>
-        <tr><th>Contract?</th><td>${isContract ? "ya" : "tidak"}</td></tr>
-        ${stakingInfo?.is_validator ? `<tr><th>Validator?</th><td>ya${stakingInfo.jailed ? ' <span class="badge jailed">jailed</span>' : ' <span class="badge active">aktif</span>'}
+        <tr><th>Contract?</th><td>${isContract ? "yes" : "no"}</td></tr>
+        ${stakingInfo?.is_validator ? `<tr><th>Validator?</th><td>yes${stakingInfo.jailed ? ' <span class="badge jailed">jailed</span>' : ' <span class="badge active">active</span>'}
           · self-stake ${esc(fmtBase(stakingInfo.self_stake_base_units))} ZEL</td></tr>` : ""}
       </table></div>
-      <p><a href="../wallet/">Buka wallet</a></p>
+      <p><a href="../wallet/">Unlock wallet</a></p>
     </section>
     ${contractInfo ? `<section class="card">
-      <h2>Info contract</h2>
+      <h2>Contract info</h2>
       <div class="table-scroll"><table class="kv">
         <tr><th>Code hash</th><td class="mono">${esc(contractInfo.code_hash ?? "—")}</td></tr>
-        <tr><th>Ukuran kode</th><td>${esc(contractInfo.code_size_bytes ?? "—")} byte</td></tr>
+        <tr><th>Code size</th><td>${esc(contractInfo.code_size_bytes ?? "—")} bytes</td></tr>
         <tr><th>Deployer</th><td>${addrLink(contractInfo.deployer)}</td></tr>
-        <tr><th>Dibuat di height</th><td>${contractInfo.created_height !== undefined
+        <tr><th>Created at height</th><td>${contractInfo.created_height !== undefined
           ? `<a href="#/block/${esc(contractInfo.created_height)}">${esc(contractInfo.created_height)}</a>` : "—"}</td></tr>
         <tr><th>Storage deposit</th><td>${esc(fmtBase(contractInfo.storage_deposit_base_units))} ZEL</td></tr>
-        <tr><th>Storage</th><td>${esc(contractInfo.storage_entries ?? "—")} entri · ${esc(contractInfo.storage_bytes ?? "—")} byte</td></tr>
-        <tr><th>Immutable</th><td>${contractInfo.immutable ? "ya" : "—"}</td></tr>
+        <tr><th>Storage</th><td>${esc(contractInfo.storage_entries ?? "—")} entries · ${esc(contractInfo.storage_bytes ?? "—")} bytes</td></tr>
+        <tr><th>Immutable</th><td>${contractInfo.immutable ? "yes" : "—"}</td></tr>
       </table></div>
     </section>` : ""}
     ${stakingInfo ? `<section class="card">
       <h2>Staking</h2>
       <p>Pending reward: <strong>${esc(fmtZel(stakingInfo, "pending_reward_zel", "pending_reward_base_units"))} ZEL</strong></p>
-      ${stakingInfo.delegations?.length ? `<h3>Delegasi keluar</h3>
-        <div class="table-scroll"><table><thead><tr><th>Validator</th><th>Jumlah</th><th>Pending reward</th></tr></thead>
+      ${stakingInfo.delegations?.length ? `<h3>Outgoing delegations</h3>
+        <div class="table-scroll"><table><thead><tr><th>Validator</th><th>Amount</th><th>Pending reward</th></tr></thead>
         <tbody>${stakingInfo.delegations.map((d) => `<tr>
           <td>${addrLink(d.validator)}</td>
           <td>${esc(fmtZel(d, "amount_zel", "amount"))} ZEL</td>
           <td>${esc(fmtZel(d, "pending_reward_zel", "pending_reward"))} ZEL</td>
-        </tr>`).join("")}</tbody></table></div>` : '<p class="hint">Tidak ada delegasi keluar.</p>'}
+        </tr>`).join("")}</tbody></table></div>` : '<p class="hint">No outgoing delegations.</p>'}
       ${stakingInfo.unbonding?.length ? `<h3>Unbonding</h3>
-        <div class="table-scroll"><table><thead><tr><th>Validator</th><th>Jumlah</th><th>Lepas pada</th></tr></thead>
+        <div class="table-scroll"><table><thead><tr><th>Validator</th><th>Amount</th><th>Releases at</th></tr></thead>
         <tbody>${stakingInfo.unbonding.map((u) => `<tr>
           <td>${addrLink(u.validator)}</td>
           <td>${esc(fmtZel(u, "amount_zel", "amount"))} ZEL</td>
@@ -372,9 +372,9 @@ async function renderAddress(address, offset) {
         </tr>`).join("")}</tbody></table></div>` : ""}
     </section>` : ""}
     <section class="card">
-      <h2>Riwayat transaksi (${esc(total)})</h2>
+      <h2>Transaction history (${esc(total)})</h2>
       ${records.length ? `<div class="table-scroll"><table>
-        <thead><tr><th>Height</th><th>Tx</th><th>Jenis</th><th>Dari</th><th>Ke</th><th>Jumlah</th><th>Fee</th><th>Outcome</th></tr></thead>
+        <thead><tr><th>Height</th><th>Tx</th><th>Type</th><th>From</th><th>To</th><th>Amount</th><th>Fee</th><th>Outcome</th></tr></thead>
         <tbody>${records.map((record) => {
           const tx = record.tx || {};
           return `<tr>
@@ -388,36 +388,36 @@ async function renderAddress(address, offset) {
             <td>${outcomeBadge(record.outcome)}</td>
           </tr>`;
         }).join("")}</tbody></table></div>`
-      : '<p class="hint">Belum ada transaksi untuk alamat ini.</p>'}
+      : '<p class="hint">No transactions for this address yet.</p>'}
       <p>
-        ${offset > 0 ? `<a href="#/address/${esc(address)}?offset=${Math.max(0, offset - PAGE_SIZE)}">← Lebih baru</a>` : ""}
-        ${offset + PAGE_SIZE < total ? ` <a href="#/address/${esc(address)}?offset=${offset + PAGE_SIZE}">Lebih lama →</a>` : ""}
+        ${offset > 0 ? `<a href="#/address/${esc(address)}?offset=${Math.max(0, offset - PAGE_SIZE)}">← Newer</a>` : ""}
+        ${offset + PAGE_SIZE < total ? ` <a href="#/address/${esc(address)}?offset=${offset + PAGE_SIZE}">Older →</a>` : ""}
       </p>
     </section>`;
   } catch (err) {
-    app.innerHTML = errorCard("Alamat tidak ditemukan", err);
+    app.innerHTML = errorCard("Address not found", err);
   }
 }
 
-// --- Validator ---
+// --- Validators ---
 async function renderValidators() {
   try {
     const data = await rpcGet("/validators");
     const validators = data.validators || [];
     app.innerHTML = `
     <section class="card">
-      <h1>Validator</h1>
+      <h1>Validators</h1>
       <p class="hint">Chain ${esc(data.chain_id ?? "—")} · height ${esc(data.latest_height ?? "—")} ·
-        finality butuh ≥2/3 stake prevote + precommit. Validator jailed tidak ikut consensus
-        sampai masa jail selesai.</p>
+        finality requires ≥2/3 of stake in prevote + precommit. Jailed validators do not take part in consensus
+        until their jail period ends.</p>
       ${validatorsTable(validators)}
     </section>`;
   } catch (err) {
-    app.innerHTML = errorCard("Gagal memuat validator", err);
+    app.innerHTML = errorCard("Failed to load validators", err);
   }
 }
 
-// --- Routing & pencarian ---
+// --- Routing & search ---
 function stopRefresh() {
   clearInterval(refreshTimer);
   refreshTimer = null;
@@ -445,8 +445,8 @@ function route() {
   } else if (parts[0] === "validators") {
     renderValidators();
   } else {
-    app.innerHTML = errorCard("Halaman tidak dikenal",
-      new Error("Periksa kembali tautan yang Anda buka."));
+    app.innerHTML = errorCard("Page not recognized",
+      new Error("Please check the link you opened."));
   }
   window.scrollTo(0, 0);
 }
@@ -465,15 +465,15 @@ document.getElementById("search-form").addEventListener("submit", (event) => {
     const formatOk = /^zel[0-9a-f]{68}$/.test(input);
     const checksumOk = sdkIsValidAddress ? sdkIsValidAddress(input) : null;
     if (!formatOk) {
-      errorEl.textContent = "Alamat ZELES harus zel + 68 karakter hex kecil.";
+      errorEl.textContent = "A ZELES address must be zel + 68 lowercase hex characters.";
     } else if (checksumOk === false) {
-      errorEl.textContent = "Checksum alamat tidak cocok — periksa lagi alamatnya.";
+      errorEl.textContent = "Address checksum does not match — please check the address again.";
     } else {
       location.hash = `#/address/${input}`;
     }
   } else {
     errorEl.textContent =
-      "Tidak dikenali. Masukkan height block (angka), tx id (64 hex), atau alamat zel…";
+      "Not recognized. Enter a block height (number), tx id (64 hex), or zel… address";
   }
 });
 
@@ -483,10 +483,10 @@ document.addEventListener("click", async (event) => {
   try {
     await navigator.clipboard.writeText(btn.dataset.copy);
     const old = btn.textContent;
-    btn.textContent = "Tersalin";
+    btn.textContent = "Copied";
     setTimeout(() => { btn.textContent = old; }, 1200);
   } catch {
-    btn.textContent = "Gagal menyalin";
+    btn.textContent = "Copy failed";
   }
 });
 

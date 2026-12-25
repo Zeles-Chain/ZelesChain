@@ -1,7 +1,7 @@
-// ZELES Web Wallet — tanpa framework, tanpa CDN.
-// Seed phrase hanya hidup di memori tab ini dan tersimpan terenkripsi di
-// localStorage perangkat pengguna. Tidak ada data rahasia yang dikirim ke
-// server: RPC hanya menerima transaksi yang sudah ditandatangani lokal.
+// ZELES Web Wallet — no framework, no CDN.
+// The seed phrase lives only in this tab's memory and is stored encrypted in
+// the user's localStorage. No secret data is sent to a server:
+// the RPC only receives locally signed transactions.
 import { drawQrToCanvas } from "./qr.js";
 
 const STORAGE_KEY = "zeles.wallet.v1";
@@ -12,7 +12,7 @@ const REFRESH_MS = 5_000;
 const $ = (id) => document.getElementById(id);
 const query = new URLSearchParams(location.search);
 
-let sdk = null; // modul ../sdk/index.js setelah dimuat
+let sdk = null; // ../sdk/index.js module once loaded
 let client = null;
 let session = null; // { phrase, passphrase, accountIndex, wallet, key, saltB64 }
 let refreshTimer = null;
@@ -20,7 +20,7 @@ let lockTimer = null;
 let pendingCreatePhrase = null;
 let confirmPositions = [];
 
-// --- Konfigurasi runtime: query > localStorage > default ---
+// --- Runtime config: query > localStorage > default ---
 function configValue(param, storageKey, fallback) {
   return query.get(param) || localStorage.getItem(storageKey) || fallback;
 }
@@ -43,7 +43,7 @@ function defaultFee() {
   return sdk?.DRAFT_DEFAULT_FEE_ZEL || "0.001";
 }
 
-// --- Util tampilan ---
+// --- Display utils ---
 function show(id) {
   for (const el of document.querySelectorAll("main > section, #screen-loading")) {
     el.classList.add("hidden");
@@ -60,12 +60,12 @@ function shortAddr(addr) {
   const a = String(addr ?? "");
   return a.length > 20 ? `${a.slice(0, 10)}…${a.slice(-6)}` : a;
 }
-// Format base unit (string/bigint) ke ZEL; pakai SDK bila bisa, fallback manual 9 desimal.
+// Format base units (string/bigint) as ZEL; use the SDK if possible, else manual 9 decimals.
 function fmtBase(value) {
   if (value === undefined || value === null || value === "") return "—";
   try {
     if (sdk?.formatZelAmount) return sdk.formatZelAmount(BigInt(value));
-  } catch { /* lanjut fallback */ }
+  } catch { /* continue with fallback */ }
   try {
     const v = BigInt(value);
     const whole = v / 1_000_000_000n;
@@ -85,13 +85,13 @@ function errorMessage(err) {
 async function copyText(text, feedbackId) {
   try {
     await navigator.clipboard.writeText(text);
-    if (feedbackId) setText(feedbackId, "Tersalin.");
+    if (feedbackId) setText(feedbackId, "Copied.");
   } catch {
-    if (feedbackId) setText(feedbackId, "Gagal menyalin otomatis. Silakan salin manual.");
+    if (feedbackId) setText(feedbackId, "Automatic copy failed. Please copy it manually.");
   }
 }
 
-// --- Enkripsi localStorage: PBKDF2-HMAC-SHA256 210k + AES-GCM-256 ---
+// --- localStorage encryption: PBKDF2-HMAC-SHA256 210k + AES-GCM-256 ---
 function bytesToB64(bytes) {
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
@@ -134,7 +134,7 @@ async function saveWallet(key, saltB64, plaintextObj) {
 }
 async function decryptWithPassword(password) {
   const raw = localStorage.getItem(STORAGE_KEY);
-  if (!raw) throw new Error("tidak ada wallet tersimpan");
+  if (!raw) throw new Error("no stored wallet");
   const blob = JSON.parse(raw);
   const key = await deriveKey(password, b64ToBytes(blob.salt));
   let plain;
@@ -145,7 +145,7 @@ async function decryptWithPassword(password) {
       b64ToBytes(blob.ciphertext),
     );
   } catch {
-    throw new Error("password salah");
+    throw new Error("incorrect password");
   }
   return { data: JSON.parse(new TextDecoder().decode(plain)), key, saltB64: blob.salt };
 }
@@ -153,7 +153,7 @@ function hasStoredWallet() {
   return Boolean(localStorage.getItem(STORAGE_KEY));
 }
 
-// --- Sesi ---
+// --- Session ---
 function startSession({ phrase, passphrase, accountIndex, key, saltB64 }) {
   const wallet = sdk.walletFromMnemonic(phrase, { passphrase, accountIndex });
   session = { phrase, passphrase, accountIndex, wallet, key, saltB64 };
@@ -169,7 +169,7 @@ function startSession({ phrase, passphrase, accountIndex, key, saltB64 }) {
   try {
     drawQrToCanvas($("receive-qr"), wallet.address);
   } catch (err) {
-    setText("faucet-error", `QR gagal dibuat: ${errorMessage(err)}`);
+    setText("faucet-error", `Failed to create QR code: ${errorMessage(err)}`);
   }
   show("screen-dashboard");
   switchTab("kirim");
@@ -195,7 +195,7 @@ function lockWallet(message) {
 function startAutoLock() {
   clearTimeout(lockTimer);
   lockTimer = setTimeout(
-    () => lockWallet("Wallet dikunci otomatis setelah 5 menit tanpa aktivitas."),
+    () => lockWallet("Wallet auto-locked after 5 minutes of inactivity."),
     AUTO_LOCK_MS,
   );
 }
@@ -213,16 +213,16 @@ async function refreshDashboard() {
     $("rpc-dot").classList.add("on");
     const chainId = health.chain_id ?? health.chainId ?? "?";
     const height = health.latest_height ?? health.height ?? "?";
-    setText("rpc-status", `RPC terhubung · chain ${chainId} · height ${height}`);
+    setText("rpc-status", `RPC connected · chain ${chainId} · height ${height}`);
     setText("dash-balance", balance.balance_zel ?? fmtBase(balance.balance_base_units));
     setText("dash-nonce", balance.nonce ?? "—");
     setText("dash-error", "");
   } catch (err) {
     $("rpc-dot").classList.remove("on");
-    setText("rpc-status", "RPC tidak terhubung");
+    setText("rpc-status", "RPC not connected");
     setText("dash-error",
-      "Tidak dapat terhubung ke jaringan. Periksa koneksi Anda, atau ubah " +
-      "URL RPC di Pengaturan.");
+      "Unable to connect to the network. Check your connection, or change the " +
+      "RPC URL in Settings.");
   }
 }
 
@@ -242,7 +242,7 @@ for (const btn of document.querySelectorAll("nav.tabs button")) {
   btn.addEventListener("click", () => switchTab(btn.dataset.tab));
 }
 
-// --- Buat wallet ---
+// --- Create wallet ---
 function renderSeedGrid(el, phrase) {
   el.innerHTML = phrase.split(/\s+/).map((word, i) =>
     `<div class="word"><span class="num">${i + 1}</span>${escapeHtml(word)}</div>`,
@@ -252,18 +252,18 @@ $("btn-goto-create").addEventListener("click", () => {
   try {
     pendingCreatePhrase = sdk.generateMnemonic();
   } catch (err) {
-    setText("wasm-error", `Gagal membuat seed phrase: ${errorMessage(err)}`);
+    setText("wasm-error", `Failed to create seed phrase: ${errorMessage(err)}`);
     $("wasm-error").classList.remove("hidden");
     return;
   }
   renderSeedGrid($("seed-grid"), pendingCreatePhrase);
   $("create-noted").checked = false;
-  // 3 posisi acak berbeda untuk konfirmasi
+  // 3 distinct random positions for confirmation
   const positions = new Set();
   while (positions.size < 3) positions.add(Math.floor(Math.random() * 24));
   confirmPositions = [...positions].sort((a, b) => a - b);
   $("create-confirm-words").innerHTML = confirmPositions.map((pos) => `
-    <label for="confirm-word-${pos}">Kata ke-${pos + 1}</label>
+    <label for="confirm-word-${pos}">Word #${pos + 1}</label>
     <input id="confirm-word-${pos}" type="text" autocomplete="off" spellcheck="false">`,
   ).join("");
   $("create-step-seed").classList.remove("hidden");
@@ -277,14 +277,14 @@ $("btn-create-cancel").addEventListener("click", () => {
 });
 $("btn-create-next").addEventListener("click", () => {
   if (!$("create-noted").checked) {
-    setText("create-error", "Centang dulu bahwa seed phrase sudah Anda catat.");
+    setText("create-error", "First confirm that you have written down the seed phrase.");
     return;
   }
   const words = pendingCreatePhrase.split(/\s+/);
   for (const pos of confirmPositions) {
     const typed = $(`confirm-word-${pos}`).value.trim().toLowerCase();
     if (typed !== words[pos]) {
-      setText("create-error", `Kata ke-${pos + 1} tidak cocok. Periksa catatan Anda.`);
+      setText("create-error", `Word #${pos + 1} does not match. Check your backup.`);
       return;
     }
   }
@@ -306,11 +306,11 @@ async function finishCreateOrImport(phrase, passphrase, accountIndex, password, 
 function checkPasswordPair(pwId, pw2Id, errorId) {
   const pw = $(pwId).value;
   if (pw.length < 8) {
-    setText(errorId, "Password minimal 8 karakter.");
+    setText(errorId, "Password must be at least 8 characters.");
     return null;
   }
   if (pw !== $(pw2Id).value) {
-    setText(errorId, "Password dan ulangannya tidak sama.");
+    setText(errorId, "Passwords do not match.");
     return null;
   }
   return pw;
@@ -330,7 +330,7 @@ $("btn-create-finish").addEventListener("click", async () => {
   }
 });
 
-// --- Impor ---
+// --- Import ---
 $("btn-goto-import").addEventListener("click", () => show("screen-import"));
 $("btn-import-cancel").addEventListener("click", () => show("screen-welcome"));
 $("import-phrase").addEventListener("input", () => {
@@ -339,13 +339,13 @@ $("import-phrase").addEventListener("input", () => {
   const count = phrase.split(" ").length;
   const valid = sdk.validateMnemonic(phrase);
   setText("import-phrase-status", valid
-    ? "Seed phrase valid (24 kata, checksum cocok)."
-    : `${count} kata — seed phrase belum valid. ZELES memakai 24 kata.`);
+    ? "Seed phrase is valid (24 words, checksum matches)."
+    : `${count} words — seed phrase is not valid yet. ZELES uses 24 words.`);
 });
 $("btn-import-finish").addEventListener("click", async () => {
   const phrase = $("import-phrase").value.trim().replace(/\s+/g, " ").toLowerCase();
   if (!sdk.validateMnemonic(phrase)) {
-    setText("import-error", "Seed phrase tidak valid. Periksa lagi 24 katanya.");
+    setText("import-error", "Invalid seed phrase. Please check the 24 words again.");
     return;
   }
   const password = checkPasswordPair("import-password", "import-password2", "import-error");
@@ -361,7 +361,7 @@ $("btn-import-finish").addEventListener("click", async () => {
   }
 });
 
-// --- Unlock & hapus ---
+// --- Unlock & remove ---
 $("btn-unlock").addEventListener("click", async () => {
   try {
     const { data, key, saltB64 } = await decryptWithPassword($("unlock-password").value);
@@ -380,8 +380,8 @@ $("unlock-password").addEventListener("keydown", (e) => {
   if (e.key === "Enter") $("btn-unlock").click();
 });
 function deleteWallet(confirmId, errorId) {
-  if ($(confirmId).value.trim() !== "HAPUS") {
-    setText(errorId, "Ketik HAPUS persis untuk konfirmasi.");
+  if ($(confirmId).value.trim() !== "DELETE") {
+    setText(errorId, "Type DELETE exactly to confirm.");
     return;
   }
   localStorage.removeItem(STORAGE_KEY);
@@ -396,18 +396,18 @@ $("btn-refresh").addEventListener("click", refreshDashboard);
 $("btn-copy-address").addEventListener("click", () => copyText(session.wallet.address, "copy-feedback"));
 $("btn-copy-address-2").addEventListener("click", () => copyText(session.wallet.address, "copy-feedback"));
 
-// --- Kirim ---
+// --- Send ---
 $("send-to").addEventListener("input", () => {
   const to = $("send-to").value.trim();
   if (!to) { setText("send-to-status", ""); return; }
   setText("send-to-status", sdk.isValidAddress(to)
-    ? "Alamat valid (checksum cocok)."
-    : "Alamat belum valid — harus zel + 68 hex dengan checksum benar.");
+    ? "Address is valid (checksum matches)."
+    : "Address is not valid yet — it must be zel + 68 hex with a correct checksum.");
 });
 function parseAmountOrThrow(text, label) {
   const trimmed = String(text).trim();
-  if (!trimmed) throw new Error(`${label} wajib diisi`);
-  if (sdk.parseZelAmount) sdk.parseZelAmount(trimmed); // validasi format/desimal
+  if (!trimmed) throw new Error(`${label} is required`);
+  if (sdk.parseZelAmount) sdk.parseZelAmount(trimmed); // validate format/decimals
   return trimmed;
 }
 function totalZel(amountStr, feeStr) {
@@ -421,8 +421,8 @@ function totalZel(amountStr, feeStr) {
 $("btn-send-review").addEventListener("click", () => {
   try {
     const to = $("send-to").value.trim();
-    if (!sdk.isValidAddress(to)) throw new Error("Alamat tujuan tidak valid.");
-    const amount = parseAmountOrThrow($("send-amount").value, "Jumlah");
+    if (!sdk.isValidAddress(to)) throw new Error("Recipient address is invalid.");
+    const amount = parseAmountOrThrow($("send-amount").value, "Amount");
     const fee = parseAmountOrThrow($("send-fee").value, "Fee");
     setText("confirm-from", session.wallet.address);
     setText("confirm-to", to);
@@ -453,14 +453,14 @@ $("btn-send-confirm").addEventListener("click", async () => {
       { feeZelStr: $("send-fee").value.trim() },
     );
     $("send-result").innerHTML =
-      `Berhasil! Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
-      `di height ${escapeHtml(result.height ?? "?")}. ` +
-      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">Lihat di explorer</a>`;
+      `Success! Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
+      `at height ${escapeHtml(result.height ?? "?")}. ` +
+      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
     setText("send-confirm-error", "");
     refreshDashboard();
     loadHistory();
   } catch (err) {
-    setText("send-confirm-error", `Gagal mengirim: ${errorMessage(err)}`);
+    setText("send-confirm-error", `Failed to send: ${errorMessage(err)}`);
   } finally {
     btn.disabled = false;
   }
@@ -482,19 +482,19 @@ $("btn-claim-faucet").addEventListener("click", async () => {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const retry = data.retry_after_secs
-        ? ` Coba lagi dalam ${Math.ceil(data.retry_after_secs / 60)} menit.`
+        ? ` Try again in ${Math.ceil(data.retry_after_secs / 60)} minutes.`
         : "";
-      throw new Error(`${data.error || "Klaim belum berhasil."}${retry}`);
+      throw new Error(`${data.error || "Claim was not successful."}${retry}`);
     }
     $("faucet-result").innerHTML =
-      `Berhasil. ${escapeHtml(data.amount_zel ?? "?")} ZEL diterima. Tx ` +
+      `Success. ${escapeHtml(data.amount_zel ?? "?")} ZEL received. Tx ` +
       `<span class="mono">${escapeHtml(data.tx_id)}</span> ` +
-      `<a href="${escapeHtml(explorerTxLink(data.tx_id))}" target="_blank" rel="noopener">Lihat di explorer</a>`;
+      `<a href="${escapeHtml(explorerTxLink(data.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
     refreshDashboard();
     loadHistory();
   } catch (err) {
     setText("faucet-error",
-      "Layanan faucet sedang tidak tersedia. Coba lagi sebentar.");
+      "The faucet service is currently unavailable. Please try again shortly.");
   } finally {
     btn.disabled = false;
   }
@@ -512,16 +512,16 @@ async function loadValidators() {
         <td>${escapeHtml(fmtZelField(v, "total_stake_zel", "total_stake_base_units"))} ZEL</td>
         <td>${v.jailed
           ? '<span class="badge jailed">jailed</span>'
-          : '<span class="badge active">aktif</span>'}</td>
-        <td><button type="button" class="secondary small" data-validator="${escapeHtml(v.address)}">Pilih</button></td>
+          : '<span class="badge active">active</span>'}</td>
+        <td><button type="button" class="secondary small" data-validator="${escapeHtml(v.address)}">Select</button></td>
       </tr>`).join("")
-      : '<tr><td colspan="4">Belum ada validator.</td></tr>';
+      : '<tr><td colspan="4">No validators yet.</td></tr>';
     for (const btn of document.querySelectorAll("[data-validator]")) {
       btn.addEventListener("click", () => { $("stake-validator").value = btn.dataset.validator; });
     }
   } catch (err) {
     $("validators-body").innerHTML =
-      `<tr><td colspan="4" class="error">Gagal memuat validator: ${escapeHtml(errorMessage(err))}</td></tr>`;
+      `<tr><td colspan="4" class="error">Failed to load validators: ${escapeHtml(errorMessage(err))}</td></tr>`;
   }
 }
 async function loadMyStaking() {
@@ -533,30 +533,30 @@ async function loadMyStaking() {
     const pending = fmtZelField(info, "pending_reward_zel", "pending_reward_base_units");
     let html = `<p>Pending reward: <strong>${escapeHtml(pending)} ZEL</strong>`;
     if (info.is_validator) {
-      html += ` · Kamu validator (self-stake ${escapeHtml(fmtBase(info.self_stake_base_units))} ZEL${info.jailed ? ", sedang jailed" : ""})`;
+      html += ` · You are a validator (self-stake ${escapeHtml(fmtBase(info.self_stake_base_units))} ZEL${info.jailed ? ", currently jailed" : ""})`;
     }
     html += "</p>";
     html += delegations.length
-      ? `<div class="table-scroll"><table><thead><tr><th>Validator</th><th>Delegasi</th><th>Pending reward</th></tr></thead><tbody>${
+      ? `<div class="table-scroll"><table><thead><tr><th>Validator</th><th>Delegation</th><th>Pending reward</th></tr></thead><tbody>${
           delegations.map((d) => `<tr>
             <td class="mono" title="${escapeHtml(d.validator)}">${escapeHtml(shortAddr(d.validator))}</td>
             <td>${escapeHtml(fmtZelField(d, "amount_zel", "amount"))} ZEL</td>
             <td>${escapeHtml(fmtZelField(d, "pending_reward_zel", "pending_reward"))} ZEL</td>
           </tr>`).join("")}</tbody></table></div>`
-      : '<p class="hint">Belum ada delegasi.</p>';
+      : '<p class="hint">No delegations yet.</p>';
     if (unbonding.length) {
       html += `<h3>Unbonding</h3><div class="table-scroll"><table>
-        <thead><tr><th>Validator</th><th>Jumlah</th><th>Lepas pada</th></tr></thead><tbody>${
+        <thead><tr><th>Validator</th><th>Amount</th><th>Releases at</th></tr></thead><tbody>${
         unbonding.map((u) => `<tr>
           <td class="mono" title="${escapeHtml(u.validator)}">${escapeHtml(shortAddr(u.validator))}</td>
           <td>${escapeHtml(fmtZelField(u, "amount_zel", "amount"))} ZEL</td>
-          <td>${u.release_unix ? escapeHtml(new Date(u.release_unix * 1000).toLocaleString("id-ID")) : "—"}</td>
+          <td>${u.release_unix ? escapeHtml(new Date(u.release_unix * 1000).toLocaleString("en-US")) : "—"}</td>
         </tr>`).join("")}</tbody></table></div>`;
     }
     $("my-staking").innerHTML = html;
   } catch (err) {
     $("my-staking").innerHTML =
-      `<p class="error">Gagal memuat posisi staking: ${escapeHtml(errorMessage(err))}</p>`;
+      `<p class="error">Failed to load staking positions: ${escapeHtml(errorMessage(err))}</p>`;
   }
 }
 async function stakeAction(action) {
@@ -564,26 +564,26 @@ async function stakeAction(action) {
   setText("stake-result", "");
   setText("stake-error", "");
   try {
-    if (!sdk.isValidAddress(validator)) throw new Error("Pilih/isi alamat validator yang valid dulu.");
+    if (!sdk.isValidAddress(validator)) throw new Error("Select or enter a valid validator address first.");
     const feeZelStr = parseAmountOrThrow($("stake-fee").value, "Fee");
     let result;
     if (action === "claim") {
       result = await client.claimReward(session.wallet, validator, { feeZelStr });
     } else {
-      const amount = parseAmountOrThrow($("stake-amount").value, "Jumlah");
+      const amount = parseAmountOrThrow($("stake-amount").value, "Amount");
       result = action === "delegate"
         ? await client.delegate(session.wallet, validator, amount, { feeZelStr })
         : await client.undelegate(session.wallet, validator, amount, { feeZelStr });
     }
     $("stake-result").innerHTML =
-      `Berhasil! Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
-      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">Lihat di explorer</a>`;
+      `Success! Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
+      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
     refreshDashboard();
     loadValidators();
     loadMyStaking();
     loadHistory();
   } catch (err) {
-    setText("stake-error", `Gagal: ${errorMessage(err)}`);
+    setText("stake-error", `Failed: ${errorMessage(err)}`);
   }
 }
 $("btn-delegate").addEventListener("click", () => stakeAction("delegate"));
@@ -596,7 +596,7 @@ function parseJsonArgs(id) {
   try {
     return JSON.parse(text);
   } catch {
-    throw new Error("Argumen harus JSON yang valid, contoh {\"amount\": 5}.");
+    throw new Error("Arguments must be valid JSON, e.g. {\"amount\": 5}.");
   }
 }
 function outcomeText(result) {
@@ -607,9 +607,9 @@ $("btn-view").addEventListener("click", async () => {
   setText("view-error", "");
   try {
     const address = $("view-address").value.trim();
-    if (!sdk.isValidAddress(address)) throw new Error("Alamat contract tidak valid.");
+    if (!sdk.isValidAddress(address)) throw new Error("Contract address is invalid.");
     const method = $("view-method").value.trim();
-    if (!method) throw new Error("Method wajib diisi.");
+    if (!method) throw new Error("Method is required.");
     const result = await client.viewContract(address, method, parseJsonArgs("view-args"));
     const out = $("view-output");
     out.textContent = result.return_json !== undefined
@@ -617,20 +617,20 @@ $("btn-view").addEventListener("click", async () => {
       : outcomeText(result);
     out.classList.remove("hidden");
   } catch (err) {
-    setText("view-error", `View gagal: ${errorMessage(err)}`);
+    setText("view-error", `View failed: ${errorMessage(err)}`);
   }
 });
 $("btn-call-review").addEventListener("click", () => {
   try {
     const address = $("call-address").value.trim();
-    if (!sdk.isValidAddress(address)) throw new Error("Alamat contract tidak valid.");
-    if (!$("call-method").value.trim()) throw new Error("Method wajib diisi.");
+    if (!sdk.isValidAddress(address)) throw new Error("Contract address is invalid.");
+    if (!$("call-method").value.trim()) throw new Error("Method is required.");
     parseJsonArgs("call-args");
     setText("call-confirm-text",
-      `Kamu akan memanggil ${$("call-method").value.trim()} di ${address} ` +
-      `dengan lampiran ${$("call-attached").value.trim() || "0"} ZEL dan gas limit ` +
-      `${$("call-gas").value}. Fee gas dipotong dari saldo; sisa gas yang ` +
-      "tidak terpakai kembali. Transaksi contract yang gagal tetap memotong fee gas terpakai.");
+      `You are about to call ${$("call-method").value.trim()} at ${address} ` +
+      `with ${$("call-attached").value.trim() || "0"} ZEL attached and a gas limit of ` +
+      `${$("call-gas").value}. The gas fee is deducted from your balance; unused gas ` +
+      "is refunded. Failed contract transactions still charge the gas fee used.");
     setText("call-error", "");
     $("call-confirm").classList.remove("hidden");
   } catch (err) {
@@ -653,14 +653,14 @@ $("btn-call-confirm").addEventListener("click", async () => {
       },
     );
     $("call-result").innerHTML =
-      `Call terkirim! Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
-      `status outcome: ${escapeHtml(result.outcome?.status ?? "?")}. ` +
-      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">Lihat di explorer</a>`;
+      `Call submitted! Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
+      `outcome status: ${escapeHtml(result.outcome?.status ?? "?")}. ` +
+      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
     setText("call-error", "");
     refreshDashboard();
     loadHistory();
   } catch (err) {
-    setText("call-error", `Call gagal: ${errorMessage(err)}`);
+    setText("call-error", `Call failed: ${errorMessage(err)}`);
   } finally {
     btn.disabled = false;
   }
@@ -670,15 +670,15 @@ let deployFileName = "";
 $("btn-deploy-review").addEventListener("click", async () => {
   try {
     const file = $("deploy-file").files?.[0];
-    if (!file) throw new Error("Pilih file .wasm dulu.");
+    if (!file) throw new Error("Select a .wasm file first.");
     parseJsonArgs("deploy-args");
     deployBytes = new Uint8Array(await file.arrayBuffer());
     deployFileName = file.name;
     setText("deploy-confirm-text",
-      `Kamu akan deploy ${deployFileName} (${deployBytes.length} byte) dengan ` +
-      `lampiran ${$("deploy-attached").value.trim() || "0"} ZEL dan gas limit ` +
-      `${$("deploy-gas").value}. Kode contract bersifat immutable setelah deploy, ` +
-      "dan ada storage deposit yang terkunci dari saldo.");
+      `You are about to deploy ${deployFileName} (${deployBytes.length} bytes) with ` +
+      `${$("deploy-attached").value.trim() || "0"} ZEL attached and a gas limit of ` +
+      `${$("deploy-gas").value}. Contract code is immutable after deployment, ` +
+      "and a storage deposit is locked from your balance.");
     setText("deploy-error", "");
     $("deploy-confirm").classList.remove("hidden");
   } catch (err) {
@@ -690,7 +690,7 @@ $("btn-deploy-confirm").addEventListener("click", async () => {
   const btn = $("btn-deploy-confirm");
   btn.disabled = true;
   try {
-    if (!deployBytes) throw new Error("Pilih file .wasm dan periksa dulu.");
+    if (!deployBytes) throw new Error("Select a .wasm file and review first.");
     const result = await client.deployContract(
       session.wallet,
       deployBytes,
@@ -702,11 +702,11 @@ $("btn-deploy-confirm").addEventListener("click", async () => {
     );
     const contractAddress = result.outcome?.contract_address;
     $("deploy-result").innerHTML =
-      `Deploy terkirim! Tx <span class="mono">${escapeHtml(result.tx_id)}</span>` +
+      `Deployment submitted! Tx <span class="mono">${escapeHtml(result.tx_id)}</span>` +
       (contractAddress
-        ? `<br>Alamat contract: <span class="mono">${escapeHtml(contractAddress)}</span>`
-        : ` status outcome: ${escapeHtml(result.outcome?.status ?? "?")}`) +
-      ` <a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">Lihat di explorer</a>`;
+        ? `<br>Contract address: <span class="mono">${escapeHtml(contractAddress)}</span>`
+        : ` outcome status: ${escapeHtml(result.outcome?.status ?? "?")}`) +
+      ` <a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
     if (contractAddress) {
       $("view-address").value = contractAddress;
       $("call-address").value = contractAddress;
@@ -715,14 +715,14 @@ $("btn-deploy-confirm").addEventListener("click", async () => {
     refreshDashboard();
     loadHistory();
   } catch (err) {
-    setText("deploy-error", `Deploy gagal: ${errorMessage(err)}`);
+    setText("deploy-error", `Deployment failed: ${errorMessage(err)}`);
   } finally {
     btn.disabled = false;
   }
 });
 
 // --- Swap (AMM ZEL ⇄ ZUSD) ---
-let swapConfig = null; // { amm, token, symbol } dari ../swap-config.json
+let swapConfig = null; // { amm, token, symbol } from ../swap-config.json
 let poolState = null; // { reserveZel, reserveToken, totalLp, symbol } BigInt
 
 async function loadSwapConfig() {
@@ -731,7 +731,7 @@ async function loadSwapConfig() {
   try {
     const res = await fetch("../swap-config.json", { cache: "no-store" });
     if (res.ok) fileConfig = await res.json();
-  } catch { /* konfigurasi file opsional; pengaturan manual tetap bisa */ }
+  } catch { /* file config is optional; manual settings still work */ }
   swapConfig = {
     amm: configValue("amm", "zeles.ammAddress", fileConfig.amm || ""),
     token: configValue("token", "zeles.tokenAddress", fileConfig.token || ""),
@@ -742,14 +742,14 @@ async function loadSwapConfig() {
 
 function parseBaseUnits(text, label) {
   const trimmed = String(text).trim();
-  if (!trimmed) throw new Error(`${label} wajib diisi.`);
-  return BigInt(sdk.parseZelAmount(trimmed)); // 9 desimal untuk ZEL dan ZUSD
+  if (!trimmed) throw new Error(`${label} is required.`);
+  return BigInt(sdk.parseZelAmount(trimmed)); // 9 decimals for ZEL and ZUSD
 }
 
 function slippageBps() {
   const pct = Number.parseFloat($("swap-slippage").value);
   if (!Number.isFinite(pct) || pct < 0 || pct > 50) {
-    throw new Error("Toleransi slippage harus 0–50%.");
+    throw new Error("Slippage tolerance must be 0–50%.");
   }
   return BigInt(Math.round(pct * 100));
 }
@@ -763,18 +763,18 @@ function quoteOut(amountIn, reserveIn, reserveOut) {
 function updateSwapEstimate() {
   const el = $("swap-estimate");
   if (!poolState) {
-    el.textContent = "Pool belum termuat.";
+    el.textContent = "Pool not loaded yet.";
     return;
   }
   let amountIn;
   try {
-    amountIn = parseBaseUnits($("swap-amount").value || "0", "Jumlah");
+    amountIn = parseBaseUnits($("swap-amount").value || "0", "Amount");
   } catch {
-    el.textContent = "Isi jumlah yang valid untuk melihat estimasi.";
+    el.textContent = "Enter a valid amount to see the estimate.";
     return;
   }
   if (amountIn <= 0n) {
-    el.textContent = "Estimasi terima akan tampil di sini.";
+    el.textContent = "The estimated amount received will appear here.";
     return;
   }
   const zelIn = $("swap-direction").value === "zel-to-token";
@@ -787,9 +787,9 @@ function updateSwapEstimate() {
   const inSymbol = zelIn ? "ZEL" : poolState.symbol;
   const outSymbol = zelIn ? poolState.symbol : "ZEL";
   el.textContent =
-    `Estimasi terima: ${fmtBase(out)} ${outSymbol} · ` +
-    `harga 1 ${inSymbol} ≈ ${spot.toPrecision(6)} ${outSymbol} · ` +
-    `price impact ${impact.toFixed(2)}% · fee pool 0,3%`;
+    `Estimated received: ${fmtBase(out)} ${outSymbol} · ` +
+    `price 1 ${inSymbol} ≈ ${spot.toPrecision(6)} ${outSymbol} · ` +
+    `price impact ${impact.toFixed(2)}% · pool fee 0.3%`;
 }
 
 async function loadSwap() {
@@ -800,7 +800,7 @@ async function loadSwap() {
     $("set-token").value = config.token;
     if (!sdk.isValidAddress(config.amm) || !sdk.isValidAddress(config.token)) {
       setText("swap-pool-info",
-        "Pool Swap belum terkonfigurasi di jaringan ini. Isi alamat contract pool dan token di Pengaturan.");
+        "The Swap pool is not configured on this network. Enter the pool and token contract addresses in Settings.");
       return;
     }
     const [pool, zelBalance, tokenBalance, lp] = await Promise.all([
@@ -810,7 +810,7 @@ async function loadSwap() {
       client.viewContract(config.amm, "lp_balance", { address: session.wallet.address }),
     ]);
     const info = pool.return_json;
-    if (!info) throw new Error("pool tidak menjawab");
+    if (!info) throw new Error("pool did not respond");
     poolState = {
       reserveZel: BigInt(info.reserve_zel),
       reserveToken: BigInt(info.reserve_token),
@@ -819,21 +819,21 @@ async function loadSwap() {
     };
     setText("swap-token-symbol", poolState.symbol);
     setText("swap-pool-info",
-      `Pool ${shortAddr(config.amm)} · reserve ${fmtBase(poolState.reserveZel)} ZEL / ` +
-      `${fmtBase(poolState.reserveToken)} ${poolState.symbol} · fee swap 0,3%`);
+      `Pool ${shortAddr(config.amm)} · reserves ${fmtBase(poolState.reserveZel)} ZEL / ` +
+      `${fmtBase(poolState.reserveToken)} ${poolState.symbol} · swap fee 0.3%`);
     setText("swap-bal-zel", zelBalance.balance_zel ?? fmtBase(zelBalance.balance_base_units));
     setText("swap-bal-token", fmtBase(tokenBalance.return_json?.balance ?? "0"));
     setText("swap-bal-lp", fmtBase(lp.return_json?.lp_balance ?? "0"));
     setText("swap-error", "");
     updateSwapEstimate();
   } catch (err) {
-    setText("swap-error", `Gagal memuat pool: ${errorMessage(err)}`);
+    setText("swap-error", `Failed to load pool: ${errorMessage(err)}`);
   }
 }
 
 function ensureOutcomeSuccess(result, label) {
   if (result?.outcome?.status === "failed") {
-    throw new Error(`${label} gagal di chain: ${result.outcome.error || "revert"}`);
+    throw new Error(`${label} failed on-chain: ${result.outcome.error || "revert"}`);
   }
   return result;
 }
@@ -854,15 +854,15 @@ $("btn-swap").addEventListener("click", async () => {
   setText("swap-error", "");
   try {
     if (!poolState) await loadSwap();
-    if (!poolState) throw new Error("Pool belum termuat.");
+    if (!poolState) throw new Error("Pool not loaded yet.");
     const config = await loadSwapConfig();
     const zelIn = $("swap-direction").value === "zel-to-token";
-    const amountIn = parseBaseUnits($("swap-amount").value, "Jumlah");
-    if (amountIn <= 0n) throw new Error("Jumlah harus lebih dari 0.");
+    const amountIn = parseBaseUnits($("swap-amount").value, "Amount");
+    if (amountIn <= 0n) throw new Error("Amount must be greater than 0.");
     const reserveIn = zelIn ? poolState.reserveZel : poolState.reserveToken;
     const reserveOut = zelIn ? poolState.reserveToken : poolState.reserveZel;
     const estimated = quoteOut(amountIn, reserveIn, reserveOut);
-    if (estimated <= 0n) throw new Error("Jumlah terlalu kecil untuk pool ini.");
+    if (estimated <= 0n) throw new Error("Amount is too small for this pool.");
     const minOut = (estimated * (10000n - slippageBps())) / 10000n;
     const deadlineHeight = await swapDeadline();
     let result;
@@ -872,7 +872,7 @@ $("btn-swap").addEventListener("click", async () => {
         { deadlineHeight },
       );
     } else {
-      setText("swap-result", "Menyetujui pool menarik token…");
+      setText("swap-result", "Approving the pool to pull tokens…");
       ensureOutcomeSuccess(
         await client.approveToken(session.wallet, config.token, config.amm, amountIn),
         "Approve",
@@ -883,13 +883,13 @@ $("btn-swap").addEventListener("click", async () => {
     }
     ensureOutcomeSuccess(result, "Swap");
     $("swap-result").innerHTML =
-      `Swap berhasil. Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
-      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">Lihat di explorer</a>`;
+      `Swap successful. Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
+      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
     refreshDashboard();
     loadHistory();
     await loadSwap();
   } catch (err) {
-    setText("swap-error", `Swap gagal: ${errorMessage(err)}`);
+    setText("swap-error", `Swap failed: ${errorMessage(err)}`);
   } finally {
     btn.disabled = false;
   }
@@ -901,10 +901,10 @@ $("btn-add-liquidity").addEventListener("click", async () => {
   setText("liq-error", "");
   try {
     if (!poolState) await loadSwap();
-    if (!poolState) throw new Error("Pool belum termuat.");
+    if (!poolState) throw new Error("Pool not loaded yet.");
     const config = await loadSwapConfig();
-    const zelIn = parseBaseUnits($("liq-zel").value, "ZEL ditambahkan");
-    const tokenIn = parseBaseUnits($("liq-token").value, "Token ditambahkan");
+    const zelIn = parseBaseUnits($("liq-zel").value, "ZEL to add");
+    const tokenIn = parseBaseUnits($("liq-token").value, "Token to add");
     let estimatedLp = 0n;
     if (poolState.totalLp > 0n && poolState.reserveZel > 0n && poolState.reserveToken > 0n) {
       const byZel = (zelIn * poolState.totalLp) / poolState.reserveZel;
@@ -912,7 +912,7 @@ $("btn-add-liquidity").addEventListener("click", async () => {
       estimatedLp = byZel < byToken ? byZel : byToken;
     }
     const minLp = (estimatedLp * (10000n - slippageBps())) / 10000n;
-    setText("liq-result", "Menyetujui pool menarik token…");
+    setText("liq-result", "Approving the pool to pull tokens…");
     ensureOutcomeSuccess(
       await client.approveToken(session.wallet, config.token, config.amm, tokenIn),
       "Approve",
@@ -922,16 +922,16 @@ $("btn-add-liquidity").addEventListener("click", async () => {
         session.wallet, config.amm, $("liq-zel").value.trim(), tokenIn, minLp,
         { deadlineHeight: await swapDeadline() },
       ),
-      "Tambah likuiditas",
+      "Add liquidity",
     );
     $("liq-result").innerHTML =
-      `Likuiditas ditambahkan. Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
-      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">Lihat di explorer</a>`;
+      `Liquidity added. Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
+      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
     refreshDashboard();
     loadHistory();
     await loadSwap();
   } catch (err) {
-    setText("liq-error", `Tambah likuiditas gagal: ${errorMessage(err)}`);
+    setText("liq-error", `Failed to add liquidity: ${errorMessage(err)}`);
   } finally {
     btn.disabled = false;
   }
@@ -943,9 +943,9 @@ $("btn-remove-liquidity").addEventListener("click", async () => {
   setText("liq-error", "");
   try {
     if (!poolState) await loadSwap();
-    if (!poolState || poolState.totalLp <= 0n) throw new Error("Pool belum termuat.");
+    if (!poolState || poolState.totalLp <= 0n) throw new Error("Pool not loaded yet.");
     const config = await loadSwapConfig();
-    const lpAmount = parseBaseUnits($("liq-remove").value, "LP ditarik");
+    const lpAmount = parseBaseUnits($("liq-remove").value, "LP to withdraw");
     const estZel = (lpAmount * poolState.reserveZel) / poolState.totalLp;
     const estToken = (lpAmount * poolState.reserveToken) / poolState.totalLp;
     const keep = 10000n - slippageBps();
@@ -955,27 +955,27 @@ $("btn-remove-liquidity").addEventListener("click", async () => {
         (estZel * keep) / 10000n, (estToken * keep) / 10000n,
         { deadlineHeight: await swapDeadline() },
       ),
-      "Tarik likuiditas",
+      "Remove liquidity",
     );
     $("liq-result").innerHTML =
-      `Likuiditas ditarik. Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
-      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">Lihat di explorer</a>`;
+      `Liquidity withdrawn. Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
+      `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
     refreshDashboard();
     loadHistory();
     await loadSwap();
   } catch (err) {
-    setText("liq-error", `Tarik likuiditas gagal: ${errorMessage(err)}`);
+    setText("liq-error", `Failed to remove liquidity: ${errorMessage(err)}`);
   } finally {
     btn.disabled = false;
   }
 });
 
-// --- Riwayat ---
+// --- History ---
 const KIND_LABELS = {
   transfer: "Transfer",
   delegate: "Delegate",
   undelegate: "Undelegate",
-  claim_reward: "Klaim reward",
+  claim_reward: "Claim reward",
   deploy_contract: "Deploy contract",
   call_contract: "Call contract",
 };
@@ -988,12 +988,12 @@ async function loadHistory() {
     $("history-body").innerHTML = txs.length ? txs.map((record) => {
       const tx = record.tx || {};
       const kind = KIND_LABELS[tx.kind] || tx.kind || "transfer";
-      const direction = tx.from === me && tx.to === me ? "sendiri"
-        : tx.from === me ? "keluar" : "masuk";
+      const direction = tx.from === me && tx.to === me ? "self"
+        : tx.from === me ? "out" : "in";
       const failed = record.outcome && record.outcome.status === "failed";
       return `<tr>
         <td>${escapeHtml(record.height ?? "?")}</td>
-        <td>${escapeHtml(kind)}${failed ? ' <span class="badge jailed">gagal</span>' : ""}</td>
+        <td>${escapeHtml(kind)}${failed ? ' <span class="badge jailed">failed</span>' : ""}</td>
         <td>${direction}</td>
         <td>${escapeHtml(fmtBase(tx.amount))} ZEL</td>
         <td>${escapeHtml(fmtBase(record.outcome?.fee_charged ?? tx.fee))} ZEL</td>
@@ -1001,15 +1001,15 @@ async function loadHistory() {
           class="mono" title="${escapeHtml(record.tx_id)}">${escapeHtml(shortAddr(record.tx_id))}</a></td>
       </tr>`;
     }).join("")
-      : '<tr><td colspan="6">Belum ada transaksi. Klaim faucet dulu di tab Terima.</td></tr>';
+      : '<tr><td colspan="6">No transactions yet. Claim from the faucet in the Receive tab.</td></tr>';
     setText("history-error", "");
   } catch (err) {
-    setText("history-error", `Gagal memuat riwayat: ${errorMessage(err)}`);
+    setText("history-error", `Failed to load history: ${errorMessage(err)}`);
   }
 }
 $("btn-history-refresh").addEventListener("click", loadHistory);
 
-// --- Pengaturan ---
+// --- Settings ---
 $("btn-save-settings").addEventListener("click", () => {
   localStorage.setItem("zeles.rpcUrl", $("set-rpc").value.trim());
   localStorage.setItem("zeles.explorerUrl", $("set-explorer").value.trim());
@@ -1019,21 +1019,21 @@ $("btn-save-settings").addEventListener("click", () => {
   swapConfig = null;
   poolState = null;
   client = new sdk.ZelesClient(rpcUrl());
-  setText("settings-feedback", "Pengaturan tersimpan.");
+  setText("settings-feedback", "Settings saved.");
   refreshDashboard();
 });
 $("btn-switch-account").addEventListener("click", async () => {
   try {
     const accountIndex = Number.parseInt($("set-account").value, 10);
     if (!Number.isInteger(accountIndex) || accountIndex < 0) {
-      throw new Error("Indeks akun harus bilangan bulat >= 0.");
+      throw new Error("Account index must be an integer >= 0.");
     }
     session.accountIndex = accountIndex;
     session.wallet = sdk.walletFromMnemonic(session.phrase, {
       passphrase: session.passphrase,
       accountIndex,
     });
-    // Simpan indeks baru ke salinan terenkripsi (kunci sudah di memori sesi).
+    // Save the new index to the encrypted copy (key is already in session memory).
     await saveWallet(session.key, session.saltB64, {
       phrase: session.phrase,
       passphrase: session.passphrase,
@@ -1057,8 +1057,8 @@ $("btn-export").addEventListener("click", async () => {
     $("export-password").value = "";
     renderSeedGrid($("export-grid"), data.phrase);
     setText("export-passphrase-note", data.passphrase
-      ? "Wallet ini juga memakai passphrase BIP39. Passphrase tidak ditampilkan di sini; Anda harus mengingatnya sendiri."
-      : "Wallet ini tidak memakai passphrase BIP39.");
+      ? "This wallet also uses a BIP39 passphrase. The passphrase is not shown here; you must remember it yourself."
+      : "This wallet does not use a BIP39 passphrase.");
     $("export-output").classList.remove("hidden");
     setText("export-error", "");
   } catch (err) {
@@ -1070,7 +1070,7 @@ $("btn-export-hide").addEventListener("click", () => {
   $("export-grid").innerHTML = "";
 });
 
-// --- Boot: muat SDK + WASM ---
+// --- Boot: load SDK + WASM ---
 (async function boot() {
   try {
     sdk = await import("../sdk/index.js");
@@ -1078,7 +1078,7 @@ $("btn-export-hide").addEventListener("click", () => {
   } catch (err) {
     $("screen-loading").classList.add("hidden");
     const box = $("wasm-error");
-    box.textContent = "Wallet tidak dapat dimuat. Muat ulang halaman ini.";
+    box.textContent = "The wallet could not be loaded. Please reload this page.";
     box.classList.remove("hidden");
     return;
   }

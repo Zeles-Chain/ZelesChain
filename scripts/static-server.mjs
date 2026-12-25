@@ -38,7 +38,7 @@ const server = createServer(async (req, res) => {
     const info = await stat(filePath).catch(() => null);
     if (!info || !info.isFile()) {
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("404 tidak ditemukan");
+      res.end("404 not found");
       return;
     }
     const body = await readFile(filePath);

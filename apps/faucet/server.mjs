@@ -274,7 +274,7 @@ function statusPayload(extra = {}) {
 async function handleStatus(res) {
   if (!(await ensureSdk())) {
     sendJson(res, 503, statusPayload({
-      error: "SDK/WASM ZELES belum tersedia di server faucet; klaim belum bisa diproses.",
+      error: "The ZELES SDK/WASM is not available on the faucet server yet; claims cannot be processed.",
     }));
     return;
   }
@@ -290,7 +290,7 @@ async function handleStatus(res) {
     }));
   } catch {
     sendJson(res, 503, statusPayload({
-      error: `RPC devnet tidak terjangkau di ${RPC_URL}.`,
+      error: `Network RPC is unreachable at ${RPC_URL}.`,
       faucet_address: faucetWallet.address,
     }));
   }
@@ -307,26 +307,26 @@ function enqueue(task) {
 async function processClaim(address, captchaToken, ip, inviteCode) {
   // Validasi format dulu (400) bahkan sebelum SDK siap.
   if (typeof address !== "string" || !/^zel[0-9a-f]{68}$/.test(address)) {
-    return [400, { error: "Alamat tidak valid: harus zel + 68 karakter hex kecil." }];
+    return [400, { error: "Invalid address: it must be zel + 68 lowercase hex characters." }];
   }
   if (!(await ensureSdk())) {
-    return [503, { error: "SDK/WASM ZELES belum tersedia di server faucet." }];
+    return [503, { error: "The ZELES SDK/WASM is not available on the faucet server yet." }];
   }
   if (typeof sdk.isValidAddress === "function" && !sdk.isValidAddress(address)) {
-    return [400, { error: "Checksum alamat tidak cocok." }];
+    return [400, { error: "Address checksum does not match." }];
   }
   if (!(await verifyCaptcha(captchaToken, ip).catch(() => false))) {
-    return [400, { error: "Verifikasi captcha gagal. Muat ulang halaman dan coba lagi." }];
+    return [400, { error: "Captcha verification failed. Reload the page and try again." }];
   }
   const now = Date.now();
   const cooldownMs = COOLDOWN_SECS * 1000;
   for (const [label, last] of [
-    ["alamat ini", state.claims[address]],
-    ["IP ini", state.ips[ip]],
+    ["this address", state.claims[address]],
+    ["this IP", state.ips[ip]],
   ]) {
     if (last && now - last < cooldownMs) {
       return [429, {
-        error: `Cooldown aktif untuk ${label}. Satu klaim per ${COOLDOWN_SECS} detik.`,
+        error: `Cooldown active for ${label}. One claim per ${COOLDOWN_SECS} seconds.`,
         retry_after_secs: Math.ceil((cooldownMs - (now - last)) / 1000),
       }];
     }
@@ -345,7 +345,7 @@ async function processClaim(address, captchaToken, ip, inviteCode) {
   const maxBalanceBase = parseZelToBase(tier.maxBalanceZel);
   if (dailyRemainingBase() < amountBase) {
     return [429, {
-      error: "Budget faucet hari ini sudah habis. Coba lagi besok (reset UTC).",
+      error: "Today's faucet budget is used up. Try again tomorrow (UTC reset).",
       retry_after_secs: secsUntilUtcMidnight(),
     }];
   }
@@ -357,22 +357,22 @@ async function processClaim(address, captchaToken, ip, inviteCode) {
       client.balance(faucetWallet.address),
     ]);
   } catch {
-    return [503, { error: `RPC devnet tidak terjangkau di ${RPC_URL}.` }];
+    return [503, { error: `Network RPC is unreachable at ${RPC_URL}.` }];
   }
   const recipientBase = recipient.balance_base_units !== undefined
     ? BigInt(recipient.balance_base_units)
     : parseZelToBase(recipient.balance_zel ?? "0");
   if (recipientBase > maxBalanceBase) {
     return [400, {
-      error: `Saldo alamat ini sudah di atas batas faucet (${tier.maxBalanceZel} ZEL). ` +
-        "Faucet untuk yang saldonya masih kecil.",
+      error: `This address balance is already above the faucet limit (${tier.maxBalanceZel} ZEL). ` +
+        "The faucet is for addresses with a small balance.",
     }];
   }
   const faucetBase = faucetBalance.balance_base_units !== undefined
     ? BigInt(faucetBalance.balance_base_units)
     : parseZelToBase(faucetBalance.balance_zel ?? "0");
   if (faucetBase < amountBase) {
-    return [503, { error: "Saldo faucet kosong. Operator perlu mengisi ulang akun faucet." }];
+    return [503, { error: "The faucet balance is empty. The operator needs to refill the faucet account." }];
   }
   let result;
   try {
@@ -380,7 +380,7 @@ async function processClaim(address, captchaToken, ip, inviteCode) {
       feeZelStr: sdk.DRAFT_DEFAULT_FEE_ZEL || "0.001",
     });
   } catch (err) {
-    return [503, { error: `Transfer faucet gagal: ${err.message || err}` }];
+    return [503, { error: `Faucet transfer failed: ${err.message || err}` }];
   }
   state.claims[address] = Date.now();
   state.ips[ip] = Date.now();
@@ -416,7 +416,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/status") {
       if (rateLimited(ip, 120)) {
-        sendJson(res, 429, { error: "Terlalu banyak permintaan. Pelan-pelan ya." });
+        sendJson(res, 429, { error: "Too many requests. Please slow down." });
         return;
       }
       await handleStatus(res);
@@ -425,7 +425,7 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/claim") {
       if (rateLimited(ip, 30)) {
         sendJson(res, 429, {
-          error: "Terlalu banyak percobaan klaim dari IP ini.",
+          error: "Too many claim attempts from this IP.",
           retry_after_secs: 60,
         });
         return;
@@ -434,7 +434,7 @@ const server = createServer(async (req, res) => {
       try {
         body = JSON.parse(await readBody(req) || "{}");
       } catch {
-        sendJson(res, 400, { error: "Body harus JSON: {\"address\": \"zel...\"}." });
+        sendJson(res, 400, { error: "Body must be JSON: {\"address\": \"zel...\"}." });
         return;
       }
       const [status, payload] = await enqueue(
@@ -443,10 +443,10 @@ const server = createServer(async (req, res) => {
       sendJson(res, status, payload);
       return;
     }
-    sendJson(res, 404, { error: "Tidak ditemukan." });
+    sendJson(res, 404, { error: "Not found." });
   } catch (err) {
     console.error("Error faucet:", err.message || err);
-    if (!res.headersSent) sendJson(res, 500, { error: "Error internal faucet." });
+    if (!res.headersSent) sendJson(res, 500, { error: "Internal faucet error." });
   }
 });
 

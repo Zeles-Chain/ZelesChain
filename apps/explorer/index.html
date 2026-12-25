@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ZELES Explorer — Testnet</title>
-<meta name="description" content="ZELES Explorer untuk ZELES Testnet: block, transaksi, alamat, validator, dan contract.">
+<meta name="description" content="ZELES Explorer for ZELES Testnet: blocks, transactions, addresses, validators, and contracts.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -16,32 +16,32 @@
     <div><strong>ZELES Explorer</strong> <span class="net-badge">ZELES Testnet</span></div>
     <div class="tagline">Post-Quantum. Proof-of-Stake. Built to Last.</div>
   </div>
-  <nav class="app-nav" aria-label="Navigasi ZELES">
+  <nav class="app-nav" aria-label="ZELES navigation">
     <a href="../wallet/">Wallet</a>
     <a id="nav-faucet" href="http://127.0.0.1:18081/">Faucet</a>
     <a href="#/" aria-current="page">Explorer</a>
-    <a href="#/validators">Validator</a>
+    <a href="#/validators">Validators</a>
   </nav>
 </header>
 <main>
   <section class="card">
     <form id="search-form" class="search-row">
-      <label for="search-input" class="sr-only">Cari height, tx id, atau alamat</label>
+      <label for="search-input" class="sr-only">Search height, tx id, or address</label>
       <input id="search-input" type="text" autocomplete="off" spellcheck="false"
-        placeholder="Cari: height block, tx id (64 hex), atau alamat zel…">
-      <button type="submit">Cari</button>
+        placeholder="Search: block height, tx id (64 hex), or zel… address">
+      <button type="submit">Search</button>
     </form>
     <p id="search-error" class="error" role="alert"></p>
-    <p class="hint">Jaringan: <span class="mono">zeles-testnet-1</span> ·
+    <p class="hint">Network: <span class="mono">zeles-testnet-1</span> ·
       RPC <span class="mono" id="rpc-url-label"></span></p>
   </section>
   <div id="app" aria-live="polite">
-    <section class="card"><p>Memuat data jaringan…</p></section>
+    <section class="card"><p>Loading network data…</p></section>
   </div>
 </main>
 <footer>
   ZELES CHAIN — Post-Quantum. Proof-of-Stake. Built to Last.<br>
-  ZELES Testnet · Token testnet untuk pengembangan.
+  ZELES Testnet · Testnet token for development.
 </footer>
 <script type="module" src="app.js"></script>
 </body>

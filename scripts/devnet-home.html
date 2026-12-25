@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="id">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ZELES CHAIN — Testnet</title>
-<meta name="description" content="ZELES Testnet: jaringan Proof-of-Stake dengan tanda tangan post-quantum ML-DSA-44 dan smart contract WASM.">
+<meta name="description" content="ZELES Testnet: a Proof-of-Stake network with ML-DSA-44 post-quantum signatures and WASM smart contracts.">
 <style>
   :root { color-scheme: dark; --orange:#FF6B00; --surface:#111; --surface-2:#1a1a1a;
           --border:#2c2c2c; --text:#f5f5f5; --muted:#b8b8b8; }
@@ -56,7 +56,7 @@
 <header class="top">
   <img class="logo" src="assets/zeles-logo.png" alt="ZELES CHAIN">
   <span class="net-badge">ZELES Testnet</span>
-  <nav class="app-nav" aria-label="Navigasi ZELES">
+  <nav class="app-nav" aria-label="ZELES navigation">
     <a href="wallet/">Wallet</a>
     <a id="nav-faucet" href="http://127.0.0.1:18081/">Faucet</a>
     <a href="explorer/">Explorer</a>
@@ -67,53 +67,53 @@
     <img class="logo" src="assets/zeles-logo.png" alt="ZELES">
     <p class="tagline">Post-Quantum. Proof-of-Stake. Built to Last.</p>
     <h1>ZELES Testnet</h1>
-    <p class="lead">Jaringan Proof-of-Stake dengan tanda tangan post-quantum
-      ML-DSA-44, smart contract WASM, dan fee yang dapat diprediksi.
-      Buat wallet, dapatkan ZEL dari faucet, lalu mulai bertransaksi.</p>
+    <p class="lead">A Proof-of-Stake network with ML-DSA-44 post-quantum signatures,
+      WASM smart contracts, and predictable fees.
+      Create a wallet, get ZEL from the faucet, and start transacting.</p>
   </section>
 
-  <section class="stats" aria-label="Statistik jaringan">
+  <section class="stats" aria-label="Network statistics">
     <div class="stat"><div class="value" id="stat-height">—</div><div class="label">Block height</div></div>
-    <div class="stat"><div class="value" id="stat-validators">—</div><div class="label">Validator aktif</div></div>
+    <div class="stat"><div class="value" id="stat-validators">—</div><div class="label">Active validators</div></div>
     <div class="stat"><div class="value" id="stat-finality">—</div><div class="label">Finality</div></div>
     <div class="stat"><div class="value" id="stat-chain">zeles-testnet-1</div><div class="label">Chain ID</div></div>
   </section>
-  <p id="net-status" style="color:var(--muted);margin-top:0">Menghubungi jaringan…</p>
+  <p id="net-status" style="color:var(--muted);margin-top:0">Connecting to the network…</p>
 
   <div class="grid">
     <a class="card" href="wallet/">
       <h2>Wallet</h2>
-      <p>Buat wallet dari seed phrase 24 kata, kelola ZEL, swap, staking, dan smart contract.</p>
+      <p>Create a wallet from a 24-word seed phrase, manage ZEL, swap, stake, and use smart contracts.</p>
     </a>
     <a class="card" id="faucet-link" href="http://127.0.0.1:18081/">
       <h2>Faucet</h2>
-      <p>Dapatkan ZEL Testnet untuk alamat wallet Anda.</p>
+      <p>Get Testnet ZEL for your wallet address.</p>
     </a>
     <a class="card" href="wallet/">
       <h2>Swap</h2>
-      <p>Tukar ZEL dan ZUSD di pool AMM, atau sediakan likuiditas dari tab Swap di wallet.</p>
+      <p>Trade ZEL and ZUSD in the AMM pool, or provide liquidity from the Swap tab in the wallet.</p>
     </a>
     <a class="card" href="explorer/">
       <h2>Explorer</h2>
-      <p>Lihat block, transaksi, alamat, validator, dan contract.</p>
+      <p>View blocks, transactions, addresses, validators, and contracts.</p>
     </a>
   </div>
 
   <section class="panel">
-    <h2>Mulai menggunakan ZELES Testnet</h2>
+    <h2>Getting started with ZELES Testnet</h2>
     <ol>
-      <li>Buka <strong>Wallet</strong>, buat wallet baru, catat 24 kata, lalu set password.</li>
-      <li>Dapatkan ZEL dari <strong>Faucet</strong>.</li>
-      <li>Kirim ZEL ke alamat lain dan lihat transaksinya di <strong>Explorer</strong>.</li>
-      <li>Tukar ZEL dan ZUSD melalui tab Swap di wallet.</li>
-      <li>Delegate ZEL ke validator melalui menu Staking.</li>
-      <li>Deploy contoh counter: unduh <a href="examples/hello-counter.wasm" download>hello-counter.wasm</a>, deploy dari menu Contract di wallet, lalu call <code>increment</code> dan view <code>get</code>.</li>
+      <li>Open the <strong>Wallet</strong>, create a new wallet, write down the 24 words, then set a password.</li>
+      <li>Get ZEL from the <strong>Faucet</strong>.</li>
+      <li>Send ZEL to another address and view the transaction in the <strong>Explorer</strong>.</li>
+      <li>Trade ZEL and ZUSD through the Swap tab in the wallet.</li>
+      <li>Delegate ZEL to a validator through the Staking menu.</li>
+      <li>Deploy the example counter: download <a href="examples/hello-counter.wasm" download>hello-counter.wasm</a>, deploy it from the Contract menu in the wallet, then call <code>increment</code> dan view <code>get</code>.</li>
     </ol>
   </section>
 </main>
 <footer>
   ZELES CHAIN — Post-Quantum. Proof-of-Stake. Built to Last.<br>
-  ZELES Testnet · Token testnet untuk pengembangan.
+  ZELES Testnet · Testnet token for development.
 </footer>
 <script>
   const params = new URLSearchParams(location.search);
@@ -132,9 +132,9 @@
         n.validators_active + " / " + n.validators_total;
       document.getElementById("stat-finality").textContent = n.finality;
       document.getElementById("stat-chain").textContent = n.chain_id;
-      el.textContent = "Jaringan terhubung · RPC " + rpc;
+      el.textContent = "Network connected · RPC " + rpc;
     } catch (e) {
-      el.textContent = "Tidak dapat terhubung ke jaringan. Coba lagi sebentar.";
+      el.textContent = "Unable to connect to the network. Please try again shortly.";
     }
   }
   refresh();
