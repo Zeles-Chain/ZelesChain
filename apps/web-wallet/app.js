@@ -3,6 +3,14 @@
 // the user's localStorage. No secret data is sent to a server:
 // the RPC only receives locally signed transactions.
 import { drawQrToCanvas } from "./qr.js";
+import {
+  connectState,
+  faucetCandidates,
+  initialRpcCandidate,
+  pickRpcCandidate,
+  rpcCandidates,
+  signingBlockReason,
+} from "./endpoint-selection.js";
 
 const STORAGE_KEY = "zeles.wallet.v1";
 // Tab-scoped unlock session: the seed payload is AES-GCM encrypted with
@@ -24,10 +32,31 @@ const HISTORY_PAGE_SIZE = 50;
 
 const $ = (id) => document.getElementById(id);
 const query = new URLSearchParams(location.search);
+// Native fetch must run with globalThis as its receiver; calling an
+// extracted reference throws "Illegal invocation" in browsers. Route
+// every wallet fetch through this wrapper so the receiver is explicit.
+function boundFetch(...args) {
+  return globalThis.fetch(...args);
+}
 
 let sdk = null; // ../sdk/index.js module once loaded
 let client = null;
 let session = null; // { phrase, passphrase, accountIndex, wallet, key, saltB64 }
+// RPC connection state. "connected" is set only after the endpoint
+// actually answers a health check; signing additionally requires a
+// balance loaded for the active account on the active endpoint.
+let activeRpcUrl = null;
+let activeRpcSource = null; // query | settings | discovery | default
+let rpcStatus = "unknown"; // unknown | checking | connected | disconnected | wrong-network
+let rpcStatusUrl = null;
+let rpcHealth = null;
+let rpcSettingsUnreachable = false;
+let balanceKnownFor = null; // address whose balance loaded successfully
+let balanceKnownUrl = null; // endpoint that balance came from
+let knownBalanceBase = null; // BigInt base units, when known
+let rpcResolveGen = 0;
+let rpcResolveActive = 0;
+let lastRpcResolveAt = 0;
 let refreshTimer = null;
 let lockTimer = null;
 let exportHideTimer = null;
@@ -60,8 +89,13 @@ function invalidateLoads() {
   for (const kind of Object.keys(loadGen)) loadGen[kind] += 1;
 }
 
-// --- Runtime config: query > settings (localStorage) > deployment/discovery
-// --- > localhost. Every candidate is scheme-validated before use.
+// --- Runtime config & endpoint failover ---
+// Priority: ?rpc= query pin > saved Settings endpoint (only while it
+// passes a health check) > discovery candidates (first healthy) >
+// built-in default. A stale saved tunnel URL therefore cannot lock
+// the wallet onto a dead host: when the Settings endpoint stops
+// answering, the healthy discovery candidate takes over and the
+// client is recreated. Every candidate is scheme-validated first.
 await window.ZELES_ENDPOINTS_READY?.catch(() => {});
 const DEPLOY_CONFIG = window.ZELES_CONFIG || {};
 
@@ -101,11 +135,28 @@ function firstValidEndpoint(candidates, options) {
   }
   return null;
 }
+function validatedList(values) {
+  const out = [];
+  for (const value of Array.isArray(values) ? values : []) {
+    const valid = validateEndpoint(value);
+    if (valid && !out.includes(valid)) out.push(valid);
+  }
+  return out;
+}
+function rpcCandidateInputs() {
+  return {
+    queryUrl: validateEndpoint(query.get("rpc")),
+    settingsUrl: validateEndpoint(storedValue("zeles.rpcUrl")),
+    discoveryUrls: validatedList(DEPLOY_CONFIG.rpcUrls),
+    discoveryUrl: validateEndpoint(DEPLOY_CONFIG.rpcUrl),
+    defaultUrl: validateEndpoint(sdk?.DRAFT_DEFAULT_RPC) ||
+      "http://127.0.0.1:26657",
+  };
+}
 function rpcUrl() {
-  return firstValidEndpoint([
-    query.get("rpc"), storedValue("zeles.rpcUrl"), DEPLOY_CONFIG.rpcUrl,
-    sdk?.DRAFT_DEFAULT_RPC,
-  ]) || "http://127.0.0.1:26657";
+  return activeRpcUrl ||
+    initialRpcCandidate(rpcCandidateInputs())?.url ||
+    "http://127.0.0.1:26657";
 }
 function explorerUrl() {
   return firstValidEndpoint([
@@ -115,33 +166,21 @@ function explorerUrl() {
 }
 // The faucet URL is an API base only; the nav link always points at the
 // static faucet page (../faucet/) and is never rewritten to the API host.
+function faucetCandidateInputs() {
+  return {
+    queryUrl: validateEndpoint(query.get("faucet")),
+    settingsUrl: validateEndpoint(storedValue("zeles.faucetUrl")),
+    discoveryUrls: validatedList(DEPLOY_CONFIG.faucetUrls),
+    discoveryUrl: validateEndpoint(DEPLOY_CONFIG.faucetUrl),
+    defaultUrl: "http://127.0.0.1:18081",
+  };
+}
 function faucetUrl() {
-  return firstValidEndpoint([
-    query.get("faucet"), storedValue("zeles.faucetUrl"), DEPLOY_CONFIG.faucetUrl,
-  ]) || "http://127.0.0.1:18081";
+  return faucetCandidates(faucetCandidateInputs())[0] ||
+    "http://127.0.0.1:18081";
 }
 function configValue(param, storageKey, fallback) {
   return query.get(param) || storedValue(storageKey) || fallback;
-}
-window.addEventListener("zeles:endpoints", () => {
-  if (!session || !sdk) return;
-  if (query.get("rpc") || storedValue("zeles.rpcUrl")) return;
-  client = new sdk.ZelesClient(rpcUrl());
-  const rpcField = $("set-rpc");
-  if (rpcField) rpcField.value = rpcUrl();
-  const faucetField = $("set-faucet");
-  if (faucetField && !query.get("faucet") && !storedValue("zeles.faucetUrl")) {
-    faucetField.value = faucetUrl();
-  }
-  refreshDashboard();
-  loadTokenBalances();
-});
-let lastRediscoverAt = 0;
-function requestEndpointRediscovery() {
-  const now = Date.now();
-  if (now - lastRediscoverAt < 20_000) return;
-  lastRediscoverAt = now;
-  window.ZELES_REDISCOVER_ENDPOINTS?.();
 }
 function expectedChainId() {
   const chainId = query.get("chainId") || DEPLOY_CONFIG.chainId;
@@ -155,20 +194,255 @@ function explorerTxLink(txId) {
 function defaultFee() {
   return sdk?.DRAFT_DEFAULT_FEE_ZEL || "0.001";
 }
-// Refuse to sign when the RPC reports a different chain than configured.
-async function assertChainId() {
+
+const RPC_PROBE_TIMEOUT_MS = 3_500;
+// Health-check one RPC candidate. Healthy means GET /health answers
+// with a recognisable payload on the expected chain (when known).
+async function probeRpc(url) {
+  try {
+    const init = { cache: "no-store", headers: { Accept: "application/json" } };
+    if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) {
+      init.signal = AbortSignal.timeout(RPC_PROBE_TIMEOUT_MS);
+    }
+    const res = await boundFetch(`${url}/health`, init);
+    if (!res.ok) return { ok: false, error: new Error(`HTTP ${res.status}`) };
+    const health = await res.json().catch(() => null);
+    if (!health || typeof health !== "object" ||
+        (health.status !== "ok" && health.chain_id == null &&
+         health.latest_height == null)) {
+      return { ok: false, error: new Error("unexpected /health response") };
+    }
+    const expected = expectedChainId();
+    const actual = health.chain_id ?? health.chainId ?? null;
+    if (expected && actual !== expected) {
+      return { ok: false, wrongChain: true, health };
+    }
+    return { ok: true, health };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+function renderRpcStatusLine() {
+  const dot = $("rpc-dot");
+  if (!session) {
+    dot?.classList.remove("on");
+    setText("rpc-status", "Not connected");
+    return;
+  }
+  dot?.classList.toggle("on", rpcStatus === "connected");
+  if (rpcStatus === "connected") {
+    const chainId = rpcHealth?.chain_id ?? rpcHealth?.chainId ??
+      expectedChainId() ?? "?";
+    const height = rpcHealth?.latest_height ?? rpcHealth?.height ?? "?";
+    setText("rpc-status",
+      `RPC connected · chain ${chainId} · height ${height}` +
+      (rpcSettingsUnreachable
+        ? " · saved RPC unreachable, using discovered endpoint"
+        : ""));
+  } else if (rpcStatus === "wrong-network") {
+    const actual = rpcHealth?.chain_id ?? rpcHealth?.chainId ?? "unknown";
+    setText("rpc-status",
+      `RPC on wrong network · chain ${actual} (expected ${expectedChainId()})`);
+  } else if (rpcStatus === "disconnected") {
+    setText("rpc-status", "RPC not connected · reconnecting automatically");
+  } else {
+    setText("rpc-status", "Connecting to RPC…");
+  }
+}
+function setRpcStatus(status, url = activeRpcUrl, health = null) {
+  rpcStatus = status;
+  rpcStatusUrl = url;
+  if (health) rpcHealth = health;
+  if (status !== "connected") {
+    // A balance from a previous endpoint/account state must not be
+    // trusted for signing once connectivity is in doubt.
+    balanceKnownFor = null;
+    balanceKnownUrl = null;
+    knownBalanceBase = null;
+  }
+  updateConnectState();
+  renderRpcStatusLine();
+}
+function balanceIsKnown() {
+  return Boolean(session && client) &&
+    balanceKnownFor === session.wallet.address &&
+    balanceKnownUrl === client.baseUrl;
+}
+function currentSigningBlockReason() {
+  return signingBlockReason({
+    hasSession: Boolean(session),
+    rpcStatus: client && rpcStatusUrl === client.baseUrl
+      ? rpcStatus : "disconnected",
+    balanceKnown: balanceIsKnown(),
+  });
+}
+function reloadNetworkData() {
+  if (!session || !client) return;
+  refreshDashboard();
+  loadTokenBalances();
+  loadValidators();
+  loadMyStaking();
+  loadHistory();
+  void renderCustomTokens();
+  if (!$("tab-swap")?.classList.contains("hidden")) loadSwap();
+}
+const SETTINGS_FALLBACK_NOTE =
+  "Saved RPC endpoint did not answer, so the wallet is using the " +
+  "discovered endpoint instead. Update the RPC URL in Settings if " +
+  "you meant to use a different node.";
+// Apply a selection result: recreate the client when the endpoint
+// changed and reload every network-backed panel (dashboard balance,
+// Send, Staking, History, Swap) against the new endpoint.
+function applyRpcSelection(picked, healthByUrl) {
+  const settingsUrl = validateEndpoint(storedValue("zeles.rpcUrl"));
+  rpcSettingsUnreachable = Boolean(
+    picked.healthy && settingsUrl && settingsUrl !== picked.url &&
+    healthByUrl[settingsUrl] && !healthByUrl[settingsUrl].ok,
+  );
+  const urlChanged = picked.url !== activeRpcUrl;
+  activeRpcUrl = picked.url;
+  activeRpcSource = picked.source;
+  if (sdk && session &&
+      (urlChanged || !client || client.baseUrl !== picked.url)) {
+    client = new sdk.ZelesClient(picked.url);
+    // Responses still in flight from the old endpoint must not apply.
+    invalidateLoads();
+    balanceKnownFor = null;
+    balanceKnownUrl = null;
+    knownBalanceBase = null;
+    if (urlChanged) cancelConfirmations();
+  }
+  setRpcStatus(
+    picked.healthy ? "connected"
+      : picked.wrongChain ? "wrong-network" : "disconnected",
+    picked.url,
+    picked.health,
+  );
+  const rpcField = $("set-rpc");
+  if (rpcField && !settingsUrl && document.activeElement !== rpcField) {
+    rpcField.value = picked.url;
+  }
+  if (rpcSettingsUnreachable) {
+    setText("settings-feedback", SETTINGS_FALLBACK_NOTE);
+  } else if ($("settings-feedback")?.textContent === SETTINGS_FALLBACK_NOTE) {
+    setText("settings-feedback", "");
+  }
+  if (urlChanged && session && client) reloadNetworkData();
+  return { urlChanged };
+}
+// Probe every candidate (Settings + discovery + default) in parallel
+// and select per the failover rules. Safe to call repeatedly; a newer
+// round supersedes an older one still in flight.
+async function resolveRpcEndpoint(reason = "") {
+  const candidates = rpcCandidates(rpcCandidateInputs());
+  if (!candidates.length) return null;
+  const gen = ++rpcResolveGen;
+  rpcResolveActive = gen;
+  if (rpcStatus !== "connected") {
+    setRpcStatus("checking", activeRpcUrl || candidates[0].url);
+  }
+  try {
+    const entries = await Promise.all(candidates.map(async (candidate) => [
+      candidate.url,
+      await probeRpc(candidate.url),
+    ]));
+    if (gen !== rpcResolveGen) return null; // superseded by a newer round
+    const healthByUrl = Object.fromEntries(entries);
+    const picked = pickRpcCandidate(candidates, healthByUrl);
+    if (!picked) return null;
+    const { urlChanged } = applyRpcSelection(picked, healthByUrl);
+    if (!picked.healthy) requestEndpointRediscovery();
+    return { ...picked, urlChanged, healthByUrl, reason };
+  } finally {
+    if (rpcResolveActive === gen) rpcResolveActive = 0;
+    lastRpcResolveAt = Date.now();
+  }
+}
+let lastRediscoverAt = 0;
+function requestEndpointRediscovery(force = false) {
+  const now = Date.now();
+  if (!force && now - lastRediscoverAt < 20_000) return;
+  lastRediscoverAt = now;
+  window.ZELES_REDISCOVER_ENDPOINTS?.(force);
+}
+// A network-backed load failed: ask discovery for fresh endpoints and
+// re-run selection (throttled), so a dead endpoint heals without a
+// reload instead of leaving panels stuck on errors.
+function noteRpcFailure() {
+  requestEndpointRediscovery();
+  if (rpcResolveActive) return;
+  const now = Date.now();
+  if (now - lastRpcResolveAt < 10_000) return;
+  lastRpcResolveAt = now;
+  void resolveRpcEndpoint("failure");
+}
+window.addEventListener("zeles:endpoints", (event) => {
+  // Discovery published fresh endpoints. Merge the payload (in case
+  // the config object was replaced) and always re-resolve: even with
+  // a saved Settings endpoint, health decides — a dead saved tunnel
+  // falls back to the fresh discovery candidate, and the client is
+  // recreated whenever the active endpoint changes.
+  const detail = event?.detail;
+  if (detail && typeof detail === "object") {
+    if (detail.rpcUrl) DEPLOY_CONFIG.rpcUrl = detail.rpcUrl;
+    if (Array.isArray(detail.rpcUrls)) DEPLOY_CONFIG.rpcUrls = detail.rpcUrls;
+    if (detail.faucetUrl) DEPLOY_CONFIG.faucetUrl = detail.faucetUrl;
+    if (Array.isArray(detail.faucetUrls)) {
+      DEPLOY_CONFIG.faucetUrls = detail.faucetUrls;
+    }
+    if (detail.chainId) DEPLOY_CONFIG.chainId = detail.chainId;
+  }
+  const faucetField = $("set-faucet");
+  if (faucetField && !query.get("faucet") &&
+      !storedValue("zeles.faucetUrl") &&
+      document.activeElement !== faucetField) {
+    faucetField.value = faucetUrl();
+  }
+  void resolveRpcEndpoint("discovery");
+});
+// Gate every signing path: the RPC must be answering *and* the active
+// account's balance must have loaded on this endpoint. One recovery
+// round (failover + dashboard reload) is attempted first; if the
+// wallet still cannot verify balance/nonce, signing is refused with
+// a clear warning instead of signing blind.
+async function assertCanSign() {
   if (!session) throw new Error("Wallet is locked. Unlock it and try again.");
+  if (!client || !sdk) {
+    throw new Error(signingBlockReason({
+      hasSession: true, rpcStatus: "disconnected", balanceKnown: false,
+    }));
+  }
+  if (rpcStatus !== "connected" || rpcStatusUrl !== client.baseUrl ||
+      !balanceIsKnown()) {
+    await resolveRpcEndpoint("signing-check");
+    if (session && client) await refreshDashboard();
+  }
+  if (!session) throw new Error("Wallet is locked. Unlock it and try again.");
+  const reason = currentSigningBlockReason();
+  if (reason) throw new Error(reason);
+  // Fresh health + chain check immediately before signing.
+  let health;
+  try {
+    health = await client.health();
+  } catch (err) {
+    setRpcStatus("disconnected", client.baseUrl);
+    noteRpcFailure();
+    throw new Error(
+      "RPC connection lost before signing, so the transaction was " +
+      `not signed. Reconnecting automatically. (${errorMessage(err)})`,
+    );
+  }
   const expected = expectedChainId();
-  if (!expected || !client) return;
-  const health = await client.health();
   const actual = health.chain_id ?? health.chainId ?? null;
-  if (actual !== expected) {
+  if (expected && actual !== expected) {
+    setRpcStatus("wrong-network", client.baseUrl, health);
     throw new Error(
       `Wrong network: the RPC node reports chain "${actual ?? "unknown"}", ` +
       `but this wallet is configured for "${expected}". Signing was ` +
       "cancelled. Check the RPC URL in Settings.",
     );
   }
+  setRpcStatus("connected", client.baseUrl, health);
 }
 
 // --- Display utils ---
@@ -292,6 +566,30 @@ function errorMessage(err) {
   }
   return message;
 }
+// Prominent fixed toast so copy feedback is unmissable wherever the
+// button sits on the page (the small inline "Copied." next to the
+// seed-phrase button was easy to overlook, leaving users unsure
+// whether the phrase was actually copied).
+let copyToastTimer = null;
+function showCopyToast(message, ok) {
+  let toast = document.getElementById("copy-toast");
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.id = "copy-toast";
+    toast.className = "copy-toast";
+    toast.setAttribute("role", "status");
+    toast.setAttribute("aria-live", "polite");
+    document.body.appendChild(toast);
+  }
+  toast.textContent = message;
+  toast.classList.toggle("is-error", !ok);
+  // Restart the entrance animation even on rapid repeat clicks.
+  toast.classList.remove("show");
+  void toast.offsetWidth;
+  toast.classList.add("show");
+  clearTimeout(copyToastTimer);
+  copyToastTimer = setTimeout(() => toast.classList.remove("show"), 2600);
+}
 async function copyText(text, feedbackId) {
   let copied = false;
   try {
@@ -312,6 +610,9 @@ async function copyText(text, feedbackId) {
       area.remove();
     } catch { copied = false; }
   }
+  showCopyToast(copied
+    ? "Copied to clipboard"
+    : "Copy failed — please copy it manually", copied);
   if (feedbackId) {
     setText(feedbackId, copied
       ? "Copied."
@@ -482,6 +783,15 @@ function cancelConfirmations() {
 // lock, auto-lock, delete, after create/import, and on account switch.
 function clearSensitiveState() {
   invalidateLoads();
+  // Balance/connection trust never carries across lock, account
+  // switch, or a fresh session: signing stays blocked until the
+  // dashboard reloads the balance on a healthy endpoint.
+  balanceKnownFor = null;
+  balanceKnownUrl = null;
+  knownBalanceBase = null;
+  rpcSettingsUnreachable = false;
+  rpcStatus = session ? "checking" : "unknown";
+  rpcStatusUrl = session ? activeRpcUrl : null;
   pendingCreatePhrase = null;
   confirmPositions = [];
   cancelConfirmations();
@@ -565,6 +875,7 @@ function clearSensitiveState() {
     "call-error", "deploy-result", "deploy-error", "history-error",
     "account-error", "export-error", "settings-error",
   ]) setText(id, "");
+  updateConnectState();
 }
 
 // --- Auth context: Swap requested without a wallet ---
@@ -607,11 +918,26 @@ function updateConnectState() {
   const text = $("connect-text");
   const lockBtn = $("btn-lock-header");
   if (!dot || !text || !lockBtn) return;
-  if (session) {
+  // "Connected" only when the RPC actually answered a health check;
+  // an unlocked wallet on a dead endpoint reads "RPC offline".
+  const state = connectState({
+    hasSession: Boolean(session),
+    hasStoredWallet: hasStoredWallet(),
+    rpcStatus,
+  });
+  if (state === "connected") {
     dot.className = "connect-dot on";
     text.textContent = `Connected · ${shortAddress(session.wallet.address)}`;
     lockBtn.classList.remove("hidden");
-  } else if (hasStoredWallet()) {
+  } else if (state === "connecting") {
+    dot.className = "connect-dot locked";
+    text.textContent = `Connecting… · ${shortAddress(session.wallet.address)}`;
+    lockBtn.classList.remove("hidden");
+  } else if (state === "offline") {
+    dot.className = "connect-dot";
+    text.textContent = `RPC offline · ${shortAddress(session.wallet.address)}`;
+    lockBtn.classList.remove("hidden");
+  } else if (state === "locked") {
     dot.className = "connect-dot locked";
     text.textContent = "Locked";
     lockBtn.classList.add("hidden");
@@ -742,7 +1068,7 @@ function renderAccountPicker() {
     const label = labels[index] || `Account ${index}`;
     const active = index === session.accountIndex;
     return `<div class="account-row${active ? " active" : ""}">
-      <button type="button" class="secondary small" data-pick-account="${index}" ${active ? "disabled" : ""}>${escapeHtml(label)}${active ? " · active" : ""}</button>
+      <button type="button" class="secondary small" data-pick-account="${index}" ${active ? "disabled aria-current=\"true\"" : ""}>${escapeHtml(label)}${active ? " · active" : ""}</button>
       <span class="mono">${escapeHtml(shortAddress(address))}</span>
       <button type="button" class="secondary small" data-rename-account="${index}">Rename</button>
     </div>`;
@@ -803,15 +1129,24 @@ function startSession({ phrase, passphrase, accountIndex, key, saltB64, wallet, 
     phrase, passphrase, accountIndex, wallet: derived, key, saltB64,
     keyIterations: keyIterations || PBKDF2_ITERATIONS,
   };
-  updateConnectState();
-  client = new sdk.ZelesClient(rpcUrl());
+  // Start on the health-checked discovery endpoint (or query pin) so
+  // the dashboard loads immediately; resolveRpcEndpoint below then
+  // health-validates the saved Settings endpoint and switches to it
+  // only if it actually answers.
+  const initial = initialRpcCandidate(rpcCandidateInputs());
+  activeRpcUrl = initial?.url || rpcUrl();
+  activeRpcSource = initial?.source || null;
+  client = new sdk.ZelesClient(activeRpcUrl);
+  setRpcStatus("checking", activeRpcUrl);
   renderSessionIdentity();
   renderAccountPicker();
   void renderCustomTokens();
   $("set-account").value = accountIndex;
-  $("set-rpc").value = rpcUrl();
+  $("set-rpc").value =
+    validateEndpoint(storedValue("zeles.rpcUrl")) || activeRpcUrl;
   $("set-explorer").value = explorerUrl();
-  $("set-faucet").value = faucetUrl();
+  $("set-faucet").value =
+    validateEndpoint(storedValue("zeles.faucetUrl")) || faucetUrl();
   show("screen-dashboard");
   const target = pendingIntent === "swap" || location.hash === "#swap" ? "swap" : "kirim";
   pendingIntent = null;
@@ -829,6 +1164,7 @@ function startSession({ phrase, passphrase, accountIndex, key, saltB64, wallet, 
   loadValidators();
   loadMyStaking();
   loadHistory();
+  void resolveRpcEndpoint("session-start");
   clearInterval(refreshTimer);
   refreshTimer = setInterval(() => {
     if (session && !document.hidden) refreshDashboard();
@@ -912,7 +1248,13 @@ function applyZelBalance(balance) {
   setText("dash-bal-zel", text);
   setText("swap-bal-zel", text);
   swapBalances.ZEL = text;
-  try { swapBalancesBase.ZEL = BigInt(balance.balance_base_units); } catch { /* display only */ }
+  try {
+    knownBalanceBase = BigInt(balance.balance_base_units);
+    swapBalancesBase.ZEL = knownBalanceBase;
+  } catch {
+    knownBalanceBase = null;
+    delete swapBalancesBase.ZEL;
+  }
   setText("dash-nonce", balance.nonce ?? "—");
   updateSwapSides();
 }
@@ -920,36 +1262,64 @@ async function refreshDashboard() {
   if (!session || !client) return;
   const token = captureLoad("dashboard");
   const address = session.wallet.address;
+  const currentClient = client;
+  const previousStatus = rpcStatus;
   const [healthResult, balanceResult] = await Promise.allSettled([
-    client.health(),
-    client.balance(address),
+    currentClient.health(),
+    currentClient.balance(address),
   ]);
-  if (!loadCurrent("dashboard", token)) return;
-  if (balanceResult.status === "fulfilled") applyZelBalance(balanceResult.value);
-  if (healthResult.status === "fulfilled") {
+  if (!loadCurrent("dashboard", token) || client !== currentClient) return;
+  const healthOk = healthResult.status === "fulfilled";
+  const balanceOk = balanceResult.status === "fulfilled";
+  if (balanceOk) applyZelBalance(balanceResult.value);
+  if (healthOk) {
     const health = healthResult.value;
     const chainId = health.chain_id ?? health.chainId ?? "?";
-    const height = health.latest_height ?? health.height ?? "?";
-    $("rpc-dot").classList.add("on");
-    setText("rpc-status", `RPC connected · chain ${chainId} · height ${height}`);
     const expected = expectedChainId();
     if (expected && chainId !== expected) {
+      setRpcStatus("wrong-network", currentClient.baseUrl, health);
       setText("dash-error",
         `Wrong network: this RPC node reports chain "${chainId}", but the ` +
         `wallet is configured for "${expected}". Signing is disabled until ` +
         "the RPC URL in Settings points at the right network.");
-    } else if (balanceResult.status === "fulfilled") {
-      setText("dash-error", "");
+      noteRpcFailure();
+      return;
+    }
+    setRpcStatus("connected", currentClient.baseUrl, health);
+    if (balanceOk && knownBalanceBase !== null) {
+      balanceKnownFor = address;
+      balanceKnownUrl = currentClient.baseUrl;
+    } else {
+      balanceKnownFor = null;
+      balanceKnownUrl = null;
+      if (!balanceOk) knownBalanceBase = null;
     }
   } else {
-    $("rpc-dot").classList.remove("on");
-    setText("rpc-status", "RPC not connected");
+    setRpcStatus("disconnected", currentClient.baseUrl);
   }
-  if (balanceResult.status === "rejected" || healthResult.status === "rejected") {
+  if (healthOk && balanceOk && knownBalanceBase !== null) {
+    setText("dash-error", "");
+    if (previousStatus === "disconnected" ||
+        previousStatus === "wrong-network") {
+      // Reconnected after an outage: panels that failed while offline
+      // (staking, history, token balances) reload now.
+      loadTokenBalances();
+      loadValidators();
+      loadMyStaking();
+      loadHistory();
+    }
+  } else if (healthOk) {
     setText("dash-error",
-      "Unable to connect to the network. Reconnecting automatically — " +
-      "check your connection, or change the RPC URL in Settings.");
-    requestEndpointRediscovery();
+      "Connected to the RPC node, but your balance could not be " +
+      "loaded. Signing is disabled until it loads. Retrying " +
+      "automatically…");
+    noteRpcFailure();
+  } else {
+    setText("dash-error",
+      "Unable to connect to the network. Signing is disabled until " +
+      "the wallet reconnects. Reconnecting automatically — check " +
+      "your connection, or change the RPC URL in Settings.");
+    noteRpcFailure();
   }
 }
 
@@ -1282,8 +1652,11 @@ $("btn-delete-wallet-2").addEventListener("click", () => deleteWallet("delete-co
 $("btn-lock").addEventListener("click", () => lockWallet(""));
 $("btn-lock-header")?.addEventListener("click", () => lockWallet(""));
 $("btn-refresh").addEventListener("click", () => {
-  refreshDashboard();
-  loadTokenBalances();
+  // Manual refresh also re-runs endpoint selection, so a dead
+  // endpoint fails over immediately instead of being retried.
+  requestEndpointRediscovery(true);
+  void resolveRpcEndpoint("manual-refresh");
+  reloadNetworkData();
 });
 $("btn-copy-address").addEventListener("click", () => {
   if (session) copyText(session.wallet.address, "copy-feedback");
@@ -1321,10 +1694,25 @@ for (const id of ["send-to", "send-amount", "send-fee"]) {
 }
 $("btn-send-review").addEventListener("click", () => {
   try {
+    // Never review/sign blind: RPC must be answering and the balance
+    // must be loaded. Kick off failover so recovery starts now.
+    const blockReason = currentSigningBlockReason();
+    if (blockReason) {
+      void resolveRpcEndpoint("send-review");
+      throw new Error(blockReason);
+    }
     const to = $("send-to").value.trim();
     if (!sdk.isValidAddress(to)) throw new Error("Recipient address is invalid.");
     const amount = parseZelChecked($("send-amount").value, "Amount");
     const fee = parseZelChecked($("send-fee").value, "Fee");
+    if (knownBalanceBase !== null &&
+        amount.base + fee.base > knownBalanceBase) {
+      throw new Error(
+        `Insufficient balance: this send needs ${fmtBase(amount.base + fee.base)} ` +
+        `ZEL including the fee, but your balance is ` +
+        `${fmtBase(knownBalanceBase)} ZEL.`,
+      );
+    }
     pendingSend = {
       from: session.wallet.address, to,
       amount: amount.text, fee: fee.text,
@@ -1360,6 +1748,20 @@ $("btn-send-confirm").addEventListener("click", async () => {
       cancelSendReview("");
       throw new Error("The active account changed. Please review the transaction again.");
     }
+    // RPC/balance gate first: do not ask for the password when the
+    // transaction cannot be verified or signed right now.
+    await assertCanSign();
+    if (knownBalanceBase !== null) {
+      const needed = BigInt(sdk.parseZelAmount(snapshot.amount)) +
+        BigInt(sdk.parseZelAmount(snapshot.fee));
+      if (needed > knownBalanceBase) {
+        throw new Error(
+          `Insufficient balance: this send needs ${fmtBase(needed)} ZEL ` +
+          `including the fee, but your balance is ` +
+          `${fmtBase(knownBalanceBase)} ZEL.`,
+        );
+      }
+    }
     // Re-entered device password must decrypt this wallet before any
     // signing happens. The field is cleared either way.
     const confirmPassword = $("send-confirm-password").value;
@@ -1371,7 +1773,6 @@ $("btn-send-confirm").addEventListener("click", async () => {
     if (data.phrase !== session.phrase) {
       throw new Error("Incorrect password.");
     }
-    await assertChainId();
     const result = ensureOutcomeSuccess(
       await client.transfer(session.wallet, snapshot.to, snapshot.amount, {
         feeZelStr: snapshot.fee,
@@ -1411,17 +1812,14 @@ $("btn-claim-faucet").addEventListener("click", async () => {
   setText("faucet-result", "");
   setText("faucet-error", "");
   try {
-    const pinned = query.get("faucet") || storedValue("zeles.faucetUrl");
-    const candidates = pinned
-      ? [faucetUrl()]
-      : [...new Set([
-          faucetUrl(),
-          ...(Array.isArray(DEPLOY_CONFIG.faucetUrls) ? DEPLOY_CONFIG.faucetUrls : []),
-        ].map((u) => validateEndpoint(u)).filter(Boolean))];
+    // Saved Settings faucet first, but a dead saved tunnel no longer
+    // locks the claim: network failures walk on to discovery
+    // candidates (only an explicit ?faucet= parameter pins).
+    const candidates = faucetCandidates(faucetCandidateInputs());
     let res = null;
     for (const base of candidates) {
       try {
-        res = await fetch(`${base.replace(/\/$/, "")}/api/claim`, {
+        res = await boundFetch(`${base.replace(/\/$/, "")}/api/claim`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ address: session.wallet.address }),
@@ -1509,6 +1907,7 @@ async function loadValidators() {
     updateStakeWarning();
   } catch (err) {
     if (!loadCurrent("validators", token)) return;
+    noteRpcFailure();
     $("validators-body").innerHTML =
       `<tr><td colspan="4" class="error">Failed to load validators: ${escapeHtml(errorMessage(err))}</td></tr>`;
   }
@@ -1548,6 +1947,7 @@ async function loadMyStaking() {
     updateUnjailPanel(info);
   } catch (err) {
     if (!loadCurrent("staking", token)) return;
+    noteRpcFailure();
     $("my-staking").innerHTML =
       `<p class="error">Failed to load staking positions: ${escapeHtml(errorMessage(err))}</p>`;
   }
@@ -1582,7 +1982,7 @@ $("btn-unjail")?.addEventListener("click", async () => {
   setText("stake-error", "");
   try {
     const fee = parseZelChecked($("stake-fee").value, "Fee");
-    await assertChainId();
+    await assertCanSign();
     const result = await client.unjail(session.wallet, { feeZelStr: fee.text });
     ensureOutcomeSuccess(result, "Unjail");
     $("stake-result").innerHTML = txSuccessHtml("Unjail", result);
@@ -1607,12 +2007,20 @@ async function stakeAction(action) {
     }
     updateStakeWarning();
     const fee = parseZelChecked($("stake-fee").value, "Fee");
-    await assertChainId();
+    await assertCanSign();
     let result;
     if (action === "claim") {
       result = await client.claimReward(session.wallet, validator, { feeZelStr: fee.text });
     } else {
       const amount = parseZelChecked($("stake-amount").value, "Amount");
+      if (action === "delegate" && knownBalanceBase !== null &&
+          amount.base + fee.base > knownBalanceBase) {
+        throw new Error(
+          `Insufficient balance: delegating needs ` +
+          `${fmtBase(amount.base + fee.base)} ZEL including the fee, ` +
+          `but your balance is ${fmtBase(knownBalanceBase)} ZEL.`,
+        );
+      }
       result = action === "delegate"
         ? await client.delegate(session.wallet, validator, amount.text, { feeZelStr: fee.text })
         : await client.undelegate(session.wallet, validator, amount.text, { feeZelStr: fee.text });
@@ -1681,6 +2089,7 @@ $("btn-view").addEventListener("click", async () => {
     const out = $("view-output");
     out.textContent = "";
     out.classList.add("hidden");
+    noteRpcFailure();
     setText("view-error", `View failed: ${errorMessage(err)}`);
   } finally {
     btn.disabled = false;
@@ -1698,6 +2107,11 @@ for (const id of ["call-address", "call-method", "call-args", "call-attached", "
 }
 $("btn-call-review").addEventListener("click", () => {
   try {
+    const blockReason = currentSigningBlockReason();
+    if (blockReason) {
+      void resolveRpcEndpoint("call-review");
+      throw new Error(blockReason);
+    }
     const address = $("call-address").value.trim();
     if (!sdk.isValidAddress(address)) throw new Error("Contract address is invalid.");
     const method = $("call-method").value.trim();
@@ -1732,7 +2146,7 @@ $("btn-call-confirm").addEventListener("click", async () => {
       cancelCallReview("");
       throw new Error("The active account changed. Please review the call again.");
     }
-    await assertChainId();
+    await assertCanSign();
     const result = ensureOutcomeSuccess(
       await client.callContract(session.wallet, snapshot.address, snapshot.method, snapshot.args, {
         attachedZelStr: snapshot.attached,
@@ -1771,6 +2185,11 @@ for (const id of ["deploy-file", "deploy-args", "deploy-attached", "deploy-gas"]
 }
 $("btn-deploy-review").addEventListener("click", async () => {
   try {
+    const blockReason = currentSigningBlockReason();
+    if (blockReason) {
+      void resolveRpcEndpoint("deploy-review");
+      throw new Error(blockReason);
+    }
     const file = $("deploy-file").files?.[0];
     if (!file) throw new Error("Select a .wasm file first.");
     if (file.size > MAX_WASM_BYTES) {
@@ -1816,7 +2235,7 @@ $("btn-deploy-confirm").addEventListener("click", async () => {
       cancelDeployReview("");
       throw new Error("The active account changed. Please review the deployment again.");
     }
-    await assertChainId();
+    await assertCanSign();
     const result = ensureOutcomeSuccess(
       await client.deployContract(session.wallet, snapshot.bytes, snapshot.args, {
         attachedZelStr: snapshot.attached,
@@ -1868,7 +2287,7 @@ async function loadSwapConfig(force = false) {
   let fileConfig = {};
   let fetchOk = false;
   try {
-    const res = await fetch("../swap-config.json", { cache: "no-store" });
+    const res = await boundFetch("../swap-config.json", { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     fileConfig = await res.json();
     fetchOk = true;
@@ -1890,6 +2309,17 @@ async function loadSwapConfig(force = false) {
     pools = [{ id: "ZEL/ZUSD", amm: fileConfig.amm, base: "ZEL", quote: "ZUSD" }];
   }
   swapConfig = { tokens, pools, failed: !fetchOk };
+  // Settings must show the configured pool/token even before the Swap
+  // tab is opened (config also loads for dashboard token balances).
+  const zelPool = pools.find((pool) => pool.id === "ZEL/ZUSD");
+  const ammField = $("set-amm");
+  const tokenField = $("set-token");
+  if (ammField && document.activeElement !== ammField) {
+    ammField.value = zelPool?.amm || "";
+  }
+  if (tokenField && document.activeElement !== tokenField) {
+    tokenField.value = tokens.ZUSD.address || "";
+  }
   return swapConfig;
 }
 
@@ -2100,6 +2530,9 @@ async function loadTokenBalances() {
     if (result.status === "fulfilled") applyTokenBalance(symbols[i], result.value);
     else clearTokenBalance(symbols[i]);
   });
+  if (results.every((result) => result.status === "rejected")) {
+    noteRpcFailure();
+  }
 }
 
 function renderPoolInfo() {
@@ -2113,10 +2546,19 @@ function renderPoolInfo() {
     `${fmtUnits(poolState.reserveB, quoteMeta.decimals)} ${pool.quote} · swap fee 0.3%`;
 }
 // Re-read reserves right before signing so the quote/min-out are fresh.
-async function refreshPoolState() {
+async function refreshPoolState(retried = false) {
   const pool = currentPool();
   if (!pool || !sdk.isValidAddress(pool.amm)) throw new Error("Pool not loaded yet.");
-  const poolInfo = await client.poolInfo(pool.amm);
+  let poolInfo;
+  try {
+    poolInfo = await client.poolInfo(pool.amm);
+  } catch (err) {
+    // A candidate can pass GET health checks yet fail POST view calls
+    // through a tunnel. Rediscover, fail over, and retry once.
+    if (retried) throw err;
+    await resolveRpcEndpoint("swap-pool-failure");
+    return refreshPoolState(true);
+  }
   const info = poolInfo.return_json;
   if (!info) throw new Error("Pool did not respond. Please refresh and try again.");
   poolState = {
@@ -2130,7 +2572,7 @@ async function refreshPoolState() {
   return poolState;
 }
 
-async function loadSwap(force = false) {
+async function loadSwap(force = false, retried = false) {
   if (!session || !client) return;
   const token = captureLoad("swap");
   const address = session.wallet.address;
@@ -2177,6 +2619,9 @@ async function loadSwap(force = false) {
       totalLp: BigInt(info.total_lp),
     };
     renderPoolInfo();
+  } else if (!retried && poolResult.status === "rejected") {
+    await resolveRpcEndpoint("swap-pool-failure");
+    return loadSwap(force, true);
   } else {
     poolState = null;
     setText("swap-pool-info", "Pool could not be loaded. Balances below may still be current.");
@@ -2267,6 +2712,7 @@ $("btn-swap").addEventListener("click", async () => {
   setText("swap-result", "");
   setText("swap-error", "");
   try {
+    await assertCanSign();
     if (!poolState) await loadSwap();
     if (!poolState) throw new Error("Pool not loaded yet.");
     // Validate inputs, then re-quote against fresh reserves before signing.
@@ -2284,7 +2730,7 @@ $("btn-swap").addEventListener("click", async () => {
     if (estimated <= 0n) throw new Error("Amount is too small for this pool.");
     const minOut = (estimated * (10000n - bps)) / 10000n;
     if (minOut <= 0n) throw new Error("Amount is too small for this pool after slippage.");
-    await assertChainId();
+    await assertCanSign();
     const deadlineHeight = await swapDeadline();
     let result;
     if (inMeta.native) {
@@ -2322,6 +2768,7 @@ async function wrapAction(wrap) {
   setText("wrap-result", "");
   setText("wrap-error", "");
   try {
+    await assertCanSign();
     await loadSwapConfig();
     const wzelAddress = swapConfig.tokens.WZEL.address;
     if (!sdk.isValidAddress(wzelAddress || "")) {
@@ -2329,7 +2776,7 @@ async function wrapAction(wrap) {
     }
     const amountText = $("wrap-amount").value.trim();
     const amount = parsePositiveUnits(amountText, 9, "Amount");
-    await assertChainId();
+    await assertCanSign();
     const result = ensureOutcomeSuccess(
       wrap
         ? await client.wrapZel(session.wallet, wzelAddress, amountText)
@@ -2355,6 +2802,7 @@ $("btn-add-liquidity").addEventListener("click", async () => {
   setText("liq-result", "");
   setText("liq-error", "");
   try {
+    await assertCanSign();
     if (!poolState) await loadSwap();
     if (!poolState) throw new Error("Pool not loaded yet.");
     const bps = slippageBps();
@@ -2373,7 +2821,7 @@ $("btn-add-liquidity").addEventListener("click", async () => {
       if (estimatedLp <= 0n) throw new Error("Amounts are too small for this pool.");
     }
     const minLp = (estimatedLp * (10000n - bps)) / 10000n;
-    await assertChainId();
+    await assertCanSign();
     setText("liq-result", "Approving the pool to pull exactly the tokens added…");
     if (!sdk.isValidAddress(quoteMeta.address || "")) {
       throw new Error(`${pool.quote} token is not configured on this network.`);
@@ -2414,6 +2862,7 @@ $("btn-remove-liquidity").addEventListener("click", async () => {
   setText("liq-result", "");
   setText("liq-error", "");
   try {
+    await assertCanSign();
     if (!poolState) await loadSwap();
     if (!poolState) throw new Error("Pool not loaded yet.");
     const bps = slippageBps();
@@ -2425,7 +2874,7 @@ $("btn-remove-liquidity").addEventListener("click", async () => {
     const estB = (lpAmount * poolState.reserveB) / poolState.totalLp;
     if (estA <= 0n && estB <= 0n) throw new Error("LP amount is too small for this pool.");
     const keep = 10000n - bps;
-    await assertChainId();
+    await assertCanSign();
     const result = ensureOutcomeSuccess(
       await client.removeLiquidity(
         session.wallet, pool.amm, lpAmount,
@@ -2514,6 +2963,7 @@ async function loadHistory({ append = false } = {}) {
         '<tr><td colspan="6"><div class="empty-state"><p class="empty-title">History unavailable</p><p>Your transactions could not be loaded right now.</p></div></td></tr>';
       historyState = { loaded: 0, total: null };
     }
+    noteRpcFailure();
     setText("history-error", `Failed to load history: ${errorMessage(err)}`);
   } finally {
     if (loadCurrent("history", token)) {
@@ -2522,11 +2972,15 @@ async function loadHistory({ append = false } = {}) {
     }
   }
 }
-$("btn-history-refresh").addEventListener("click", () => loadHistory());
+$("btn-history-refresh").addEventListener("click", () => {
+  requestEndpointRediscovery(true);
+  void resolveRpcEndpoint("history-refresh");
+  loadHistory();
+});
 $("btn-history-more").addEventListener("click", () => loadHistory({ append: true }));
 
 // --- Settings ---
-$("btn-save-settings").addEventListener("click", () => {
+$("btn-save-settings").addEventListener("click", async () => {
   const rpc = validateEndpoint($("set-rpc").value);
   const explorer = validateEndpoint($("set-explorer").value, { allowRelative: true });
   const faucet = validateEndpoint($("set-faucet").value);
@@ -2557,9 +3011,24 @@ $("btn-save-settings").addEventListener("click", () => {
     fail("ZUSD token contract address is invalid.", "set-token");
     return;
   }
-  localStorage.setItem("zeles.rpcUrl", rpc);
+  // Saving the currently discovered endpoint must not pin it as a
+  // Settings override: tunnel URLs change, and a pinned copy is
+  // exactly how stale endpoints used to lock the wallet. Only a URL
+  // the user actually changed (or previously saved) is persisted;
+  // even then it is health-validated on every selection round and
+  // falls back to discovery when it stops answering.
+  const previousRpc = validateEndpoint(storedValue("zeles.rpcUrl"));
+  const previousFaucet = validateEndpoint(storedValue("zeles.faucetUrl"));
+  const rpcIsDiscoveryDefault =
+    rpc === validateEndpoint(DEPLOY_CONFIG.rpcUrl) && rpc !== previousRpc;
+  const faucetIsDiscoveryDefault =
+    faucet === validateEndpoint(DEPLOY_CONFIG.faucetUrl) &&
+    faucet !== previousFaucet;
+  if (rpcIsDiscoveryDefault) localStorage.removeItem("zeles.rpcUrl");
+  else localStorage.setItem("zeles.rpcUrl", rpc);
   localStorage.setItem("zeles.explorerUrl", explorer);
-  localStorage.setItem("zeles.faucetUrl", faucet);
+  if (faucetIsDiscoveryDefault) localStorage.removeItem("zeles.faucetUrl");
+  else localStorage.setItem("zeles.faucetUrl", faucet);
   localStorage.setItem("zeles.ammAddress", amm);
   localStorage.setItem("zeles.tokenAddress", token);
   $("set-rpc").value = rpc;
@@ -2571,20 +3040,34 @@ $("btn-save-settings").addEventListener("click", () => {
   poolState = null;
   cancelConfirmations();
   invalidateLoads();
-  if (session) client = new sdk.ZelesClient(rpcUrl());
   setText("settings-error", "");
+  setText("settings-feedback", "Settings saved. Checking RPC endpoint…");
+  const picked = await resolveRpcEndpoint("settings-save");
+  // Endpoint switch already reloaded network data; when the endpoint
+  // stayed the same, reload here so AMM/token changes take effect.
+  if (session && client && !picked?.urlChanged) reloadNetworkData();
+  if (session && client && !$("tab-swap").classList.contains("hidden")) {
+    loadSwap(true);
+  }
   const overridden = ["rpc", "explorer", "faucet"].some((param) => query.get(param));
-  setText("settings-feedback",
-    "Settings saved. Reloading network data…" +
-    (overridden
-      ? " Note: URL parameters currently override the saved endpoints."
-      : ""));
-  refreshDashboard();
-  loadTokenBalances();
-  loadValidators();
-  loadMyStaking();
-  loadHistory();
-  if (!$("tab-swap").classList.contains("hidden")) loadSwap(true);
+  let message;
+  if (picked?.healthy && picked.source === "settings") {
+    message = "Settings saved. RPC connected via your saved endpoint.";
+  } else if (picked?.healthy && rpcIsDiscoveryDefault) {
+    message = "Settings saved. Using the auto-discovered RPC endpoint, " +
+      "which updates automatically if the tunnel changes.";
+  } else if (picked?.healthy) {
+    message = "Settings saved. The saved RPC endpoint did not answer, " +
+      "so the wallet is using the discovered endpoint instead. " +
+      "Signing stays enabled on the healthy endpoint.";
+  } else {
+    message = "Settings saved, but no RPC endpoint answered. Signing " +
+      "is disabled until the wallet reconnects; reconnecting " +
+      "automatically.";
+  }
+  setText("settings-feedback", message + (overridden
+    ? " Note: URL parameters currently override the saved endpoints."
+    : ""));
 });
 {
   const select = $("set-autolock");
@@ -2624,6 +3107,11 @@ $("btn-switch-account").addEventListener("click", async () => {
     updateConnectState();
     clearSensitiveState();
     renderSessionIdentity();
+    // Re-render the picker so the "· active" label (and the disabled
+    // state) moves to the account just switched to; without this the
+    // previously active account stayed labelled active.
+    renderAccountPicker();
+    void renderCustomTokens();
     $("set-account").value = accountIndex;
     setText("account-error", "");
     refreshDashboard();
@@ -2709,7 +3197,7 @@ async function loadWalletCore() {
   // bypassing streaming instantiation entirely.
   try {
     if (!sdk) sdk = await import("../sdk/index.js?retry=bytes");
-    const response = await fetch("../wasm/zeles_wasm_bg.wasm?v=2");
+    const response = await boundFetch("../wasm/zeles_wasm_bg.wasm?v=2");
     if (!response.ok) throw new Error(`WASM download failed (${response.status})`);
     await sdk.initWasm(await response.arrayBuffer());
     return;

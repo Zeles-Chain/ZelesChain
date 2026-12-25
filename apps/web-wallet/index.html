@@ -687,7 +687,7 @@
         <div class="btn-row">
           <button id="btn-save-settings" type="button">Save settings</button>
         </div>
-        <p class="hint">URLs must use HTTPS (HTTP is allowed only for localhost). Saved settings apply after URL parameters and before the network defaults.</p>
+        <p class="hint">URLs must use HTTPS (HTTP is allowed only for localhost). Saved endpoints are health-checked: if a saved RPC or faucet stops answering, the wallet automatically falls back to the discovered endpoint. URL parameters still pin an endpoint.</p>
         <p id="settings-feedback" class="ok-msg" role="status"></p>
         <p id="settings-error" class="error" role="alert" tabindex="-1"></p>
       </div>

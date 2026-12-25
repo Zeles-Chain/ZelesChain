@@ -18,10 +18,33 @@ function usableRpcUrl(value) {
   if (!LOCAL_HOST && /^(localhost|127\.|192\.168\.|10\.)/.test(url.hostname)) return null;
   return value.replace(/\/+$/, "");
 }
-const RPC_URL = usableRpcUrl(query.get("rpc"))
-  || usableRpcUrl(DEPLOY_CONFIG.rpcUrl)
-  || usableRpcUrl(storageGet("zeles.rpcUrl"))
-  || (LOCAL_HOST ? "http://127.0.0.1:26657" : "");
+// The RPC endpoint is NOT frozen at load: tunnels rotate, so every
+// request walks the ordered candidate list endpoint discovery
+// publishes (window.ZELES_CONFIG.rpcUrls, active first) and fails
+// over to the next candidate instead of hammering a stale URL.
+// An explicit ?rpc= override stays first; the last candidate that
+// answered is tried first on the next request.
+const RPC_OVERRIDE = usableRpcUrl(query.get("rpc"));
+let activeRpc = "";
+let lastRpcFailed = false;
+function rpcCandidates() {
+  const cfg = window.ZELES_CONFIG || {};
+  const raw = [
+    RPC_OVERRIDE,
+    activeRpc,
+    ...(Array.isArray(cfg.rpcUrls) ? cfg.rpcUrls : []),
+    cfg.rpcUrl,
+    DEPLOY_CONFIG.rpcUrl,
+    storageGet("zeles.rpcUrl"),
+    LOCAL_HOST ? "http://127.0.0.1:26657" : "",
+  ];
+  const out = [];
+  for (const value of raw) {
+    const usable = usableRpcUrl(value);
+    if (usable && !out.includes(usable)) out.push(usable);
+  }
+  return out;
+}
 const REFRESH_MS = 5_000;
 const PAGE_SIZE = 20;
 
@@ -173,31 +196,74 @@ const ICONS = {
 
 // ---------- RPC ----------
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// One GET against the candidate list. A candidate fails over to the
+// next on network error/timeout, 429, 5xx, or a non-JSON body (dead
+// tunnels serve HTML error pages, sometimes with a 200/404). A JSON
+// 4xx from the node itself (unknown tx, invalid address) is a
+// definitive answer and is thrown immediately. When every candidate
+// fails, one forced discovery round runs and any newly published
+// candidate is tried before giving up — that is what unwedges the
+// explorer after a tunnel rotation without a page reload.
 async function rpcGet(path, { attempts = 3, timeoutMs = 10_000 } = {}) {
-  if (!RPC_URL) {
+  let candidates = rpcCandidates();
+  if (!candidates.length) {
+    // Discovery may still be running; give it one forced round.
+    await window.ZELES_REDISCOVER_ENDPOINTS?.(true)?.catch(() => {});
+    candidates = rpcCandidates();
+  }
+  if (!candidates.length) {
+    lastRpcFailed = true;
     throw new Error("Network endpoint is unavailable right now. Please retry in a moment.");
   }
-  // The tunnel RPC is flaky: time out each attempt at 10s and retry
-  // transient failures (network, timeout, 429, 5xx) with backoff.
   let lastError = null;
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    if (attempt > 0) await sleep(attempt === 1 ? 700 : 1600);
-    let res;
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeoutMs);
-    try {
-      res = await fetch(`${RPC_URL}${path}`, { signal: ctl.signal });
-    } catch {
-      lastError = new Error("Unable to connect to the network. Please try again shortly.");
-      continue;
-    } finally {
-      clearTimeout(timer);
+  const tried = new Set();
+  for (let round = 0; round < 2; round++) {
+    for (const base of candidates) {
+      if (tried.has(base)) continue;
+      tried.add(base);
+      // Retry the same candidate only while it is the sole option;
+      // with alternatives available, failing over beats waiting.
+      const triesHere = candidates.length === 1 ? Math.max(1, attempts) : 1;
+      for (let attempt = 0; attempt < triesHere; attempt++) {
+        if (attempt > 0) await sleep(attempt === 1 ? 700 : 1600);
+        let res;
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), timeoutMs);
+        try {
+          res = await fetch(`${base}${path}`, { signal: ctl.signal });
+        } catch {
+          lastError = new Error("Unable to connect to the network. Please try again shortly.");
+          continue;
+        } finally {
+          clearTimeout(timer);
+        }
+        const data = await res.json().catch(() => null);
+        if (res.ok && data && typeof data === "object") {
+          activeRpc = base;
+          lastRpcFailed = false;
+          return data;
+        }
+        if (data && typeof data === "object" && res.status < 500 && res.status !== 429) {
+          // The node answered: this candidate is alive and the
+          // answer (e.g. not found) is definitive.
+          activeRpc = base;
+          lastRpcFailed = false;
+          throw new Error(data.error || "Network request failed. Please try again shortly.");
+        }
+        lastError = new Error(
+          (data && data.error) || "Network request failed. Please try again shortly.");
+      }
     }
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) return data;
-    lastError = new Error(data.error || "Network request failed. Please try again shortly.");
-    if (res.status !== 429 && res.status < 500) throw lastError;
+    if (round === 0 && window.ZELES_REDISCOVER_ENDPOINTS) {
+      await window.ZELES_REDISCOVER_ENDPOINTS().catch(() => {});
+      const fresh = rpcCandidates().filter((c) => !tried.has(c));
+      if (!fresh.length) break;
+      candidates = fresh;
+    }
   }
+  lastRpcFailed = true;
+  // Kick off recovery for the next request / the endpoints event.
+  window.ZELES_REDISCOVER_ENDPOINTS?.();
   throw lastError || new Error("Network request failed. Please try again shortly.");
 }
 async function rpcGetOptional(path, opts) {
@@ -723,6 +789,13 @@ function stakingSection(stakingInfo) {
   </section>`;
 }
 async function renderAddress(address, offset, token = routeToken) {
+  if (!/^zel[0-9a-f]{68}$/.test(address)) {
+    if (isCurrent(token)) {
+      app.innerHTML = errorCard("Invalid address",
+        new Error("A ZELES address must be zel + 68 lowercase hex characters."));
+    }
+    return;
+  }
   try {
     const [info, staking, contract, txsData] = await Promise.all([
       rpcGetOptional(`/address/${encodeURIComponent(address)}`),
@@ -730,8 +803,17 @@ async function renderAddress(address, offset, token = routeToken) {
       rpcGetOptional(`/contract/${encodeURIComponent(address)}`),
       rpcGetOptional(`/address/${encodeURIComponent(address)}/txs?limit=${PAGE_SIZE}&offset=${offset}`),
     ]);
-    if (!info && !staking && !contract && !txsData) throw new Error("Address not found.");
-    const balance = info ? fmtZel(info, "balance_zel", "balance_base_units") : "—";
+    // A well-formed address always has a page: an account that never
+    // received anything has balance 0 and an empty history (the node
+    // answers exactly that). If /address itself failed but staking
+    // or history answered, the endpoint is alive, so show the zero
+    // page rather than "not found". Only when nothing answered at
+    // all is this a connection problem — never claim the address
+    // does not exist just because the RPC was unreachable.
+    if (!info && !staking && !contract && !txsData) {
+      throw new Error("Unable to connect to the network. Please try again shortly.");
+    }
+    const balance = info ? fmtZel(info, "balance_zel", "balance_base_units") : "0";
     const isContract = Boolean(info?.is_contract || contract);
     const contractInfo = contract || info?.contract || null;
     const stakingInfo = staking || null;
@@ -750,7 +832,7 @@ async function renderAddress(address, offset, token = routeToken) {
       <div class="balance-line num"><img class="token-icon lg" src="icons/zel.svg" alt=""
         onerror="this.remove()">${esc(balance)}<small>ZEL</small></div>
       <div class="meta-row">
-        <span class="meta-chip">Nonce <strong class="num">${esc(info?.nonce ?? "—")}</strong></span>
+        <span class="meta-chip">Nonce <strong class="num">${esc(info?.nonce ?? 0)}</strong></span>
         <span class="meta-chip">Transactions <strong class="num">${esc(fmtInt(total))}</strong></span>
         ${stakingInfo?.is_validator
           ? `<span class="meta-chip"><a href="#/validator/${esc(address)}">Validator profile →</a></span>` : ""}
@@ -775,7 +857,7 @@ async function renderAddress(address, offset, token = routeToken) {
       ${pager({ offset, hasMore, base: `#/address/${address}`, total, count: records.length })}
     </section>`;
   } catch (err) {
-    if (isCurrent(token)) app.innerHTML = errorCard("Address not found", err);
+    if (isCurrent(token)) app.innerHTML = errorCard("Couldn't load address", err);
   }
 }
 
@@ -948,41 +1030,46 @@ function searchFail(message) {
   searchForm.classList.add("shake");
   searchInput.focus();
 }
-searchForm.addEventListener("submit", async (event) => {
+// Search must navigate immediately for every input kind. The address
+// branch used to await a /validators fetch before navigating; on a
+// slow or dead RPC that took up to ~30s with zero feedback, so the
+// Search button looked dead for addresses (Enter only appeared to
+// work once the cache was warm). Validators are routed from the
+// cache when known; otherwise the address page itself shows the
+// validator badge and profile link.
+searchForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  const input = searchInput.value.trim();
+  const raw = searchInput.value.trim();
   searchError.textContent = "";
-  if (!input) {
-    searchFail("Enter a block height, transaction hash, or zel… address.");
-  } else if (/^\d+$/.test(input)) {
-    location.hash = `#/block/${input}`;
-  } else if (/^[0-9a-fA-F]{64}$/.test(input)) {
-    location.hash = `#/tx/${input.toLowerCase()}`;
-  } else if (input.startsWith("zel")) {
+  if (!raw) {
+    searchFail("Enter a block height, transaction hash, or zel\u2026 address.");
+  } else if (/^\d+$/.test(raw)) {
+    location.hash = `#/block/${raw}`;
+  } else if (/^[0-9a-fA-F]{64}$/.test(raw)) {
+    location.hash = `#/tx/${raw.toLowerCase()}`;
+  } else if (/^zel/i.test(raw)) {
+    const input = raw.toLowerCase();
     if (!/^zel[0-9a-f]{68}$/.test(input)) {
       searchFail("A ZELES address must be zel + 68 lowercase hex characters.");
     } else if (sdkIsValidAddress && !sdkIsValidAddress(input)) {
-      searchFail("Address checksum does not match — please check the address again.");
+      searchFail("Address checksum does not match \u2014 please check the address again.");
     } else {
-      // Validators get their profile page; everyone else the address page.
-      if (!validatorCache) {
-        const data = await rpcGetOptional("/validators");
-        // Cache only a real response; a failure retries on next search.
-        if (Array.isArray(data?.validators)) validatorCache = data.validators;
-      }
       location.hash = (validatorCache || []).some((v) => v.address === input)
         ? `#/validator/${input}` : `#/address/${input}`;
     }
   } else {
-    searchFail("Not recognized. Enter a block height, transaction hash (64 hex), or zel… address.");
+    searchFail("Not recognized. Enter a block height, transaction hash (64 hex), or zel\u2026 address.");
   }
 });
 
 document.addEventListener("click", async (event) => {
   if (event.target.closest("[data-retry]")) {
-    // Re-run discovery too when no usable endpoint was found.
-    if (!RPC_URL) location.reload();
-    else route();
+    // Force a fresh discovery round first so Retry picks up rotated
+    // endpoints and re-probes candidates instead of re-trying the
+    // same stale URL, then re-render the current route.
+    Promise.resolve(window.ZELES_REDISCOVER_ENDPOINTS?.(true))
+      .catch(() => {})
+      .then(() => route());
     return;
   }
   const btn = event.target.closest("[data-copy]");
@@ -1002,6 +1089,18 @@ document.addEventListener("click", async (event) => {
     btn.classList.remove("copied");
   }
   btn._copyTimer = setTimeout(reset, 1200);
+});
+
+// Discovery found a healthy endpoint after a rotation (or after our
+// last fetch failed): adopt it and re-render so the page recovers on
+// its own instead of staying on an error / stale data until reload.
+window.addEventListener("zeles:endpoints", (event) => {
+  const next = usableRpcUrl(event.detail?.rpcUrl);
+  if (!next || RPC_OVERRIDE) return;
+  if (next !== activeRpc || lastRpcFailed) {
+    activeRpc = next;
+    route();
+  }
 });
 
 route();
