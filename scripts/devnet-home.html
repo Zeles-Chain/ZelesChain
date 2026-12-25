@@ -600,9 +600,157 @@ html[data-theme="dark"] .hero-meta span{color:#9AA5BC}
   .hero-visual{transform:none}
 }
 
+
+/* ===== cinematic dark-orange language (video reference) ===== */
+:root{--coal:#050505;--coal-2:#0d0d0f;--beam:#ff6b00}
+header{top:16px;border-radius:999px;background:rgba(8,8,10,.82);border-color:rgba(255,255,255,.12);
+  box-shadow:0 18px 44px -18px rgba(0,0,0,.55);color:#f5f2ec}
+header nav a{color:#b9b4aa;border-radius:999px}
+header nav a:hover,header nav a.active{color:#fff;background:rgba(255,255,255,.1)}
+header .launch{background:var(--orange);color:#fff!important;border-radius:999px!important}
+header .launch:hover{background:var(--orange-deep)}
+header .theme-btn{border-color:rgba(255,255,255,.18);color:#cfc9bd;border-radius:50%}
+header .theme-btn:hover{color:#fff;border-color:rgba(255,255,255,.4)}
+header .badge{background:rgba(255,107,0,.16);border-color:rgba(255,107,0,.4);color:#ffb27a}
+.btn{border-radius:999px}
+#intro{position:fixed;inset:0;z-index:200;background:#000;display:grid;place-items:center;cursor:pointer;
+  transition:opacity .55s ease,visibility .55s}
+#intro img{width:min(300px,62vw);animation:introIn .9s cubic-bezier(.22,1,.36,1) both}
+#intro .intro-line{position:absolute;left:50%;bottom:34%;width:0;height:2px;background:var(--orange);
+  transform:translateX(-50%);animation:introLine .9s .15s cubic-bezier(.22,1,.36,1) forwards}
+@keyframes introIn{from{opacity:0;transform:translateY(18px) scale(.96);filter:blur(8px)}to{opacity:1;transform:none;filter:none}}
+@keyframes introLine{to{width:min(220px,44vw)}}
+#intro.done{opacity:0;visibility:hidden;pointer-events:none}
+.hero{background:var(--coal);color:#fff;border-radius:38px;margin-top:18px}
+.hero-visual{filter:brightness(.52) contrast(1.18) saturate(1.45);opacity:.9;
+  -webkit-mask-image:radial-gradient(90% 100% at 82% 42%,#000 30%,transparent 78%);
+  mask-image:radial-gradient(90% 100% at 82% 42%,#000 30%,transparent 78%)}
+.hero::after{background:
+  linear-gradient(112deg,transparent 46%,rgba(255,107,0,.34) 62%,rgba(255,150,40,.10) 72%,transparent 84%),
+  linear-gradient(90deg,rgba(5,5,5,.96) 0%,rgba(5,5,5,.82) 38%,rgba(5,5,5,.34) 66%,rgba(5,5,5,.08) 100%),
+  linear-gradient(0deg,rgba(5,5,5,.72),transparent 42%)}
+.hero-beam{position:absolute;inset:-30% -10% auto auto;width:72%;height:150%;z-index:-1;pointer-events:none;
+  background:linear-gradient(115deg,transparent 42%,rgba(255,107,0,.5) 52%,rgba(255,190,90,.16) 60%,transparent 72%);
+  filter:blur(26px);transform:rotate(6deg);animation:beamDrift 9s ease-in-out infinite alternate}
+@keyframes beamDrift{from{transform:rotate(6deg) translateX(0);opacity:.75}to{transform:rotate(8deg) translateX(-46px);opacity:1}}
+.hero-inner{color:#fff}
+.hero-chip{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.16);color:#e8e2d6}
+.hero h1 .n{color:#fff}
+.hero .lede{color:#c7c2b8}
+.hero .btn.ghost{color:#fff;border-color:rgba(255,255,255,.32);background:rgba(255,255,255,.04)}
+.hero .btn.ghost:hover{background:rgba(255,255,255,.12);border-color:#fff}
+.hero-meta{border-top-color:rgba(255,255,255,.16)}
+.hero-meta div{border-right-color:rgba(255,255,255,.16)}
+.hero-meta span{color:#9d978b}
+.hero-live{background:rgba(10,10,12,.78);border:1px solid rgba(255,255,255,.14);border-radius:22px}
+.w{display:inline-block;opacity:0;transform:translateY(.55em) rotate(2deg);filter:blur(5px);
+  transition:opacity .8s cubic-bezier(.22,1,.36,1),transform .8s cubic-bezier(.22,1,.36,1),filter .8s;
+  transition-delay:var(--wd,0ms)}
+.words-in .w{opacity:1;transform:none;filter:none}
+.node-diagram{margin-top:22px;background:var(--coal);border-radius:38px;color:#fff;
+  padding:clamp(34px,5vw,64px);overflow:hidden;position:relative}
+.node-diagram::after{content:"";position:absolute;inset:auto -20% -70% auto;width:60%;height:120%;
+  background:radial-gradient(closest-side,rgba(255,107,0,.32),transparent);filter:blur(30px);pointer-events:none}
+.node-diagram h2{font-size:clamp(30px,4vw,52px);letter-spacing:-.032em;line-height:1.05;margin:16px 0 8px;max-width:640px}
+.node-diagram .sub{color:#b7b1a5;max-width:560px;margin:0}
+.node-svg{width:100%;height:auto;margin-top:30px;position:relative;z-index:1}
+.node-svg .link{stroke:rgba(255,140,40,.55);stroke-width:1.4;stroke-dasharray:5 7;animation:dashFlow 2.6s linear infinite}
+@keyframes dashFlow{to{stroke-dashoffset:-48}}
+.node-svg .node{fill:#141416;stroke:rgba(255,255,255,.28);stroke-width:1.2}
+.node-svg .core{fill:var(--orange);stroke:#ffb27a}
+.node-svg text{fill:#e9e4d8;font:600 13px var(--font);letter-spacing:.04em}
+.node-svg .small{fill:#98927f;font-size:11px;font-weight:550}
+section.block.dark-sec{background:var(--coal);color:#fff;border-radius:38px;
+  padding:clamp(56px,7vw,96px) clamp(24px,4.5vw,64px);margin-top:clamp(56px,7vw,96px)}
+section.block.light-sec{background:#fff;border-radius:38px;
+  padding:clamp(56px,7vw,96px) clamp(24px,4.5vw,64px);margin-top:clamp(56px,7vw,96px);
+  box-shadow:var(--shadow-md)}
+html[data-theme="dark"] section.block.light-sec{background:#0e1626}
+.dark-sec .sec-head .intro,.dark-sec .dev-copy p{color:#b7b1a5}
+.dark-sec .feature-list{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;border:0}
+.dark-sec .feature{display:block;background:linear-gradient(160deg,#17171a,#0b0b0d);border:1px solid rgba(255,255,255,.1);
+  border-radius:30px;padding:32px 30px 86px;min-height:300px;position:relative;overflow:hidden}
+.dark-sec .feature::after{content:"";position:absolute;inset:auto -30% -55% auto;width:85%;height:80%;
+  background:radial-gradient(closest-side,rgba(255,107,0,.42),transparent);filter:blur(18px);opacity:.55;transition:opacity .5s}
+.dark-sec .feature:hover{padding-left:30px;transform:translateY(-6px);border-color:rgba(255,140,40,.45)}
+.dark-sec .feature:hover::after{opacity:1}
+.dark-sec .feature .no{display:block;margin-bottom:54px}
+.dark-sec .feature p{color:#aaa49a;margin-top:14px;position:relative;z-index:1}
+.dark-sec .feature h3{position:relative;z-index:1}
+.dark-sec .feature .arr{position:absolute;left:30px;bottom:28px;border-color:rgba(255,255,255,.25);color:#fff;z-index:1}
+.token-panel{background:#fff;color:var(--ink);border:1px solid var(--line)}
+html[data-theme="dark"] .token-panel{background:#101a2e;color:#f4efe6}
+.token-panel::before{opacity:.07}
+.token-panel .label{color:var(--orange-deep)}
+.token-big small{color:var(--muted)}
+.supply-bar .track{background:var(--surface-2)}
+.supply-bar .cap{color:var(--muted)}
+.supply-bar .cap b{color:var(--ink)}
+.token-facts li{border-top-color:var(--line)}
+.token-facts .d{color:var(--muted)}
+.token-facts .n{color:var(--orange-deep)}
+.token-link a{color:var(--orange-deep)}
+html[data-theme="dark"] .token-big small,html[data-theme="dark"] .token-facts .d{color:#9aa5bc}
+html[data-theme="dark"] .supply-bar .cap b{color:#f4efe6}
+.globe-sec{background:var(--coal);color:#fff;border-radius:38px;margin-top:clamp(56px,7vw,96px);
+  padding:clamp(56px,7vw,96px) clamp(24px,4.5vw,64px);overflow:hidden;position:relative}
+.globe-grid{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:clamp(30px,5vw,72px);align-items:center}
+.globe-sec h2{font-size:clamp(36px,4.6vw,62px);line-height:1.04;letter-spacing:-.033em;margin:18px 0 20px}
+.globe-sec .intro{color:#b7b1a5;font-size:17.5px;max-width:460px}
+.globe-points{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:36px}
+.globe-points div{border-top:1px solid rgba(255,255,255,.16);padding-top:14px}
+.globe-points b{display:block;font-family:var(--mono);font-size:22px}
+.globe-points span{color:#98927f;font-size:13px;text-transform:uppercase;letter-spacing:.1em;font-weight:650}
+#globeCanvas{width:100%;max-width:640px;aspect-ratio:1;display:block;margin:auto}
+.faq-sec{background:var(--coal);color:#fff;border-radius:38px;margin-top:clamp(56px,7vw,96px);
+  padding:clamp(56px,7vw,96px) clamp(24px,4.5vw,64px)}
+.faq-sec h2{font-size:clamp(36px,4.6vw,62px);letter-spacing:-.033em;line-height:1.04;margin:18px 0 44px}
+.faq-item{border-top:1px solid rgba(255,255,255,.14)}
+.faq-item:last-child{border-bottom:1px solid rgba(255,255,255,.14)}
+.faq-item summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;gap:24px;align-items:center;
+  padding:26px 4px;font-size:clamp(18px,2vw,23px);font-weight:700;letter-spacing:-.015em}
+.faq-item summary::-webkit-details-marker{display:none}
+.faq-item summary .plus{flex:none;width:40px;height:40px;border-radius:50%;border:1px solid rgba(255,255,255,.28);
+  display:grid;place-items:center;font-weight:400;transition:transform .45s cubic-bezier(.22,1,.36,1),background .3s}
+.faq-item[open] summary .plus{transform:rotate(45deg);background:var(--orange);border-color:var(--orange)}
+.faq-item p{color:#b7b1a5;max-width:760px;margin:0 4px 30px;font-size:16.5px}
+.cta-panel{background:radial-gradient(120% 160% at 85% 0%,#ffb03a 0%,#ff6b00 42%,#d94e00 78%,#a83a00 100%);color:#fff}
+.cta-panel::before{opacity:.28;mix-blend-mode:screen}
+.cta-panel::after{background:linear-gradient(90deg,rgba(120,40,0,.42),rgba(120,40,0,.05) 62%)}
+.cta-panel .label{color:#ffe3c4}
+.cta-panel h2 .o{color:#fff;text-decoration:underline;text-decoration-thickness:5px;text-underline-offset:8px}
+.cta-panel p{color:#fff1e2}
+.cta-panel .btn{background:#0a0a0a;border-color:#0a0a0a}
+.cta-panel .btn:hover{background:#1c1c1e}
+.cta-panel .btn.ghost{background:transparent;border-color:rgba(255,255,255,.65);color:#fff}
+footer{background:#050505;color:#f4efe6;border-top:0;margin-top:clamp(56px,7vw,96px)}
+.foot .about,.foot a{color:#a49e92}
+.foot h4{color:#6f6a5f}
+.foot a:hover{color:#ffb27a}
+.copy-line{border-top-color:rgba(255,255,255,.12);color:#6f6a5f}
+.docs aside{background:var(--surface);border:1px solid var(--line);border-radius:28px;padding:22px}
+@media(max-width:900px){
+  .dark-sec .feature-list{grid-template-columns:1fr 1fr}
+  .globe-grid{grid-template-columns:1fr}
+}
+@media(max-width:640px){
+  header{border-radius:26px}
+  .dark-sec .feature-list{grid-template-columns:1fr}
+  .dark-sec .feature{min-height:0}
+  .hero{border-radius:28px}
+  .node-diagram,.globe-sec,.faq-sec,section.block.dark-sec,section.block.light-sec{border-radius:28px}
+  .globe-points{grid-template-columns:1fr 1fr}
+}
+@media(prefers-reduced-motion:reduce){
+  #intro{display:none}
+  .w{opacity:1;transform:none;filter:none}
+  .hero-beam,.node-svg .link{animation:none}
+}
+
 </style>
 </head>
 <body>
+<div id="intro" role="presentation" aria-hidden="true"><img src="assets/zeles-logo.png" alt=""><span class="intro-line"></span></div>
 
 <header>
   <a class="brand" href="#/" aria-label="ZELES CHAIN home"><img src="assets/zeles-logo.png" alt="ZELES CHAIN"></a>
@@ -625,14 +773,14 @@ html[data-theme="dark"] .hero-meta span{color:#9AA5BC}
 
     <!-- ============ HERO ============ -->
     <section class="hero" id="hero">
-      <div class="hero-visual" id="heroVisual" aria-hidden="true"></div>
+      <div class="hero-visual" id="heroVisual" aria-hidden="true"></div><div class="hero-beam" aria-hidden="true"></div>
       <div class="hero-inner">
         <span class="hero-chip" data-reveal><span class="pulse-dot"></span>ZELES CHAIN · Private Testnet Live</span>
         <h1 data-reveal>Post-Quantum.<br>Proof-of-Stake.<br><span class="o">Built</span> <span class="n">to Last.</span></h1>
         <p class="lede" data-reveal>A Layer 1 secured by ML-DSA-44 signatures from the first block,
           finalized by Proof-of-Stake BFT, and programmable with WASM smart contracts written in Rust.</p>
         <div class="hero-cta" data-reveal>
-          <a class="btn ink" href="wallet/">Launch App <span class="arr">→</span></a>
+          <a class="btn" href="wallet/">Launch App <span class="arr">→</span></a>
           <a class="btn ghost" href="#/docs/overview">Read the Docs</a>
         </div>
         <div class="hero-meta" data-reveal>
@@ -648,6 +796,35 @@ html[data-theme="dark"] .hero-meta span{color:#9AA5BC}
         <div class="sep hide-s"></div>
         <div class="hide-s"><div class="k">Finality</div><div class="v">2/3 stake</div></div>
       </div>
+    </section>
+
+
+    <!-- ============ NODE DIAGRAM ============ -->
+    <section class="node-diagram" aria-label="Validator network diagram">
+      <p class="label" data-reveal><span class="dot"></span>The network</p>
+      <h2 data-words>Validators that agree, in the open.</h2>
+      <p class="sub" data-reveal>Every block is proposed, prevoted, and precommitted over encrypted peer
+        connections. Two thirds of active stake makes it final.</p>
+      <svg class="node-svg" viewBox="0 0 1100 360" role="img" aria-label="Diagram of validators connected to wallet, RPC, and contracts">
+        <line class="link" x1="180" y1="90" x2="550" y2="180"/><line class="link" x1="180" y1="270" x2="550" y2="180"/>
+        <line class="link" x1="420" y1="60" x2="550" y2="180"/><line class="link" x1="420" y1="300" x2="550" y2="180"/>
+        <line class="link" x1="550" y1="180" x2="880" y2="80"/><line class="link" x1="550" y1="180" x2="880" y2="180"/>
+        <line class="link" x1="550" y1="180" x2="880" y2="280"/>
+        <line class="link" x1="180" y1="90" x2="420" y2="60"/><line class="link" x1="180" y1="270" x2="420" y2="300"/>
+        <line class="link" x1="180" y1="90" x2="180" y2="270"/><line class="link" x1="420" y1="60" x2="420" y2="300"/>
+        <circle class="node" cx="180" cy="90" r="34"/><circle class="node" cx="180" cy="270" r="34"/>
+        <circle class="node" cx="420" cy="60" r="30"/><circle class="node" cx="420" cy="300" r="30"/>
+        <circle class="core" cx="550" cy="180" r="46"/>
+        <circle class="node" cx="880" cy="80" r="30"/><circle class="node" cx="880" cy="180" r="30"/><circle class="node" cx="880" cy="280" r="30"/>
+        <text x="180" y="86" text-anchor="middle">Validator</text><text class="small" x="180" y="104" text-anchor="middle">propose · vote</text>
+        <text x="180" y="266" text-anchor="middle">Validator</text><text class="small" x="180" y="284" text-anchor="middle">propose · vote</text>
+        <text x="420" y="57" text-anchor="middle">Validator</text><text class="small" x="420" y="74" text-anchor="middle">bonded ZEL</text>
+        <text x="420" y="297" text-anchor="middle">Validator</text><text class="small" x="420" y="314" text-anchor="middle">bonded ZEL</text>
+        <text x="550" y="176" text-anchor="middle" fill="#fff">ZELES</text><text class="small" x="550" y="194" text-anchor="middle" fill="#ffe3c4">2/3 finality</text>
+        <text x="880" y="77" text-anchor="middle">Wallet</text><text class="small" x="880" y="94" text-anchor="middle">ML-DSA signing</text>
+        <text x="880" y="177" text-anchor="middle">RPC</text><text class="small" x="880" y="194" text-anchor="middle">blocks · state</text>
+        <text x="880" y="277" text-anchor="middle">Contracts</text><text class="small" x="880" y="294" text-anchor="middle">WASM · Rust</text>
+      </svg>
     </section>
 
     <!-- ============ TICKER ============ -->
@@ -679,7 +856,7 @@ html[data-theme="dark"] .hero-meta span{color:#9AA5BC}
     </section>
 
     <!-- ============ FEATURES ============ -->
-    <section class="block">
+    <section class="block dark-sec">
       <div class="sec-head">
         <div data-reveal><p class="label"><span class="dot"></span>Network</p>
           <h2>Engineered,<br>not <span class="o">assembled.</span></h2></div>
@@ -690,7 +867,7 @@ html[data-theme="dark"] .hero-meta span{color:#9AA5BC}
     </section>
 
     <!-- ============ ECOSYSTEM ============ -->
-    <section class="block">
+    <section class="block light-sec">
       <div class="sec-head">
         <div data-reveal><p class="label"><span class="dot"></span>Ecosystem</p>
           <h2>One account.<br><span class="o">Every</span> surface.</h2></div>
@@ -749,7 +926,7 @@ html[data-theme="dark"] .hero-meta span{color:#9AA5BC}
     </section>
 
     <!-- ============ DEVELOPERS ============ -->
-    <section class="block">
+    <section class="block dark-sec">
       <div class="dev-grid">
         <div class="dev-copy" data-reveal>
           <p class="label"><span class="dot"></span>Developers</p>
@@ -779,6 +956,27 @@ html[data-theme="dark"] .hero-meta span{color:#9AA5BC}
       </div>
     </section>
 
+
+    <!-- ============ VALIDATOR GLOBE ============ -->
+    <section class="globe-sec" aria-label="Validator network">
+      <div class="globe-grid">
+        <div>
+          <p class="label" data-reveal><span class="dot"></span>Validator network</p>
+          <h2 data-words>Small circle today. Built to open up.</h2>
+          <p class="intro" data-reveal>The private testnet runs with a curated validator set over authenticated,
+            encrypted connections. The same protocol opens to more operators in stages — public testnet,
+            incentivized testnet, then mainnet.</p>
+          <div class="globe-points" data-reveal>
+            <div><b id="globeValidators">—</b><span>Active validators</span></div>
+            <div><b>2/3</b><span>Stake to finalize</span></div>
+            <div><b>ML-DSA</b><span>Peer handshake</span></div>
+            <div><b>Q4 2027</b><span>Mainnet target</span></div>
+          </div>
+        </div>
+        <canvas id="globeCanvas" width="720" height="720" aria-hidden="true"></canvas>
+      </div>
+    </section>
+
     <!-- ============ VALIDATORS ============ -->
     <section class="block">
       <div class="sec-head">
@@ -799,6 +997,30 @@ html[data-theme="dark"] .hero-meta span{color:#9AA5BC}
             </tbody>
           </table>
         </div>
+      </div>
+    </section>
+
+
+    <!-- ============ FAQ ============ -->
+    <section class="faq-sec" aria-label="Frequently asked questions">
+      <p class="label" data-reveal><span class="dot"></span>Questions</p>
+      <h2 data-words>Asked, answered.</h2>
+      <div data-reveal>
+        <details class="faq-item"><summary>What makes ZELES post-quantum?<span class="plus">+</span></summary>
+          <p>Every transaction, validator vote, and peer handshake is signed with ML-DSA-44, the lattice-based
+          signature scheme standardized as FIPS 204. There is no legacy signature scheme on the network to migrate away from later.</p></details>
+        <details class="faq-item"><summary>How does finality work?<span class="plus">+</span></summary>
+          <p>Validators propose blocks in stake-weighted rotation, then prevote and precommit. Once two thirds of
+          active stake precommits, the block is final and cannot revert.</p></details>
+        <details class="faq-item"><summary>Can more ZEL ever be created?<span class="plus">+</span></summary>
+          <p>No. 1,000,000,000 ZEL was created once at genesis and the protocol has no minting path. Staking
+          rewards come from fees and genesis-allocated pools, and part of every fee is burned.</p></details>
+        <details class="faq-item"><summary>How do smart contracts run?<span class="plus">+</span></summary>
+          <p>Contracts are deterministic WASM, written in Rust, fuel-metered with isolated storage and atomic
+          rollback. Cross-contract calls are depth-limited and reentrancy is impossible by construction.</p></details>
+        <details class="faq-item"><summary>Where is the network today?<span class="plus">+</span></summary>
+          <p>A private testnet for a small circle, with wallet, faucet, swap, staking, and explorer live.
+          Public and incentivized testnets follow in stages, with mainnet targeted for Q4 2027.</p></details>
       </div>
     </section>
 
@@ -1973,6 +2195,95 @@ document.addEventListener("keydown", e => {
 /* ---------- init ---------- */
 watchReveals();
 render();
+
+/* ---------- cinematic intro + word headlines + globe ---------- */
+(() => {
+  const intro = $("#intro");
+  if (intro) {
+    const seen = sessionStorage.getItem("zeles.intro");
+    if (seen || REDUCED) intro.remove();
+    else {
+      sessionStorage.setItem("zeles.intro", "1");
+      const done = () => { intro.classList.add("done"); setTimeout(() => intro.remove(), 650); };
+      intro.addEventListener("click", done);
+      setTimeout(done, 1200);
+    }
+  }
+  const splitWords = el => {
+    let i = 0;
+    const walk = node => {
+      [...node.childNodes].forEach(child => {
+        if (child.nodeType === 3) {
+          const frag = document.createDocumentFragment();
+          child.textContent.split(/(\s+)/).forEach(part => {
+            if (!part) return;
+            if (/^\s+$/.test(part)) frag.append(part);
+            else {
+              const sp = document.createElement("span");
+              sp.className = "w"; sp.textContent = part;
+              sp.style.setProperty("--wd", (i++ * 85) + "ms");
+              frag.append(sp);
+            }
+          });
+          child.replaceWith(frag);
+        } else if (child.nodeType === 1 && child.tagName !== "BR") walk(child);
+      });
+    };
+    walk(el);
+  };
+  const heads = $$(".hero h1, .sec-head h2, .dev-copy h2, .cta-panel h2, [data-words]");
+  heads.forEach(splitWords);
+  if (REDUCED) heads.forEach(h => h.classList.add("words-in"));
+  else {
+    const io = new IntersectionObserver(es => es.forEach(e => {
+      if (e.isIntersecting) { e.target.classList.add("words-in"); io.unobserve(e.target); }
+    }), {threshold:.35});
+    heads.forEach(h => io.observe(h));
+  }
+  const canvas = $("#globeCanvas");
+  if (canvas) {
+    const ctx = canvas.getContext("2d"), N = 900, pts = [];
+    const GA = Math.PI * (3 - Math.sqrt(5));
+    for (let i = 0; i < N; i++) {
+      const y = 1 - (i / (N - 1)) * 2, r = Math.sqrt(1 - y * y), t = GA * i;
+      pts.push([Math.cos(t) * r, y, Math.sin(t) * r]);
+    }
+    let rot = 0, running = false, raf = null;
+    const draw = () => {
+      const W = canvas.width, cx = W / 2, cy = W / 2, R = W * .42;
+      ctx.clearRect(0, 0, W, W);
+      const glow = ctx.createRadialGradient(cx, cy, R * .2, cx, cy, R * 1.25);
+      glow.addColorStop(0, "rgba(255,107,0,.20)"); glow.addColorStop(1, "rgba(255,107,0,0)");
+      ctx.fillStyle = glow; ctx.fillRect(0, 0, W, W);
+      const cos = Math.cos(rot), sin = Math.sin(rot), tilt = .42, ct = Math.cos(tilt), st = Math.sin(tilt);
+      const proj = pts.map(([x, y, z]) => {
+        const x1 = x * cos + z * sin, z1 = -x * sin + z * cos;
+        const y2 = y * ct - z1 * st, z2 = y * st + z1 * ct;
+        return [cx + x1 * R, cy + y2 * R, z2];
+      }).sort((a, b) => a[2] - b[2]);
+      for (const [x, y, z] of proj) {
+        const a = .12 + ((z + 1) / 2) * .88;
+        ctx.beginPath();
+        ctx.arc(x, y, 1 + ((z + 1) / 2) * 2.1, 0, 7);
+        ctx.fillStyle = `rgba(255,${120 + Math.round(a * 60)},30,${a})`;
+        ctx.fill();
+      }
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7);
+      ctx.strokeStyle = "rgba(255,140,40,.28)"; ctx.lineWidth = 1.2; ctx.stroke();
+    };
+    const loop = () => { rot += .0035; draw(); if (running) raf = requestAnimationFrame(loop); };
+    draw();
+    if (!REDUCED) new IntersectionObserver(es => es.forEach(e => {
+      running = e.isIntersecting;
+      if (running && !raf) raf = requestAnimationFrame(loop);
+      if (!running && raf) { cancelAnimationFrame(raf); raf = null; }
+    }), {threshold:.1}).observe(canvas);
+  }
+  const gv = $("#globeValidators"), hv = $("#heroValidators");
+  if (gv && hv) new MutationObserver(() => { gv.textContent = hv.textContent; })
+    .observe(hv, {childList:true, characterData:true, subtree:true});
+})();
+
 </script>
 </body>
 </html>
