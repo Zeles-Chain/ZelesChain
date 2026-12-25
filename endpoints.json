@@ -1,12 +1,12 @@
 {
   "rpcUrl": "https://abc395579f8c62.app.lhr.life",
-  "faucetUrl": "https://ee1a39611fd25a.app.lhr.life",
+  "faucetUrl": "https://deb1a0d634d497.app.lhr.life",
   "rpcUrls": [
     "https://abc395579f8c62.app.lhr.life",
     "https://ghill-2606-54c1-1-15c--41a-30.run.pinggy-free.link"
   ],
   "faucetUrls": [
-    "https://ee1a39611fd25a.app.lhr.life",
+    "https://deb1a0d634d497.app.lhr.life",
     "https://gyzrp-2606-54c1-1-230--417-37.run.pinggy-free.link"
   ],
   "chainId": "zeles-testnet-1"
