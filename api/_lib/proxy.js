@@ -80,7 +80,7 @@ export function makeHandler(kind) {
       const url = new URL(req.url, "http://localhost");
       const prefix = `/api/${kind}/`;
       if (!url.pathname.startsWith(prefix)) return send(404, { error: "Not found" });
-      const sub = decodeURIComponent(url.pathname.slice(prefix.length));
+      const sub = decodeURIComponent(url.pathname.slice(prefix.length)).replace(/\/+$/, "");
       if (!routes.some(([m, re]) => m === req.method && re.test(sub))) {
         return send(404, { error: "Not found" });
       }
