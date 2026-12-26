@@ -39,7 +39,7 @@ function loadEndpoints(fetchImpl, config = {}, seed = {}) {
   };
   const sandbox = {
     window,
-    location: { hostname: "zeleschain.vercel.app" },
+    location: { hostname: "zeleschain.vercel.app", origin: "https://zeleschain.vercel.app" },
     document: {
       currentScript: { src: "https://zeleschain.vercel.app/endpoints.js" },
       hidden: false,
@@ -64,139 +64,15 @@ function loadEndpoints(fetchImpl, config = {}, seed = {}) {
   return window;
 }
 
-test("discovery: a 429 faucet candidate never outranks a healthy one", async () => {
-  const payload = {
-    chainId: "zeles-testnet-1",
-    rpcUrls: ["https://rpc-dead.example", "https://rpc-good.example"],
-    faucetUrls: ["https://faucet-limited.example", "https://faucet-good.example"],
-  };
-  const window = loadEndpoints(async (url) => {
-    if (url.includes("endpoints.json")) return jsonRes(200, payload);
-    if (url.startsWith("https://rpc-dead")) throw new Error("down");
-    if (url.startsWith("https://rpc-good")) return jsonRes(200, { chain_id: "zeles-testnet-1" });
-    if (url.startsWith("https://faucet-limited")) return jsonRes(429, { error: "slow down" });
-    if (url.startsWith("https://faucet-good")) return jsonRes(200, { chain_id: "zeles-testnet-1", amount_zel: "10" });
-    throw new Error(`unexpected ${url}`);
-  });
-  const cfg = await window.ZELES_ENDPOINTS_READY;
-  assert.equal(cfg.faucetUrl, "https://faucet-good.example");
-  assert.equal(cfg.faucetUrls[0], "https://faucet-good.example");
-  assert.equal(cfg.rpcUrl, "https://rpc-good.example");
-  assert.equal(cfg.rpcUrls[0], "https://rpc-good.example");
-});
-
-test("discovery: forced rediscover bypasses the throttle (Retry really retries)", async () => {
-  let payload = {
-    chainId: "zeles-testnet-1",
-    rpcUrls: ["https://rpc-a.example"],
-    faucetUrls: ["https://faucet-a.example"],
-  };
-  const healthy = new Set(["https://rpc-a.example", "https://faucet-a.example"]);
-  const window = loadEndpoints(async (url) => {
-    if (url.includes("endpoints.json")) return jsonRes(200, payload);
-    const base = url.replace(/\/(network|api\/status)$/, "");
-    if (!healthy.has(base)) throw new Error("down");
-    return jsonRes(200, { chain_id: "zeles-testnet-1" });
-  });
+test("endpoints: fixed same-origin proxy, legacy stored tunnels dropped", async () => {
+  const window = loadEndpoints(async () => { throw new Error("no fetch expected"); },
+    {}, { "zeles.rpcUrl": "https://dead-tunnel.example", "zeles.faucetUrl": "https://dead.example" });
   await window.ZELES_ENDPOINTS_READY;
-  assert.equal(window.ZELES_CONFIG.faucetUrl, "https://faucet-a.example");
-
-  // Tunnels rotate: new URLs published, old ones dead.
-  payload = {
-    chainId: "zeles-testnet-1",
-    rpcUrls: ["https://rpc-b.example"],
-    faucetUrls: ["https://faucet-b.example"],
-  };
-  healthy.clear();
-  healthy.add("https://rpc-b.example");
-  healthy.add("https://faucet-b.example");
-
-  // Unforced call right after a round is throttled into a no-op...
-  await window.ZELES_REDISCOVER_ENDPOINTS();
-  assert.equal(window.ZELES_CONFIG.faucetUrl, "https://faucet-a.example");
-  // ...but a forced (user Retry) round picks up the rotation at once.
-  await window.ZELES_REDISCOVER_ENDPOINTS(true);
-  assert.equal(window.ZELES_CONFIG.faucetUrl, "https://faucet-b.example");
-  assert.equal(window.ZELES_CONFIG.rpcUrl, "https://rpc-b.example");
-});
-
-test("discovery: stale baked endpoint is not promoted when nothing probes healthy", async () => {
-  const payload = {
-    chainId: "zeles-testnet-1",
-    rpcUrls: [],
-    faucetUrls: ["https://faucet-x.example", "https://faucet-y.example"],
-  };
-  const window = loadEndpoints(async (url) => {
-    if (url.includes("endpoints.json")) return jsonRes(200, payload);
-    throw new Error("down");
-  }, { faucetUrl: "https://faucet-stale.example" });
-  const cfg = await window.ZELES_ENDPOINTS_READY;
-  // Published order preserved so pages fail over x -> y -> stale,
-  // instead of burning a timeout on the stale URL first every time.
-  assert.deepEqual([...cfg.faucetUrls], [
-    "https://faucet-x.example",
-    "https://faucet-y.example",
-    "https://faucet-stale.example",
-  ]);
-  assert.equal(cfg.faucetUrl, "https://faucet-x.example");
-});
-
-
-test("discovery: old profile dead stored endpoints are replaced", async () => {
-  const deadRpc = "https://old-rpc.trycloudflare.com";
-  const deadFaucet = "https://old-faucet.trycloudflare.com";
-  const payload = {
-    chainId: "zeles-testnet-1",
-    rpcUrls: ["https://rpc-good.example"],
-    faucetUrls: ["https://faucet-good.example"],
-  };
-  const window = loadEndpoints(async (url) => {
-    if (url.includes("endpoints.json")) return jsonRes(200, payload);
-    if (url.includes("trycloudflare")) return htmlRes(502);
-    if (url.startsWith("https://rpc-good")) {
-      return jsonRes(200, { chain_id: "zeles-testnet-1", latest_height: 9182 });
-    }
-    if (url.startsWith("https://faucet-good")) {
-      return jsonRes(200, { chain_id: "zeles-testnet-1", amount_zel: "10" });
-    }
-    throw new Error(`unexpected ${url}`);
-  }, {}, {
-    "zeles.rpcUrl": deadRpc,
-    "zeles.faucetUrl": deadFaucet,
-    "zeles.endpoints.rpcUrl": deadRpc,
-    "zeles.endpoints.faucetUrl": deadFaucet,
-  });
-  // Stored values are not applied blindly before health validation.
-  assert.notEqual(window.ZELES_CONFIG.rpcUrl, deadRpc);
-  assert.notEqual(window.ZELES_CONFIG.faucetUrl, deadFaucet);
-  const cfg = await window.ZELES_ENDPOINTS_READY;
-  assert.equal(cfg.rpcUrl, "https://rpc-good.example");
-  assert.equal(cfg.faucetUrl, "https://faucet-good.example");
-  assert.ok(!cfg.rpcUrls.includes(deadRpc));
-  assert.ok(!cfg.faucetUrls.includes(deadFaucet));
-  assert.equal(window.__store.get("zeles.rpcUrl"), "https://rpc-good.example");
-  assert.equal(window.__store.get("zeles.faucetUrl"), "https://faucet-good.example");
-  assert.equal(window.__store.get("zeles.endpoints.rpcUrl"), "https://rpc-good.example");
-  assert.equal(window.__store.get("zeles.endpoints.faucetUrl"), "https://faucet-good.example");
-});
-
-test("discovery: healthy manual Settings endpoint is respected", async () => {
-  const payload = {
-    chainId: "zeles-testnet-1",
-    rpcUrls: ["https://rpc-published.example"],
-    faucetUrls: ["https://faucet-published.example"],
-  };
-  const window = loadEndpoints(async (url) => {
-    if (url.includes("endpoints.json")) return jsonRes(200, payload);
-    return jsonRes(200, { chain_id: "zeles-testnet-1", amount_zel: "10" });
-  }, {}, {
-    "zeles.rpcUrl": "https://rpc-manual.example",
-    "zeles.faucetUrl": "https://faucet-manual.example",
-  });
-  const cfg = await window.ZELES_ENDPOINTS_READY;
-  assert.equal(cfg.rpcUrl, "https://rpc-manual.example");
-  assert.equal(cfg.faucetUrl, "https://faucet-manual.example");
-  assert.equal(window.__store.get("zeles.rpcUrl"), "https://rpc-manual.example");
+  assert.equal(window.ZELES_CONFIG.rpcUrl, "https://zeleschain.vercel.app/api/rpc");
+  assert.equal(window.ZELES_CONFIG.faucetUrl, "https://zeleschain.vercel.app/api/faucet");
+  assert.equal(window.ZELES_CONFIG.rpcUrls.join(","), "https://zeleschain.vercel.app/api/rpc");
+  assert.equal(window.__store.has("zeles.rpcUrl"), false);
+  assert.equal(window.__store.has("zeles.faucetUrl"), false);
 });
 
 test("pages: cache-busted endpoint scripts and no-store deployment headers", () => {

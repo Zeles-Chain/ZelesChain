@@ -156,8 +156,8 @@ function validatedList(values) {
 }
 function rpcCandidateInputs() {
   return {
-    queryUrl: validateEndpoint(query.get("rpc")),
-    settingsUrl: validateEndpoint(storedValue("zeles.rpcUrl")),
+    queryUrl: null,
+    settingsUrl: null,
     discoveryUrls: validatedList(DEPLOY_CONFIG.rpcUrls),
     discoveryUrl: validateEndpoint(DEPLOY_CONFIG.rpcUrl),
     defaultUrl: validateEndpoint(sdk?.DRAFT_DEFAULT_RPC) ||
@@ -179,8 +179,8 @@ function explorerUrl() {
 // static faucet page (../faucet/) and is never rewritten to the API host.
 function faucetCandidateInputs() {
   return {
-    queryUrl: validateEndpoint(query.get("faucet")),
-    settingsUrl: validateEndpoint(storedValue("zeles.faucetUrl")),
+    queryUrl: null,
+    settingsUrl: null,
     discoveryUrls: validatedList(DEPLOY_CONFIG.faucetUrls),
     discoveryUrl: validateEndpoint(DEPLOY_CONFIG.faucetUrl),
     defaultUrl: "http://127.0.0.1:18081",
@@ -1451,11 +1451,7 @@ function startSession({ walletId, walletLabel, phrase, passphrase, accountIndex,
   renderAccountPicker();
   void renderCustomTokens();
   $("set-account").value = accountIndex;
-  $("set-rpc").value =
-    validateEndpoint(storedValue("zeles.rpcUrl")) || activeRpcUrl;
   $("set-explorer").value = explorerUrl();
-  $("set-faucet").value =
-    validateEndpoint(storedValue("zeles.faucetUrl")) || faucetUrl();
   show("screen-dashboard");
   const target = pendingIntent === "swap" || location.hash === "#swap" ? "swap" : "kirim";
   pendingIntent = null;
@@ -1646,7 +1642,7 @@ async function refreshDashboardInner() {
     setText("dash-error",
       "Unable to connect to the network. Signing is disabled until " +
       "the wallet reconnects. Reconnecting automatically — check " +
-      "your connection, or change the RPC URL in Settings.");
+      "your connection and try again.");
     noteRpcFailure();
   }
 }
@@ -2291,7 +2287,7 @@ $("btn-claim-faucet").addEventListener("click", async () => {
       requestEndpointRediscovery(true);
       throw new Error(
         "Could not reach the faucet service. Check your connection, or " +
-        "verify the Faucet URL in Settings.",
+        "try again shortly.",
       );
     }
     const data = await res.json().catch(() => ({}));
@@ -3477,9 +3473,9 @@ $("btn-history-more").addEventListener("click", () => loadHistory({ append: true
 
 // --- Settings ---
 $("btn-save-settings").addEventListener("click", async () => {
-  const rpc = validateEndpoint($("set-rpc").value);
+  const rpc = rpcUrl();
   const explorer = validateEndpoint($("set-explorer").value, { allowRelative: true });
-  const faucet = validateEndpoint($("set-faucet").value);
+  const faucet = faucetUrl();
   const amm = $("set-amm").value.trim();
   const token = $("set-token").value.trim();
   const fail = (message, fieldId) => {
@@ -3487,16 +3483,8 @@ $("btn-save-settings").addEventListener("click", async () => {
     showFormError("settings-error", message);
     $(fieldId)?.focus({ preventScroll: true });
   };
-  if (!rpc) {
-    fail("RPC URL must be an HTTPS URL (HTTP is allowed only for localhost).", "set-rpc");
-    return;
-  }
   if (!explorer) {
     fail("Explorer URL must be an HTTPS URL or a relative path such as ../explorer/.", "set-explorer");
-    return;
-  }
-  if (!faucet) {
-    fail("Faucet URL must be an HTTPS URL (HTTP is allowed only for localhost).", "set-faucet");
     return;
   }
   if (amm && !sdk.isValidAddress(amm)) {
@@ -3527,9 +3515,7 @@ $("btn-save-settings").addEventListener("click", async () => {
   else localStorage.setItem("zeles.faucetUrl", faucet);
   localStorage.setItem("zeles.ammAddress", amm);
   localStorage.setItem("zeles.tokenAddress", token);
-  $("set-rpc").value = rpc;
   $("set-explorer").value = explorer;
-  $("set-faucet").value = faucet;
   // The nav Faucet link stays on the static faucet page; the saved faucet
   // URL is only the claim API base.
   swapConfig = null;

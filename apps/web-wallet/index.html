@@ -710,12 +710,8 @@
 
       <div class="sub-panel">
         <h3>Network</h3>
-        <label for="set-rpc">RPC node URL</label>
-        <input id="set-rpc" type="url" autocomplete="off">
         <label for="set-explorer">Explorer URL</label>
         <input id="set-explorer" type="text" autocomplete="off">
-        <label for="set-faucet">Faucet URL</label>
-        <input id="set-faucet" type="url" autocomplete="off">
         <label for="set-amm">Swap pool contract address (AMM, ZEL/ZUSD)</label>
         <input id="set-amm" type="text" autocomplete="off" spellcheck="false" placeholder="zel…">
         <label for="set-token">ZUSD token contract address</label>
@@ -723,7 +719,7 @@
         <div class="btn-row">
           <button id="btn-save-settings" type="button">Save settings</button>
         </div>
-        <p class="hint">URLs must use HTTPS (HTTP is allowed only for localhost). Saved endpoints are health-checked: if a saved RPC or faucet stops answering, the wallet automatically falls back to the discovered endpoint. URL parameters still pin an endpoint.</p>
+        <p class="hint">The wallet connects to the ZELES network automatically. There is no RPC or faucet URL to configure.</p>
         <p id="settings-feedback" class="ok-msg" role="status"></p>
         <p id="settings-error" class="error" role="alert" tabindex="-1"></p>
       </div>
