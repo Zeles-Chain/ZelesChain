@@ -44,22 +44,31 @@ Konfigurasi runtime (query mengalahkan localStorage mengalahkan default):
 - Contract: view read-only, call dengan konfirmasi, deploy dari file `.wasm`
   dan menampilkan alamat contract hasil deploy.
 - History transaksi dari RPC dengan link explorer.
+- Multi-wallet: beberapa wallet tersimpan di satu browser, masing-masing
+  terenkripsi dengan password sendiri. Picker di layar unlock dan Settings
+  untuk memilih/switch wallet (switch meminta password wallet tujuan),
+  rename, tambah wallet (create/import), dan forget per wallet. Header
+  menampilkan wallet aktif; lock mengunci semua wallet.
 - Settings: URL RPC/explorer/faucet, ganti indeks akun (derive ulang dari
-  seed tersimpan), ekspor seed phrase dengan password ulang.
+  seed tersimpan), ekspor seed phrase wallet aktif dengan password ulang.
 
 ## Keamanan
 
 - Seed phrase **tidak pernah dikirim ke server**. Signing ML-DSA-44 terjadi
   lokal via SDK/WASM; RPC hanya menerima transaksi bertanda tangan.
-- Salinan di perangkat: localStorage kunci `zeles.wallet.v1`, berisi JSON
-  `{v, kdf, iterations, cipher, salt, iv, ciphertext}` (base64). Plaintext
-  `{phrase, passphrase, accountIndex}` dienkripsi **AES-GCM-256** dengan kunci
-  dari **PBKDF2-HMAC-SHA256, 210.000 iterasi**, salt acak 16 byte, IV acak
-  12 byte (WebCrypto). Password tidak disimpan; kunci turunan hanya di memori
-  selama sesi terbuka.
+- Salinan di perangkat: localStorage kunci `zeles.wallets.v2`, berisi daftar
+  wallet `{id, label, address, accountIndex, accountLabels, blob}`; blob tiap
+  wallet JSON `{v, kdf, iterations, cipher, salt, iv, ciphertext}` (base64).
+  Plaintext `{phrase, passphrase, accountIndex}` dienkripsi **AES-GCM-256**
+  dengan kunci dari **PBKDF2-HMAC-SHA256, 310.000 iterasi** (blob lama
+  210.000 tetap bisa dibuka dan di-upgrade saat unlock), salt acak 16 byte,
+  IV acak 12 byte (WebCrypto). Wallet tunggal format lama `zeles.wallet.v1`
+  dimigrasi otomatis jadi wallet pertama tanpa mengubah ciphertext/password;
+  kunci lama hanya dihapus setelah salinan v2 terverifikasi. Password tidak
+  disimpan; hanya satu wallet yang terbuka di memori tab pada satu waktu.
 - Auto-lock setelah 5 menit tanpa aktivitas + tombol "Kunci sekarang".
   Mengunci membuang seed dari memori tab.
-- Hapus wallet dari perangkat wajib mengetik `DELETE`.
+- Forget satu wallet dari perangkat wajib mengetik `DELETE`; wallet lain tidak terpengaruh.
 - Password yang lupa tidak bisa dipulihkan; pulihkan dari seed phrase.
 - Passphrase BIP39 mengubah seed menjadi wallet berbeda. Wallet tidak
   menampilkan passphrase saat ekspor — pengguna harus mengingatnya sendiri.
@@ -69,6 +78,8 @@ Konfigurasi runtime (query mengalahkan localStorage mengalahkan default):
 
 - `index.html` — struktur layar (buat/impor/unlock/dashboard).
 - `app.js` — logika wallet (ES module, impor SDK dari `../sdk/index.js`).
+- `wallet-store.js` — storage multi-wallet terenkripsi + migrasi format lama
+  (tanpa DOM; diuji `wallet-store.test.mjs` dengan `node --test`).
 - `qr.js` — encoder QR lokal (byte mode, EC M, versi 1–6; alamat 71 karakter
   masuk versi 5-M) + gambar ke canvas hitam di atas putih dengan quiet zone.
 - `style.css` — design system premium: warm off-white `#F7F3EE`, ink

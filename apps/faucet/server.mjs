@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { readFileSync, writeFileSync, renameSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseList, claimTier, devModeEnabled } from "./claim-policy.mjs";
+import { parseList, claimTier, devModeEnabled, feeDustDecision } from "./claim-policy.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -37,6 +37,25 @@ const INVITE_CODES = parseList(process.env.FAUCET_INVITE_CODES);
 const DAILY_BUDGET_ZEL = String(envNum("FAUCET_DAILY_BUDGET_ZEL", 10000));
 const TURNSTILE_SECRET = process.env.TURNSTILE_SECRET_KEY || "";
 const TURNSTILE_SITE_KEY = process.env.TURNSTILE_SITE_KEY || "";
+// On-chain faucet contract (examples/faucet). The wallet signs the
+// claim transaction itself; this service only relays fee dust to
+// zero-balance wallets via POST /api/claim-fee, and keeps the legacy
+// server-paid claim as a fallback. The contract address comes from
+// FAUCET_CONTRACT_ADDRESS, else the `faucet` field of the config JSON
+// (FAUCET_CONFIG_FILE, default the repo swap-config.json), read per
+// request so a freshly deployed contract is picked up without restart.
+const CONTRACT_ADDRESS_ENV = process.env.FAUCET_CONTRACT_ADDRESS || "";
+const CONFIG_FILE = process.env.FAUCET_CONFIG_FILE
+  || resolve(here, "../../swap-config.json");
+const FEE_DUST_ZEL = String(envNum("FAUCET_FEE_DUST_ZEL", 0.01));
+function faucetContractAddress() {
+  if (/^zel[0-9a-f]{68}$/.test(CONTRACT_ADDRESS_ENV)) return CONTRACT_ADDRESS_ENV;
+  try {
+    const config = JSON.parse(readFileSync(CONFIG_FILE, "utf8"));
+    if (/^zel[0-9a-f]{68}$/.test(config.faucet || "")) return config.faucet;
+  } catch { /* no config yet: contract claim unavailable, fallback stays */ }
+  return null;
+}
 const STATE_FILE = process.env.FAUCET_STATE_FILE
   || (KEY_FILE ? join(dirname(resolve(KEY_FILE)), "faucet-state.json")
                : join(here, "faucet-state.json"));
@@ -86,7 +105,7 @@ const DAILY_BUDGET_BASE = parseZelToBase(DAILY_BUDGET_ZEL);
 function todayUtc() {
   return new Date().toISOString().slice(0, 10);
 }
-let state = { day: todayUtc(), spent_base: "0", claims: {}, ips: {} };
+let state = { day: todayUtc(), spent_base: "0", claims: {}, ips: {}, fee_claims: {}, fee_ips: {} };
 try {
   if (existsSync(STATE_FILE)) {
     const loaded = JSON.parse(readFileSync(STATE_FILE, "utf8"));
@@ -105,7 +124,7 @@ function rollDayIfNeeded() {
 function saveState() {
   rollDayIfNeeded();
   const cutoff = Date.now() - COOLDOWN_SECS * 1000;
-  for (const map of [state.claims, state.ips]) {
+  for (const map of [state.claims, state.ips, state.fee_claims || {}, state.fee_ips || {}]) {
     for (const [key, ts] of Object.entries(map)) {
       if (ts < cutoff) delete map[key];
     }
@@ -291,10 +310,30 @@ async function handleStatus(res) {
       client.network ? client.network() : client.health(),
       client.balance(faucetWallet.address),
     ]);
+    // On-chain faucet contract status, when deployed. A missing or
+    // unreachable contract never fails the legacy status payload.
+    let contract = {};
+    const contractAddress = faucetContractAddress();
+    if (contractAddress) {
+      try {
+        const view = await client.faucetStatus(contractAddress);
+        const info = view?.return_json;
+        if (info) {
+          contract = {
+            contract_address: contractAddress,
+            contract_balance_zel: formatBase(BigInt(info.balance)),
+            contract_claim_amount_zel: formatBase(BigInt(info.claim_amount)),
+            contract_cooldown_blocks: info.cooldown_blocks,
+            fee_dust_zel: FEE_DUST_ZEL,
+          };
+        }
+      } catch { /* contract fields stay absent */ }
+    }
     const payload = statusPayload({
       chain_id: network.chain_id ?? null,
       faucet_address: faucetWallet.address,
       balance_zel: balance.balance_zel ?? formatBase(BigInt(balance.balance_base_units)),
+      ...contract,
     });
     statusCache = { at: Date.now(), payload };
     sendJson(res, 200, payload);
@@ -405,6 +444,126 @@ async function processClaim(address, captchaToken, ip, inviteCode) {
   }];
 }
 
+// Fee-dust relayer for on-chain claims. A zero-balance wallet cannot
+// pay the claim fee upfront, so this endpoint sends it a tiny dust
+// amount (default 0.01 ZEL) and the wallet then signs the contract
+// `claim` itself. Dust is sent only when the contract view says the
+// address can claim now and its balance is below the max claim fee;
+// per-address/IP cooldown and the daily budget bound abuse. The server
+// cannot grant or deny the claim itself — the contract decides.
+async function processClaimFee(address, captchaToken, ip) {
+  if (typeof address !== "string" || !/^zel[0-9a-f]{68}$/.test(address)) {
+    return [400, { error: "Invalid address: it must be zel + 68 lowercase hex characters." }];
+  }
+  if (!(await ensureSdk())) {
+    return [503, { error: "The ZELES SDK/WASM is not available on the faucet server yet." }];
+  }
+  if (typeof sdk.isValidAddress === "function" && !sdk.isValidAddress(address)) {
+    return [400, { error: "Address checksum does not match." }];
+  }
+  if (!(await verifyCaptcha(captchaToken, ip).catch(() => false))) {
+    return [400, { error: "Captcha verification failed. Reload the page and try again." }];
+  }
+  const contractAddress = faucetContractAddress();
+  if (!contractAddress) {
+    return [503, { error: "The on-chain faucet contract is not configured yet." }];
+  }
+  let info;
+  let recipient;
+  try {
+    const [view, balance] = await Promise.all([
+      client.faucetStatus(contractAddress, address),
+      client.balance(address),
+    ]);
+    info = view?.return_json;
+    recipient = balance;
+  } catch {
+    return [503, { error: `Network RPC is unreachable at ${RPC_URL}.` }];
+  }
+  if (!info) {
+    return [503, { error: "The faucet contract did not return its status." }];
+  }
+  const recipientBase = recipient.balance_base_units !== undefined
+    ? BigInt(recipient.balance_base_units)
+    : parseZelToBase(recipient.balance_zel ?? "0");
+  const maxFeeBase = typeof sdk.contractMaxFeeBaseUnits === "function"
+    ? sdk.contractMaxFeeBaseUnits(sdk.FAUCET_CLAIM_GAS_LIMIT ?? 1_000_000)
+    : 1_001_000n;
+  const decision = feeDustDecision({
+    canClaim: info.can_claim === true,
+    remainingBlocks: info.remaining_blocks,
+    contractBalanceBase: BigInt(info.balance),
+    claimAmountBase: BigInt(info.claim_amount),
+    recipientBalanceBase: recipientBase,
+    maxFeeBase,
+  });
+  if (decision.action === "cooldown") {
+    return [429, {
+      error: `Cooldown active: this address can claim again in ${decision.remainingBlocks} blocks.`,
+      remaining_blocks: decision.remainingBlocks,
+      retry_after_secs: decision.remainingBlocks,
+      contract_address: contractAddress,
+    }];
+  }
+  if (decision.action === "empty") {
+    return [503, {
+      error: "The faucet contract is empty right now. Please try again after it is refilled.",
+      contract_address: contractAddress,
+    }];
+  }
+  if (decision.action === "not_needed") {
+    return [200, {
+      needed: false,
+      amount_zel: "0",
+      contract_address: contractAddress,
+      message: "This address already holds enough ZEL to pay the claim fee.",
+    }];
+  }
+  const now = Date.now();
+  const cooldownMs = COOLDOWN_SECS * 1000;
+  state.fee_claims = state.fee_claims || {};
+  state.fee_ips = state.fee_ips || {};
+  // Per-address dust cooldown only: behind the tunnel every visitor
+  // shares one socket IP, so an IP cooldown would block unrelated
+  // wallets. Abuse is bounded by the contract can_claim check above,
+  // the balance-below-fee check, the IP rate limit, captcha when
+  // enabled, and the daily budget.
+  const lastDust = state.fee_claims[address];
+  if (lastDust && now - lastDust < cooldownMs) {
+    return [429, {
+      error: `Fee dust was already sent to this address recently. One top-up per ${COOLDOWN_SECS} seconds.`,
+      retry_after_secs: Math.ceil((cooldownMs - (now - lastDust)) / 1000),
+    }];
+  }
+  const dustBase = parseZelToBase(FEE_DUST_ZEL);
+  if (dailyRemainingBase() < dustBase) {
+    return [429, {
+      error: "Today's faucet budget is used up. Try again tomorrow (UTC reset).",
+      retry_after_secs: secsUntilUtcMidnight(),
+    }];
+  }
+  let result;
+  try {
+    result = await client.transfer(faucetWallet, address, FEE_DUST_ZEL, {
+      feeZelStr: sdk.DRAFT_DEFAULT_FEE_ZEL || "0.001",
+    });
+  } catch (err) {
+    return [503, { error: `Fee top-up failed: ${err.message || err}` }];
+  }
+  state.fee_claims[address] = Date.now();
+  state.fee_ips[ip] = Date.now();
+  rollDayIfNeeded();
+  state.spent_base = (BigInt(state.spent_base || "0") + dustBase).toString();
+  saveState();
+  return [200, {
+    needed: true,
+    amount_zel: FEE_DUST_ZEL,
+    tx_id: result.tx_id,
+    height: result.height ?? null,
+    contract_address: contractAddress,
+  }];
+}
+
 const indexHtml = readFileSync(join(here, "public", "index.html"), "utf8");
 
 const server = createServer(async (req, res) => {
@@ -458,6 +617,27 @@ const server = createServer(async (req, res) => {
         return;
       }
       await handleStatus(res);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/claim-fee") {
+      if (rateLimited(ip, 30)) {
+        sendJson(res, 429, {
+          error: "Too many claim attempts from this IP.",
+          retry_after_secs: 60,
+        });
+        return;
+      }
+      let body;
+      try {
+        body = JSON.parse(await readBody(req) || "{}");
+      } catch {
+        sendJson(res, 400, { error: "Body must be JSON: {\"address\": \"zel...\"}." });
+        return;
+      }
+      const [status, payload] = await enqueue(
+        () => processClaimFee(body.address, body.captcha_token, ip),
+      );
+      sendJson(res, status, payload);
       return;
     }
     if (req.method === "POST" && url.pathname === "/api/claim") {

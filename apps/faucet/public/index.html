@@ -427,7 +427,8 @@ html,body{overflow-x:clip}
     <p class="eyebrow">ZELES Testnet Faucet</p>
     <h1>Testnet ZEL, straight to your wallet.</h1>
     <p class="lede">Get Testnet ZEL for your wallet, staking, and smart contracts.
-      Paste your address and claim — no account needed.</p>
+      Claims are paid by the on-chain faucet contract and signed in your
+      wallet — one claim per address every 60 seconds.</p>
   </div>
 
   <div class="faucet-grid">
@@ -439,8 +440,16 @@ html,body{overflow-x:clip}
           <p class="amount-sub" id="claim-amount-sub">Loading faucet status…</p>
         </div>
       </div>
+      <div class="btn-row">
+        <a id="wallet-claim-link" class="claim-btn" href="../wallet/"
+           style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none">
+          Open ZELES Wallet to claim</a>
+      </div>
+      <p class="hint">Connect or create a wallet, then claim from the Receive
+        tab. A new wallet with a zero balance is topped up with fee dust
+        automatically, so your first claim works right away.</p>
       <form id="claim-form">
-        <label for="address">Your ZELES address (zel…)</label>
+        <label for="address">Or claim to an address (zel…)</label>
         <input id="address" type="text" autocomplete="off" spellcheck="false"
                placeholder="zel…" required>
         <p id="address-hint" class="hint"></p>
@@ -569,6 +578,7 @@ html,body{overflow-x:clip}
     var staticBase = location.protocol + "//" + location.hostname + ":18080";
     document.getElementById("nav-wallet").href = staticBase + "/wallet/";
     document.getElementById("wallet-link").href = staticBase + "/wallet/";
+    document.getElementById("wallet-claim-link").href = staticBase + "/wallet/";
     document.getElementById("nav-explorer").href = staticBase + "/explorer/";
     if (!query.get("explorer")) explorerBase = staticBase + "/explorer/";
   }
@@ -794,6 +804,10 @@ html,body{overflow-x:clip}
     var kv = "";
     if (d && d.chain_id) kv += "<tr><th>Chain</th><td>" + esc(d.chain_id) + "</td></tr>";
     if (d && d.faucet_address) kv += "<tr><th>Faucet address</th><td class='mono'>" + esc(d.faucet_address) + "</td></tr>";
+    if (d && d.contract_address) kv += "<tr><th>Faucet contract</th><td class='mono'>" + esc(d.contract_address) + "</td></tr>";
+    if (d && hasField(d.contract_balance_zel)) {
+      kv += "<tr><th>Contract balance</th><td>" + esc(fmtAmount(d.contract_balance_zel)) + " ZEL</td></tr>";
+    }
     if (d && hasField(d.max_balance_zel)) {
       kv += "<tr><th>Recipient balance limit</th><td>max " + esc(fmtAmount(d.max_balance_zel)) + " ZEL</td></tr>";
     }

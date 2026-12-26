@@ -75,6 +75,7 @@ const REQUIRED = [
   "apps/web-wallet/style.css",
   "apps/web-wallet/qr.js",
   "apps/web-wallet/endpoint-selection.js",
+  "apps/web-wallet/wallet-store.js",
   "apps/web-wallet/icons",
   "apps/explorer/index.html",
   "apps/explorer/app.js",
@@ -110,6 +111,7 @@ for (const [src, dest] of [
   ["apps/web-wallet/style.css", "wallet/style.css"],
   ["apps/web-wallet/qr.js", "wallet/qr.js"],
   ["apps/web-wallet/endpoint-selection.js", "wallet/endpoint-selection.js"],
+  ["apps/web-wallet/wallet-store.js", "wallet/wallet-store.js"],
   ["apps/web-wallet/icons", "wallet/icons"],
   ["apps/explorer/index.html", "explorer/index.html"],
   ["apps/explorer/app.js", "explorer/app.js"],
@@ -144,6 +146,7 @@ for (const [example, file, name] of [
   ["amm-swap", "amm_swap.wasm", "amm-swap.wasm"],
   ["zrc721-nft", "zrc721_nft.wasm", "zrc721-nft.wasm"],
   ["wzel", "wzel.wasm", "wzel.wasm"],
+  ["faucet", "faucet.wasm", "faucet.wasm"],
 ]) {
   copy(`examples/${example}/target/wasm32-unknown-unknown/release/${file}`,
     `examples/${name}`);

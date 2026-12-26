@@ -574,7 +574,7 @@ html,body{overflow-x:clip}
 .connect-dot{width:8px;height:8px;border-radius:50%;background:#8B93A3;flex:none}
 .connect-dot.on{background:#35C47E}
 .connect-dot.locked{background:#FF8A3D}
-.connect-text{font-variant-numeric:tabular-nums}
+.connect-text{font-variant-numeric:tabular-nums;max-width:38vw;overflow:hidden;text-overflow:ellipsis}
 button.connect-lock{margin:0;padding:4px 12px;font-size:12px;font-weight:720;
   background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);
   color:#fff;border-radius:999px}
@@ -615,3 +615,22 @@ button.connect-lock:hover{background:#FF6B00;border-color:#FF6B00;transform:none
   border-radius:50%;background:var(--ok)}
 .copy-toast.is-error::before{background:var(--danger)}
 .copy-toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* ---------- multi-wallet picker ---------- */
+.wallet-picker{display:grid;gap:10px;margin:16px 0 4px}
+.wallet-row{border:1px solid var(--border);border-radius:var(--radius-md);
+  background:var(--surface);padding:14px 16px}
+.wallet-row.selected{border-color:var(--accent);background:var(--accent-soft)}
+.wallet-row-main{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.wallet-row-info{flex:1 1 180px;min-width:0}
+.wallet-row-name{font-weight:750;font-size:15px;overflow-wrap:anywhere}
+.wallet-row-addr{color:var(--muted);font-size:13px;margin-top:2px}
+.wallet-row-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.wallet-row-actions button{margin:0}
+.wallet-row .badge{flex:none}
+.wallet-inline-form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.wallet-inline-form input{flex:1 1 200px;width:auto;padding:11px 14px;font-size:15px}
+.wallet-inline-form button{margin:0}
+.wallet-forget{border:1px solid var(--danger);border-radius:var(--radius-md);
+  padding:16px;margin-top:14px;background:var(--danger-soft)}
+.wallet-forget label{margin-top:8px}

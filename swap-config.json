@@ -47,5 +47,6 @@
       "base": "WBTC",
       "quote": "ZUSD"
     }
-  ]
+  ],
+  "faucet": "zel63775652bbc641b22f2cbcdbed7239fb2612e697663568173048a2e3b768087242fd"
 }

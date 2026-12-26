@@ -77,7 +77,7 @@ if [[ "${BUILD}" == "1" ]]; then
   echo "== Build core kripto WASM untuk SDK/wallet =="
   (cd packages/sdk-ts && npm run build:wasm)
   echo "== Build contoh contract (counter, token, AMM, NFT) =="
-  for example in hello-counter zrc20-token amm-swap zrc721-nft wzel; do
+  for example in hello-counter zrc20-token amm-swap zrc721-nft wzel faucet; do
     (cd "examples/${example}" && cargo build --target wasm32-unknown-unknown --release)
   done
 fi
@@ -185,6 +185,7 @@ FAUCET_PORT="${FAUCET_PORT}" \
 FAUCET_KEY_FILE="${DATA_DIR}/keys/faucet.sk" \
 FAUCET_STATE_FILE="${DATA_DIR}/faucet-state.json" \
 FAUCET_COOLDOWN_SECS="${FAUCET_COOLDOWN_SECS:-60}" \
+FAUCET_CONFIG_FILE="${DATA_DIR}/swap-config.json" \
   node apps/faucet/server.mjs >"${DATA_DIR}/logs/faucet.log" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 50); do
@@ -199,6 +200,11 @@ ZELES_RPC="$(rpc 1)" \
 SEED_KEY_FILE="${DATA_DIR}/keys/demo.sk" \
 SWAP_CONFIG_OUT="${DATA_DIR}/swap-config.json" \
   node scripts/seed-swap.mjs
+echo "== Deploy faucet contract on-chain (idempotent) =="
+ZELES_RPC="$(rpc 1)" \
+FAUCET_KEY_FILE="${DATA_DIR}/keys/faucet.sk" \
+SWAP_CONFIG_OUT="${DATA_DIR}/swap-config.json" \
+  node scripts/deploy-faucet.mjs
 cp "${DATA_DIR}/swap-config.json" "${WWW}/swap-config.json"
 
 echo "== Start frontend statis =="

@@ -85,6 +85,44 @@ const balance = await client.balance(wallet.address);
 console.log(`saldo setelah faucet: ${balance.balance_zel} ZEL nonce=${balance.nonce}`);
 assert.ok(BigInt(balance.balance_base_units) >= parseZelAmount("10"));
 
+// On-chain faucet contract: a fresh zero-balance wallet gets fee dust
+// from the relayer, signs `claim` itself, receives 10 ZEL, and a second
+// claim inside the cooldown reverts on-chain with a clear message.
+{
+  const swapCfg = await (await fetch(`${STATIC}/swap-config.json`)).json();
+  assert.ok(swapCfg.faucet, "swap-config.json harus berisi alamat faucet contract");
+  const fresh = walletFromMnemonic(generateMnemonic());
+  const before = await client.balance(fresh.address);
+  assert.equal(BigInt(before.balance_base_units), 0n);
+  const statusBefore = await client.faucetStatus(swapCfg.faucet, fresh.address);
+  assert.equal(statusBefore.return_json.can_claim, true, JSON.stringify(statusBefore));
+  assert.equal(statusBefore.return_json.claim_amount, parseZelAmount("10").toString());
+  const dustResponse = await fetch(`${FAUCET}/api/claim-fee`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ address: fresh.address }),
+  });
+  const dust = await dustResponse.json();
+  assert.equal(dustResponse.status, 200, JSON.stringify(dust));
+  assert.equal(dust.needed, true, JSON.stringify(dust));
+  console.log(`faucet fee dust: ${dust.amount_zel} ZEL tx=${dust.tx_id} untuk wallet saldo 0 ${fresh.address}`);
+  const claimTx = await client.claimFaucet(fresh, swapCfg.faucet);
+  assert.equal(claimTx.outcome?.status, "success", JSON.stringify(claimTx));
+  const after = await client.balance(fresh.address);
+  assert.ok(
+    BigInt(after.balance_base_units) > parseZelAmount("10"),
+    `saldo setelah claim kontrak ${after.balance_zel} ZEL`,
+  );
+  console.log(`faucet contract claim: tx=${claimTx.tx_id} height=${claimTx.height} saldo=${after.balance_zel} ZEL fee_charged=${claimTx.outcome.fee_charged} gas_used=${claimTx.outcome.gas_used}`);
+  const statusAfter = await client.faucetStatus(swapCfg.faucet, fresh.address);
+  assert.equal(statusAfter.return_json.can_claim, false);
+  assert.ok(statusAfter.return_json.remaining_blocks > 0);
+  const second = await client.claimFaucet(fresh, swapCfg.faucet);
+  assert.equal(second.outcome?.status, "failed", JSON.stringify(second));
+  assert.match(second.outcome.error, /Cooldown active/);
+  console.log(`faucet contract claim kedua ditolak cooldown: "${second.outcome.error}"`);
+}
+
 const recipient = walletFromMnemonic(generateMnemonic());
 const transfer = await client.transfer(wallet, recipient.address, "1.25");
 console.log(`transfer SDK TS final: tx=${transfer.tx_id} height=${transfer.height}`);

@@ -11,18 +11,22 @@ import {
   rpcCandidates,
   signingBlockReason,
 } from "./endpoint-selection.js?v=20261226-endpoint-recovery";
+import {
+  createWalletStore,
+  PBKDF2_ITERATIONS,
+} from "./wallet-store.js?v=20261226-multi-wallet";
 
-const STORAGE_KEY = "zeles.wallet.v1";
+// Multi-wallet storage: several wallets, each encrypted under its own
+// password (PBKDF2-HMAC-SHA256 310k + AES-GCM-256). A pre-multi-wallet
+// single wallet is migrated to the first wallet on first load; see
+// wallet-store.js for the non-destructive migration rules.
+const walletStore = createWalletStore(localStorage);
 // Tab-scoped unlock session: the seed payload is AES-GCM encrypted with
 // a random session key, both kept only in sessionStorage. It survives
 // navigation/reload in the same tab, dies when the tab closes, and is
-// wiped on manual lock, auto-lock, and wallet deletion.
+// wiped on manual lock, auto-lock, and wallet deletion. Locking locks
+// every wallet: only the one unlocked wallet ever has a session.
 const SESSION_STORAGE_KEY = "zeles.session.v1";
-// New wallets (and re-encryption after a successful unlock) use
-// PBKDF2-HMAC-SHA256 at 310k iterations. Stored blobs carry their own
-// iteration count, so wallets created at the older 210k still unlock.
-const PBKDF2_ITERATIONS = 310_000;
-const LEGACY_PBKDF2_ITERATIONS = 210_000;
 const DEFAULT_AUTO_LOCK_MINUTES = 5;
 const REFRESH_MS = 15_000;
 const EXPORT_HIDE_MS = 60_000;
@@ -41,7 +45,12 @@ function boundFetch(...args) {
 
 let sdk = null; // ../sdk/index.js module once loaded
 let client = null;
-let session = null; // { phrase, passphrase, accountIndex, wallet, key, saltB64 }
+let session = null; // { walletId, walletLabel, phrase, passphrase, accountIndex, wallet, key, saltB64 }
+// Wallet-picker UI state (ids only, never secrets).
+let switchTargetId = null; // wallet awaiting its password to switch to
+let renameTargetId = null; // wallet being renamed inline
+let forgetTargetId = null; // wallet awaiting DELETE confirmation
+let walletPickerBusy = false;
 // RPC connection state. "connected" is set only after the endpoint
 // actually answers a health check; signing additionally requires a
 // balance loaded for the active account on the active endpoint.
@@ -685,11 +694,12 @@ function txSuccessHtml(label, result) {
     `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`;
 }
 
-// --- Encrypted storage: PBKDF2-HMAC-SHA256 (310k) + AES-256-GCM ---
-// Ciphertext lives in localStorage. (IndexedDB migration was assessed
-// and deferred: boot/auth checks are synchronous today, and a storage
-// migration that risks locking a user out of their only encrypted copy
-// needs its own carefully tested change with a localStorage fallback.)
+// --- Encrypted multi-wallet storage (see wallet-store.js) ---
+// Ciphertext lives in localStorage, one independently encrypted blob
+// per wallet. (IndexedDB migration was assessed and deferred: boot/auth
+// checks are synchronous today, and a storage migration that risks
+// locking a user out of their only encrypted copy needs its own
+// carefully tested change with a localStorage fallback.)
 function bytesToB64(bytes) {
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
@@ -701,65 +711,33 @@ function b64ToBytes(b64) {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
-async function deriveKey(password, saltBytes, iterations = PBKDF2_ITERATIONS) {
-  const material = await crypto.subtle.importKey(
-    "raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"],
-  );
-  return crypto.subtle.deriveKey(
-    { name: "PBKDF2", hash: "SHA-256", salt: saltBytes, iterations },
-    material,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"],
-  );
-}
-async function saveWallet(key, saltB64, plaintextObj, iterations = PBKDF2_ITERATIONS) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ciphertext = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
-    key,
-    new TextEncoder().encode(JSON.stringify(plaintextObj)),
-  );
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({
-    v: 1,
-    kdf: "PBKDF2-HMAC-SHA256",
-    iterations,
-    cipher: "AES-GCM-256",
-    salt: saltB64,
-    iv: bytesToB64(iv),
-    ciphertext: bytesToB64(new Uint8Array(ciphertext)),
-  }));
-}
-async function decryptWithPassword(password) {
-  const raw = localStorage.getItem(STORAGE_KEY);
-  if (!raw) throw new Error("No stored wallet found on this device.");
-  const blob = JSON.parse(raw);
-  // Honor the iteration count the blob was written with (legacy
-  // wallets use 210k); reject absurd values from a tampered blob.
-  const iterations = Number.isInteger(blob.iterations)
-    ? blob.iterations
-    : LEGACY_PBKDF2_ITERATIONS;
-  if (iterations < 100_000 || iterations > 2_000_000) {
-    throw new Error("Stored wallet data is not recognized.");
-  }
-  const key = await deriveKey(password, b64ToBytes(blob.salt), iterations);
-  let plain;
+// Stored-data problems (unrecognized/corrupt record) must surface as a
+// locked wallet with an error, never as "no wallet" — the create flow
+// must not be offered over data we could not read.
+let walletStoreError = null;
+function walletList() {
   try {
-    plain = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: b64ToBytes(blob.iv) },
-      key,
-      b64ToBytes(blob.ciphertext),
-    );
-  } catch {
-    throw new Error("Incorrect password.");
+    const list = walletStore.list();
+    walletStoreError = null;
+    return list;
+  } catch (err) {
+    walletStoreError = err;
+    return { wallets: [], activeWalletId: null };
   }
-  return {
-    data: JSON.parse(new TextDecoder().decode(plain)),
-    key, saltB64: blob.salt, iterations,
-  };
 }
 function hasStoredWallet() {
-  return Boolean(localStorage.getItem(STORAGE_KEY));
+  return walletList().wallets.length > 0 || Boolean(walletStoreError);
+}
+function activeWalletMeta() {
+  const { wallets, activeWalletId } = walletList();
+  return wallets.find((w) => w.id === activeWalletId) || wallets[0] || null;
+}
+// Decrypt the unlocked wallet with a re-entered password (signing
+// confirmation, seed reveal). Bound to the session wallet: another
+// wallet's password never satisfies it.
+async function decryptActiveWithPassword(password) {
+  if (!session) throw new Error("Wallet is locked. Unlock it and try again.");
+  return walletStore.decrypt(session.walletId, password);
 }
 
 // --- Swap state (declared early; loaders live further down) ---
@@ -809,6 +787,12 @@ function clearSensitiveState() {
   rpcStatusUrl = session ? activeRpcUrl : null;
   pendingCreatePhrase = null;
   confirmPositions = [];
+  // Wallet-picker inline forms (switch password, rename, forget
+  // confirmation) never survive a lock/switch/session change.
+  switchTargetId = null;
+  renameTargetId = null;
+  forgetTargetId = null;
+  $("wallet-forget-confirm")?.classList.add("hidden");
   cancelConfirmations();
   hideExport();
   const seedGrid = $("seed-grid");
@@ -820,8 +804,9 @@ function clearSensitiveState() {
   // Passwords, passphrases, seed phrases, delete confirmations.
   for (const id of [
     "create-password", "create-password2", "create-passphrase",
+    "create-wallet-name", "import-wallet-name",
     "import-phrase", "import-passphrase", "import-password", "import-password2",
-    "unlock-password", "delete-confirm", "delete-confirm-2",
+    "unlock-password", "delete-confirm", "wallet-forget-input",
     "send-confirm-password",
   ]) {
     const el = $(id);
@@ -881,7 +866,8 @@ function clearSensitiveState() {
   setText("send-to-status", "");
   for (const id of [
     "create-error", "create-password-error", "import-error", "unlock-error",
-    "delete-error", "delete-error-2", "dash-error", "copy-feedback",
+    "delete-error", "wallet-picker-error", "wallet-picker-feedback",
+    "dash-error", "copy-feedback",
     "copy-seed-feedback", "copy-export-feedback",
     "copy-feedback-2", "send-error", "send-result", "send-confirm-error",
     "faucet-result", "faucet-error", "swap-result", "swap-error",
@@ -890,6 +876,9 @@ function clearSensitiveState() {
     "call-error", "deploy-result", "deploy-error", "history-error",
     "account-error", "export-error", "settings-error",
   ]) setText(id, "");
+  // Re-render the pickers so inline switch-password / rename inputs
+  // (which have no ids) are removed from the DOM, not just hidden.
+  renderWalletPickers();
   updateConnectState();
 }
 
@@ -906,6 +895,10 @@ function updateAuthContext() {
 }
 function showAuthScreen() {
   show(hasStoredWallet() ? "screen-unlock" : "screen-welcome");
+  renderWalletPickers();
+  if (walletStoreError) {
+    setText("unlock-error", errorMessage(walletStoreError));
+  }
   updateAuthContext();
   updateConnectState();
   setText("unlock-autolock", `${autoLockMinutes()} minutes idle`);
@@ -940,21 +933,26 @@ function updateConnectState() {
     hasStoredWallet: hasStoredWallet(),
     rpcStatus,
   });
+  // The header always names the active wallet, unlocked or locked.
+  const activeLabel = session?.walletLabel || activeWalletMeta()?.label;
+  const identity = session
+    ? `${activeLabel} · ${shortAddress(session.wallet.address)}`
+    : activeLabel;
   if (state === "connected") {
     dot.className = "connect-dot on";
-    text.textContent = `Connected · ${shortAddress(session.wallet.address)}`;
+    text.textContent = `Connected · ${identity}`;
     lockBtn.classList.remove("hidden");
   } else if (state === "connecting") {
     dot.className = "connect-dot locked";
-    text.textContent = `Connecting… · ${shortAddress(session.wallet.address)}`;
+    text.textContent = `Connecting… · ${identity}`;
     lockBtn.classList.remove("hidden");
   } else if (state === "offline") {
     dot.className = "connect-dot";
-    text.textContent = `RPC offline · ${shortAddress(session.wallet.address)}`;
+    text.textContent = `RPC offline · ${identity}`;
     lockBtn.classList.remove("hidden");
   } else if (state === "locked") {
     dot.className = "connect-dot locked";
-    text.textContent = "Locked";
+    text.textContent = identity ? `Locked · ${identity}` : "Locked";
     lockBtn.classList.add("hidden");
   } else {
     dot.className = "connect-dot";
@@ -965,20 +963,285 @@ function updateConnectState() {
 // Best-effort secret wipe on lock/delete. JS strings cannot be zeroed
 // in place, so secret fields are overwritten and every reference is
 // dropped; the non-extractable CryptoKey is released with the session.
-function wipeSessionSecrets() {
-  if (!session) return;
-  if (session.wallet && typeof session.wallet.seedHex === "string") {
-    session.wallet.seedHex = "0".repeat(session.wallet.seedHex.length);
+function wipeSessionSecrets(target = session) {
+  if (!target) return;
+  if (target.wallet && typeof target.wallet.seedHex === "string") {
+    target.wallet.seedHex = "0".repeat(target.wallet.seedHex.length);
   }
-  session.phrase = "";
-  session.passphrase = "";
-  session.wallet = null;
-  session.key = null;
-  session.saltB64 = "";
+  target.phrase = "";
+  target.passphrase = "";
+  target.wallet = null;
+  target.key = null;
+  target.saltB64 = "";
 }
+
+// --- Multi-wallet picker (unlock screen + Settings) ---
+// One renderer for both surfaces. On the unlock screen, choosing a
+// wallet selects it for unlocking (persisted as the active wallet);
+// its own password is still required. In Settings, switching to
+// another wallet asks for that wallet's password inline, and only a
+// successful decrypt replaces the current session — a wrong password
+// leaves the unlocked wallet untouched.
+function walletRowHtml(wallet, mode, activeWalletId) {
+  const isActive = mode === "settings"
+    ? wallet.id === session?.walletId
+    : wallet.id === activeWalletId;
+  const addressLine = wallet.address
+    ? `${shortAddress(wallet.address)}${Number.isInteger(wallet.accountIndex) ? ` · Account #${wallet.accountIndex}` : ""}`
+    : "Address shown after first unlock";
+  const actions = [];
+  if (isActive) {
+    actions.push('<span class="badge active">Active</span>');
+  } else if (mode === "unlock") {
+    actions.push(`<button type="button" class="secondary small" data-wallet-select="${escapeHtml(wallet.id)}">Use this wallet</button>`);
+  } else {
+    actions.push(`<button type="button" class="secondary small" data-wallet-switch="${escapeHtml(wallet.id)}">Switch</button>`);
+  }
+  actions.push(`<button type="button" class="secondary small" data-wallet-rename="${escapeHtml(wallet.id)}">Rename</button>`);
+  if (mode === "settings") {
+    actions.push(`<button type="button" class="danger small" data-wallet-forget="${escapeHtml(wallet.id)}">Forget</button>`);
+  }
+  let inline = "";
+  if (renameTargetId === wallet.id) {
+    inline = `<div class="wallet-inline-form">
+      <input type="text" maxlength="40" autocomplete="off"
+        data-wallet-rename-input="${escapeHtml(wallet.id)}"
+        value="${escapeHtml(wallet.label)}" aria-label="Wallet name">
+      <button type="button" class="secondary small" data-wallet-rename-save="${escapeHtml(wallet.id)}">Save name</button>
+      <button type="button" class="secondary small" data-wallet-rename-cancel="1">Cancel</button>
+    </div>`;
+  } else if (mode === "settings" && switchTargetId === wallet.id) {
+    inline = `<div class="wallet-inline-form">
+      <input type="password" autocomplete="current-password"
+        data-wallet-switch-password="${escapeHtml(wallet.id)}"
+        placeholder="Password for ${escapeHtml(wallet.label)}"
+        aria-label="Password for ${escapeHtml(wallet.label)}">
+      <button type="button" class="small" data-wallet-switch-confirm="${escapeHtml(wallet.id)}">Switch wallet</button>
+      <button type="button" class="secondary small" data-wallet-switch-cancel="1">Cancel</button>
+    </div>`;
+  }
+  return `<div class="wallet-row${isActive ? " selected" : ""}"
+      ${isActive ? 'aria-current="true"' : ""}>
+    <div class="wallet-row-main">
+      <div class="wallet-row-info">
+        <div class="wallet-row-name">${escapeHtml(wallet.label)}</div>
+        <div class="wallet-row-addr mono">${escapeHtml(addressLine)}</div>
+      </div>
+      <div class="wallet-row-actions">${actions.join("")}</div>
+    </div>
+    ${inline}
+  </div>`;
+}
+function renderWalletPickers() {
+  const { wallets, activeWalletId } = walletList();
+  for (const [containerId, mode] of [
+    ["unlock-wallet-picker", "unlock"],
+    ["wallet-picker", "settings"],
+  ]) {
+    const el = $(containerId);
+    if (!el) continue;
+    el.innerHTML = wallets.map((w) => walletRowHtml(w, mode, activeWalletId)).join("");
+    bindWalletPicker(el, mode);
+  }
+  const active = wallets.find((w) => w.id === activeWalletId) || wallets[0];
+  if (active) {
+    setText("unlock-password-label", `Password for ${active.label}`);
+    setText("btn-unlock", `Unlock ${active.label}`);
+    setText("delete-confirm-label",
+      `Type DELETE to forget ${active.label} on this device`);
+  }
+  if (session) {
+    setText("export-title", `Export seed phrase — ${session.walletLabel}`);
+  }
+}
+function pickerError(mode, message) {
+  if (mode === "unlock") showFormError("unlock-error", message);
+  else showFormError("wallet-picker-error", message);
+}
+function bindWalletPicker(el, mode) {
+  const on = (selector, handler) => {
+    for (const btn of el.querySelectorAll(selector)) {
+      btn.addEventListener("click", () => handler(btn));
+    }
+  };
+  on("[data-wallet-select]", (btn) => {
+    try {
+      walletStore.setActive(btn.dataset.walletSelect);
+    } catch (err) {
+      pickerError(mode, errorMessage(err));
+      return;
+    }
+    const pw = $("unlock-password");
+    if (pw) pw.value = "";
+    const del = $("delete-confirm");
+    if (del) del.value = "";
+    setText("unlock-error", "");
+    setText("delete-error", "");
+    renderWalletPickers();
+    updateConnectState();
+    $("unlock-password")?.focus();
+  });
+  on("[data-wallet-rename]", (btn) => {
+    renameTargetId = btn.dataset.walletRename;
+    switchTargetId = null;
+    renderWalletPickers();
+    el.querySelector("[data-wallet-rename-input]")?.focus();
+    el.querySelector("[data-wallet-rename-input]")?.select();
+  });
+  on("[data-wallet-rename-cancel]", () => {
+    renameTargetId = null;
+    renderWalletPickers();
+  });
+  on("[data-wallet-rename-save]", (btn) => {
+    const id = btn.dataset.walletRenameSave;
+    const input = el.querySelector("[data-wallet-rename-input]");
+    try {
+      const renamed = walletStore.rename(id, input?.value || "");
+      if (session?.walletId === id) {
+        session.walletLabel = renamed.label;
+        setText("dash-wallet-label", renamed.label);
+      }
+      renameTargetId = null;
+      renderWalletPickers();
+      updateConnectState();
+    } catch (err) {
+      pickerError(mode, errorMessage(err));
+    }
+  });
+  for (const input of el.querySelectorAll("[data-wallet-rename-input]")) {
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        el.querySelector("[data-wallet-rename-save]")?.click();
+      }
+      if (event.key === "Escape") {
+        renameTargetId = null;
+        renderWalletPickers();
+      }
+    });
+  }
+  on("[data-wallet-switch]", (btn) => {
+    switchTargetId = btn.dataset.walletSwitch;
+    renameTargetId = null;
+    setText("wallet-picker-error", "");
+    setText("wallet-picker-feedback", "");
+    renderWalletPickers();
+    $("wallet-picker")
+      ?.querySelector("[data-wallet-switch-password]")?.focus();
+  });
+  on("[data-wallet-switch-cancel]", () => {
+    switchTargetId = null;
+    renderWalletPickers();
+  });
+  on("[data-wallet-switch-confirm]", async (btn) => {
+    if (walletPickerBusy) return;
+    const id = btn.dataset.walletSwitchConfirm;
+    const input = el.querySelector("[data-wallet-switch-password]");
+    walletPickerBusy = true;
+    btn.disabled = true;
+    try {
+      await unlockWalletById(id, input?.value || "");
+    } catch (err) {
+      // The current session is untouched: only a successful decrypt
+      // of the target wallet replaces it.
+      showFormError("wallet-picker-error", errorMessage(err));
+      if (input) input.value = "";
+      input?.focus();
+    } finally {
+      walletPickerBusy = false;
+      btn.disabled = false;
+    }
+  });
+  for (const input of el.querySelectorAll("[data-wallet-switch-password]")) {
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        el.querySelector("[data-wallet-switch-confirm]")?.click();
+      }
+      if (event.key === "Escape") {
+        switchTargetId = null;
+        renderWalletPickers();
+      }
+    });
+  }
+  on("[data-wallet-forget]", (btn) => {
+    const wallet = walletList().wallets
+      .find((w) => w.id === btn.dataset.walletForget);
+    if (!wallet) return;
+    forgetTargetId = wallet.id;
+    setText("wallet-forget-text",
+      `Forget ${wallet.label} on this device? This removes its encrypted ` +
+      "copy from this browser only; the wallet can still be recovered " +
+      "from its seed phrase. Other wallets are not affected." +
+      (session?.walletId === wallet.id
+        ? " This is the unlocked wallet, so you will be locked out of it here."
+        : ""));
+    const input = $("wallet-forget-input");
+    if (input) input.value = "";
+    $("wallet-forget-confirm")?.classList.remove("hidden");
+    setText("wallet-picker-error", "");
+    setText("wallet-picker-feedback", "");
+    input?.focus();
+  });
+}
+// Unlock or switch to a wallet with its own password. The previous
+// session (if any) is wiped by startSession only after the target
+// wallet has decrypted successfully.
+async function unlockWalletById(walletId, password) {
+  const { data, key, saltB64, iterations, wallet } =
+    await walletStore.unlock(walletId, password);
+  startSession({
+    walletId,
+    walletLabel: wallet.label,
+    phrase: data.phrase,
+    passphrase: data.passphrase || "",
+    accountIndex: data.accountIndex || 0,
+    key, saltB64, keyIterations: iterations,
+  });
+}
+// Forget one wallet. Forgetting the unlocked wallet locks the tab;
+// forgetting any other wallet leaves the session alone.
+function forgetWalletById(walletId) {
+  const wasUnlocked = session?.walletId === walletId;
+  const result = walletStore.remove(walletId);
+  forgetTargetId = null;
+  $("wallet-forget-confirm")?.classList.add("hidden");
+  const input = $("wallet-forget-input");
+  if (input) input.value = "";
+  if (wasUnlocked) {
+    // lockWallet wipes the session and shows the unlock screen for
+    // the next wallet (or the welcome screen when none remain).
+    lockWallet("");
+  } else {
+    renderWalletPickers();
+    updateConnectState();
+    if (session) {
+      setText("wallet-picker-feedback",
+        `${result.removed.label} forgotten on this device.`);
+    }
+  }
+  return result;
+}
+$("btn-wallet-forget-cancel")?.addEventListener("click", () => {
+  forgetTargetId = null;
+  $("wallet-forget-confirm")?.classList.add("hidden");
+  const input = $("wallet-forget-input");
+  if (input) input.value = "";
+});
+$("btn-wallet-forget")?.addEventListener("click", () => {
+  if (!forgetTargetId) return;
+  if ($("wallet-forget-input").value.trim() !== "DELETE") {
+    showFormError("wallet-picker-error", "Type DELETE exactly to confirm.");
+    return;
+  }
+  try {
+    forgetWalletById(forgetTargetId);
+  } catch (err) {
+    showFormError("wallet-picker-error", errorMessage(err));
+  }
+});
 
 // --- Session ---
 function renderSessionIdentity() {
+  setText("dash-wallet-label", session.walletLabel || "Wallet");
   setText("dash-address", session.wallet.address);
   setText("receive-address", session.wallet.address);
   setText("dash-account-index", `#${session.accountIndex}`);
@@ -1000,6 +1263,7 @@ async function persistSession() {
       { name: "AES-GCM", iv },
       sessionKey,
       new TextEncoder().encode(JSON.stringify({
+        walletId: session.walletId,
         phrase: session.phrase,
         passphrase: session.passphrase,
         accountIndex: session.accountIndex,
@@ -1051,7 +1315,17 @@ async function restoreSession() {
     );
     const data = JSON.parse(new TextDecoder().decode(plain));
     if (!sdk.validateMnemonic(data.phrase)) throw new Error("bad session");
+    // Sessions persisted before multi-wallet have no walletId; they
+    // belong to the (migrated) active wallet. A session naming a
+    // wallet that no longer exists is dropped, never resurrected.
+    const { wallets, activeWalletId } = walletList();
+    const meta = data.walletId
+      ? wallets.find((w) => w.id === data.walletId)
+      : wallets.find((w) => w.id === activeWalletId) || wallets[0];
+    if (!meta) throw new Error("bad session");
     startSession({
+      walletId: meta.id,
+      walletLabel: meta.label,
       phrase: data.phrase,
       passphrase: data.passphrase || "",
       accountIndex: data.accountIndex || 0,
@@ -1064,9 +1338,12 @@ async function restoreSession() {
     return false;
   }
 }
+// Account labels are per wallet: renaming an account in one wallet
+// must not rename the same index in another.
 function accountLabels() {
-  try { return JSON.parse(localStorage.getItem("zeles.accountLabels") || "{}"); }
-  catch { return {}; }
+  if (!session) return {};
+  const wallet = walletList().wallets.find((w) => w.id === session.walletId);
+  return wallet?.accountLabels || {};
 }
 function renderAccountPicker() {
   const el = $("account-picker");
@@ -1099,10 +1376,12 @@ function renderAccountPicker() {
       const index = btn.dataset.renameAccount;
       const name = prompt("Account name", accountLabels()[index] || `Account ${index}`);
       if (name === null) return;
-      const labelsNow = accountLabels();
+      const labelsNow = { ...accountLabels() };
       if (name.trim()) labelsNow[index] = name.trim().slice(0, 32);
       else delete labelsNow[index];
-      try { localStorage.setItem("zeles.accountLabels", JSON.stringify(labelsNow)); } catch { /* ignore */ }
+      try {
+        walletStore.updateMeta(session.walletId, { accountLabels: labelsNow });
+      } catch { /* ignore */ }
       renderAccountPicker();
     });
   }
@@ -1136,14 +1415,28 @@ async function renderCustomTokens() {
     setText(`custom-bal-${i}`, fmtUnits(BigInt(raw), t.decimals));
   }));
 }
-function startSession({ phrase, passphrase, accountIndex, key, saltB64, wallet, keyIterations, autoLockRemainingMs }) {
+function startSession({ walletId, walletLabel, phrase, passphrase, accountIndex, key, saltB64, wallet, keyIterations, autoLockRemainingMs }) {
   // Derive first: a bad phrase/index must not leave a half-open session.
   const derived = wallet || sdk.walletFromMnemonic(phrase, { passphrase, accountIndex });
+  const previous = session;
   clearSensitiveState();
+  // Switching wallets (or adding one) wipes the previous session's
+  // secrets; only the newly unlocked wallet stays in memory.
+  if (previous && previous.wallet !== derived) wipeSessionSecrets(previous);
   session = {
+    walletId, walletLabel: walletLabel || "Wallet",
     phrase, passphrase, accountIndex, wallet: derived, key, saltB64,
     keyIterations: keyIterations || PBKDF2_ITERATIONS,
   };
+  // Keep the picker's public metadata (label/address/account) current,
+  // including for a migrated wallet whose address was unknown until
+  // this first unlock.
+  try {
+    const meta = walletStore.updateMeta(walletId, {
+      address: derived.address, accountIndex,
+    });
+    if (meta) session.walletLabel = meta.label;
+  } catch { /* metadata refresh is best-effort */ }
   // Start on the health-checked discovery endpoint (or query pin) so
   // the dashboard loads immediately; resolveRpcEndpoint below then
   // health-validates the saved Settings endpoint and switches to it
@@ -1154,6 +1447,7 @@ function startSession({ phrase, passphrase, accountIndex, key, saltB64, wallet, 
   client = new sdk.ZelesClient(activeRpcUrl);
   setRpcStatus("checking", activeRpcUrl);
   renderSessionIdentity();
+  renderWalletPickers();
   renderAccountPicker();
   void renderCustomTokens();
   $("set-account").value = accountIndex;
@@ -1406,7 +1700,25 @@ function renderSeedGrid(el, phrase) {
     `<div class="word"><span class="num">${i + 1}</span>${escapeHtml(word)}</div>`,
   ).join("");
 }
-$("btn-goto-create").addEventListener("click", () => {
+// Create/import always add a new wallet; existing wallets on this
+// device are never overwritten. Cancelling returns to wherever the
+// flow was started from (dashboard, unlock, or welcome).
+function cancelAuthFlow() {
+  clearSensitiveState();
+  if (session) {
+    show("screen-dashboard");
+    renderSessionIdentity();
+    renderWalletPickers();
+    renderAccountPicker();
+    updateConnectState();
+    refreshDashboard();
+    loadTokenBalances();
+  } else {
+    showAuthScreen();
+  }
+  updateAuthContext();
+}
+function startCreateWallet() {
   try {
     pendingCreatePhrase = sdk.generateMnemonic();
   } catch (err) {
@@ -1416,7 +1728,7 @@ $("btn-goto-create").addEventListener("click", () => {
   }
   renderSeedGrid($("seed-grid"), pendingCreatePhrase);
   $("create-noted").checked = false;
-  for (const id of ["create-password", "create-password2", "create-passphrase"]) {
+  for (const id of ["create-password", "create-password2", "create-passphrase", "create-wallet-name"]) {
     $(id).value = "";
   }
   $("create-account").value = "0";
@@ -1436,7 +1748,10 @@ $("btn-goto-create").addEventListener("click", () => {
   setText("create-password-error", "");
   show("screen-create");
   updateAuthContext();
-});
+}
+$("btn-goto-create").addEventListener("click", startCreateWallet);
+$("btn-unlock-create")?.addEventListener("click", startCreateWallet);
+$("btn-add-wallet-create")?.addEventListener("click", startCreateWallet);
 function setCreateStep(step) {
   for (const li of document.querySelectorAll("#create-steps li")) {
     const isCurrent = li.dataset.step === step;
@@ -1463,11 +1778,7 @@ $("btn-copy-seed")?.addEventListener("click", () => {
     copyText(pendingCreatePhrase.trim().replace(/\s+/g, " "), "copy-seed-feedback");
   }
 });
-$("btn-create-cancel").addEventListener("click", () => {
-  clearSensitiveState();
-  show("screen-welcome");
-  updateAuthContext();
-});
+$("btn-create-cancel").addEventListener("click", cancelAuthFlow);
 $("btn-create-next").addEventListener("click", () => {
   if (!$("create-noted").checked) {
     showFormError("create-error", "First confirm that you have written down the seed phrase.");
@@ -1493,17 +1804,22 @@ $("btn-create-back").addEventListener("click", () => {
   setCreateStep("seed");
   updateCreateNextState();
 });
-async function finishCreateOrImport(phrase, passphrase, accountIndex, password) {
+async function finishCreateOrImport(phrase, passphrase, accountIndex, password, label) {
   // Derive the wallet BEFORE saving anything: an invalid account index or
-  // phrase must never overwrite the stored wallet.
+  // phrase must never touch the stored wallets.
   const wallet = sdk.walletFromMnemonic(phrase, { passphrase, accountIndex });
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const saltB64 = bytesToB64(salt);
-  const key = await deriveKey(password, salt, PBKDF2_ITERATIONS);
-  await saveWallet(key, saltB64, { phrase, passphrase, accountIndex }, PBKDF2_ITERATIONS);
+  const added = await walletStore.addWallet({
+    label,
+    password,
+    data: { phrase, passphrase, accountIndex },
+    address: wallet.address,
+  });
   startSession({
-    phrase, passphrase, accountIndex, key, saltB64, wallet,
-    keyIterations: PBKDF2_ITERATIONS,
+    walletId: added.wallet.id,
+    walletLabel: added.wallet.label,
+    phrase, passphrase, accountIndex,
+    key: added.key, saltB64: added.saltB64, wallet,
+    keyIterations: added.iterations,
   });
 }
 // Local, advisory strength estimate (length + character classes).
@@ -1571,6 +1887,7 @@ $("btn-create-finish").addEventListener("click", async () => {
   try {
     await finishCreateOrImport(
       pendingCreatePhrase, $("create-passphrase").value, accountIndex, password,
+      $("create-wallet-name").value,
     );
   } catch (err) {
     showFormError("create-password-error", errorMessage(err));
@@ -1583,15 +1900,24 @@ $("btn-create-finish").addEventListener("click", async () => {
 function normalizePhrase(text) {
   return String(text ?? "").trim().toLowerCase().replace(/\s+/g, " ");
 }
-$("btn-goto-import").addEventListener("click", () => {
+function startImportWallet() {
+  for (const id of [
+    "import-phrase", "import-passphrase", "import-password",
+    "import-password2", "import-wallet-name",
+  ]) {
+    const el = $(id);
+    if (el) el.value = "";
+  }
+  $("import-account").value = "0";
+  setText("import-phrase-status", "");
+  setText("import-error", "");
   show("screen-import");
   updateAuthContext();
-});
-$("btn-import-cancel").addEventListener("click", () => {
-  clearSensitiveState();
-  show("screen-welcome");
-  updateAuthContext();
-});
+}
+$("btn-goto-import").addEventListener("click", startImportWallet);
+$("btn-unlock-import")?.addEventListener("click", startImportWallet);
+$("btn-add-wallet-import")?.addEventListener("click", startImportWallet);
+$("btn-import-cancel").addEventListener("click", cancelAuthFlow);
 $("import-phrase").addEventListener("input", () => {
   const phrase = normalizePhrase($("import-phrase").value);
   if (!phrase) { setText("import-phrase-status", ""); return; }
@@ -1620,6 +1946,7 @@ $("btn-import-finish").addEventListener("click", async () => {
   try {
     await finishCreateOrImport(
       phrase, $("import-passphrase").value, accountIndex, password,
+      $("import-wallet-name").value,
     );
   } catch (err) {
     showFormError("import-error", errorMessage(err));
@@ -1628,32 +1955,19 @@ $("btn-import-finish").addEventListener("click", async () => {
   }
 });
 
-// --- Unlock & remove ---
+// --- Unlock the selected wallet & forget it ---
 $("btn-unlock").addEventListener("click", async () => {
   setBusy(["btn-unlock", "btn-delete-wallet"], true);
   try {
-    const password = $("unlock-password").value;
-    let { data, key, saltB64, iterations } = await decryptWithPassword(password);
-    if (iterations < PBKDF2_ITERATIONS) {
-      // Transparent upgrade: re-encrypt the same payload under a fresh
-      // salt at the current iteration count. If storage fails, the old
-      // blob still works, so unlock proceeds either way.
-      try {
-        const salt = crypto.getRandomValues(new Uint8Array(16));
-        const upgradedKey = await deriveKey(password, salt, PBKDF2_ITERATIONS);
-        const upgradedSaltB64 = bytesToB64(salt);
-        await saveWallet(upgradedKey, upgradedSaltB64, data, PBKDF2_ITERATIONS);
-        key = upgradedKey;
-        saltB64 = upgradedSaltB64;
-        iterations = PBKDF2_ITERATIONS;
-      } catch { /* keep the legacy blob and key for this session */ }
+    const active = activeWalletMeta();
+    if (!active) {
+      throw new Error(walletStoreError
+        ? errorMessage(walletStoreError)
+        : "No stored wallet found on this device.");
     }
-    startSession({
-      phrase: data.phrase,
-      passphrase: data.passphrase || "",
-      accountIndex: data.accountIndex || 0,
-      key, saltB64, keyIterations: iterations,
-    });
+    // Each wallet unlocks with its own password; a legacy iteration
+    // count is upgraded for that wallet inside the store.
+    await unlockWalletById(active.id, $("unlock-password").value);
   } catch (err) {
     showFormError("unlock-error", errorMessage(err));
   } finally {
@@ -1663,26 +1977,25 @@ $("btn-unlock").addEventListener("click", async () => {
 $("unlock-password").addEventListener("keydown", (e) => {
   if (e.key === "Enter") $("btn-unlock").click();
 });
-function deleteWallet(confirmId, errorId) {
-  if ($(confirmId).value.trim() !== "DELETE") {
-    showFormError(errorId, "Type DELETE exactly to confirm.");
+$("btn-delete-wallet").addEventListener("click", () => {
+  if ($("delete-confirm").value.trim() !== "DELETE") {
+    showFormError("delete-error", "Type DELETE exactly to confirm.");
     return;
   }
-  localStorage.removeItem(STORAGE_KEY);
-  clearPersistedSession();
-  if (location.hash === "#swap") pendingIntent = "swap";
-  wipeSessionSecrets();
-  session = null;
-  client = null;
-  clearInterval(refreshTimer);
-  stopAutoLock();
-  clearSensitiveState();
-  updateConnectState();
-  show("screen-welcome");
-  updateAuthContext();
-}
-$("btn-delete-wallet").addEventListener("click", () => deleteWallet("delete-confirm", "delete-error"));
-$("btn-delete-wallet-2").addEventListener("click", () => deleteWallet("delete-confirm-2", "delete-error-2"));
+  const active = activeWalletMeta();
+  if (!active) {
+    showFormError("delete-error", "No stored wallet found on this device.");
+    return;
+  }
+  try {
+    // Forget only the selected wallet; the picker then shows the
+    // remaining wallets (or the welcome screen when none are left).
+    forgetWalletById(active.id);
+    if (!session) showAuthScreen();
+  } catch (err) {
+    showFormError("delete-error", errorMessage(err));
+  }
+});
 $("btn-lock").addEventListener("click", () => lockWallet(""));
 $("btn-lock-header")?.addEventListener("click", () => lockWallet(""));
 $("btn-refresh").addEventListener("click", () => {
@@ -1803,7 +2116,7 @@ $("btn-send-confirm").addEventListener("click", async () => {
     if (!confirmPassword) {
       throw new Error("Re-enter your wallet password to sign this transaction.");
     }
-    const { data } = await decryptWithPassword(confirmPassword);
+    const { data } = await decryptActiveWithPassword(confirmPassword);
     if (data.phrase !== session.phrase) {
       throw new Error("Incorrect password.");
     }
@@ -1840,12 +2153,108 @@ function formatRetryAfter(secs) {
   if (total < 3600) return ` Try again in ${Math.ceil(total / 60)} minutes.`;
   return ` Try again in ${Math.ceil(total / 3600)} hours.`;
 }
+// POST to the faucet service, walking endpoint candidates like the
+// legacy claim below. Returns { res, data } or null when unreachable.
+async function postFaucetApi(path) {
+  const candidates = faucetCandidates(faucetCandidateInputs());
+  for (const base of candidates) {
+    try {
+      const attempt = await boundFetch(`${base.replace(/\/$/, "")}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ address: session.wallet.address }),
+      });
+      const data = await attempt.clone().json().catch(() => null);
+      const definitive = data && typeof data === "object" && attempt.status < 500;
+      if (!definitive && base !== candidates[candidates.length - 1]) continue;
+      return { res: attempt, data: data || {} };
+    } catch { /* network failure: try the next candidate */ }
+  }
+  return null;
+}
+
+// On-chain faucet claim, signed by this wallet. The contract enforces
+// the per-address cooldown. A zero-balance wallet first asks the
+// faucet service for fee dust only (POST /api/claim-fee); the service
+// cannot grant or deny the claim itself. Returns true when the claim
+// completed, false when the legacy server claim should be used as a
+// fallback (no contract configured, contract/RPC unreachable, or the
+// fee relayer is unavailable). Cooldown and empty-faucet states are
+// definitive and throw instead of falling back.
+async function claimFromFaucetContract() {
+  const config = await loadSwapConfig().catch(() => null);
+  const faucet = config?.faucet;
+  if (!faucet || !client?.claimFaucet || !client?.faucetStatus) return false;
+  try {
+    await assertCanSign();
+  } catch {
+    return false;
+  }
+  let info;
+  try {
+    const view = await client.faucetStatus(faucet, session.wallet.address);
+    info = view?.return_json;
+  } catch {
+    return false;
+  }
+  if (!info) return false;
+  if (!info.can_claim) {
+    const remaining = Number(info.remaining_blocks) || 0;
+    throw new Error(
+      `Cooldown active: this address can claim again in ${remaining} blocks` +
+      ` (about ${remaining} seconds).`,
+    );
+  }
+  if (BigInt(info.balance) < BigInt(info.claim_amount)) {
+    throw new Error(
+      "The faucet is empty right now. Please try again after it is refilled.",
+    );
+  }
+  const balance = await client.balance(session.wallet.address);
+  const balanceBase = BigInt(balance.balance_base_units ?? "0");
+  const maxFeeBase = sdk.contractMaxFeeBaseUnits(
+    sdk.FAUCET_CLAIM_GAS_LIMIT || 1_000_000,
+  );
+  if (balanceBase < maxFeeBase) {
+    setText("faucet-result", "Preparing your claim…");
+    const dust = await postFaucetApi("/api/claim-fee");
+    if (!dust || !dust.res.ok) {
+      setText("faucet-result", "");
+      if (dust?.res.status === 429 && dust.data.remaining_blocks) {
+        throw new Error(
+          `Cooldown active: this address can claim again in ` +
+          `${dust.data.remaining_blocks} blocks (about ` +
+          `${dust.data.remaining_blocks} seconds).`,
+        );
+      }
+      return false; // relayer unavailable: legacy server claim fallback
+    }
+    await refreshDashboard();
+  }
+  const result = ensureOutcomeSuccess(
+    await client.claimFaucet(session.wallet, faucet),
+    "Faucet claim",
+  );
+  $("faucet-result").innerHTML =
+    `Success. ${escapeHtml(fmtBase(info.claim_amount))} ZEL received.` +
+    (result.tx_id
+      ? ` Tx <span class="mono">${escapeHtml(result.tx_id)}</span> ` +
+        `<a href="${escapeHtml(explorerTxLink(result.tx_id))}" target="_blank" rel="noopener">View in explorer</a>`
+      : "");
+  refreshDashboard();
+  loadTokenBalances();
+  loadHistory();
+  return true;
+}
 $("btn-claim-faucet").addEventListener("click", async () => {
   const btn = $("btn-claim-faucet");
   btn.disabled = true;
   setText("faucet-result", "");
   setText("faucet-error", "");
   try {
+    if (await claimFromFaucetContract()) return;
+    // Fallback: legacy server-paid claim (no contract configured or
+    // the contract/relayer path is unavailable).
     // Saved Settings faucet first, but a dead saved tunnel no longer
     // locks the claim: network failures walk on to discovery
     // candidates (only an explicit ?faucet= parameter pins).
@@ -2359,7 +2768,12 @@ async function loadSwapConfig(force = false) {
   } else if (!pools.length && fileConfig.amm) {
     pools = [{ id: "ZEL/ZUSD", amm: fileConfig.amm, base: "ZEL", quote: "ZUSD" }];
   }
-  swapConfig = { tokens, pools, failed: !fetchOk };
+  swapConfig = {
+    tokens,
+    pools,
+    failed: !fetchOk,
+    faucet: sdk.isValidAddress(fileConfig.faucet) ? fileConfig.faucet : null,
+  };
   // Settings must show the configured pool/token even before the Swap
   // tab is opened (config also loads for dashboard token balances).
   const zelPool = pools.find((pool) => pool.id === "ZEL/ZUSD");
@@ -3175,12 +3589,18 @@ $("btn-switch-account").addEventListener("click", async () => {
       accountIndex,
     });
     if (session.key) {
-      await saveWallet(session.key, session.saltB64, {
-        phrase: session.phrase,
-        passphrase: session.passphrase,
-        accountIndex,
-      }, session.keyIterations);
+      await walletStore.savePayload(
+        session.walletId, session.key, session.saltB64, {
+          phrase: session.phrase,
+          passphrase: session.passphrase,
+          accountIndex,
+        }, session.keyIterations);
     }
+    try {
+      walletStore.updateMeta(session.walletId, {
+        address: newWallet.address, accountIndex,
+      });
+    } catch { /* picker metadata refresh is best-effort */ }
     if (session.wallet && typeof session.wallet.seedHex === "string") {
       session.wallet.seedHex = "0".repeat(session.wallet.seedHex.length);
     }
@@ -3189,6 +3609,7 @@ $("btn-switch-account").addEventListener("click", async () => {
     updateConnectState();
     clearSensitiveState();
     renderSessionIdentity();
+    renderWalletPickers();
     // Re-render the picker so the "· active" label (and the disabled
     // state) moves to the account just switched to; without this the
     // previously active account stayed labelled active.
@@ -3233,8 +3654,12 @@ $("btn-export").addEventListener("click", async () => {
   const btn = $("btn-export");
   btn.disabled = true;
   try {
-    const { data } = await decryptWithPassword($("export-password").value);
+    // Reveal only the unlocked wallet, and only with its password.
+    const { data } = await decryptActiveWithPassword($("export-password").value);
     $("export-password").value = "";
+    if (!session || data.phrase !== session.phrase) {
+      throw new Error("Incorrect password.");
+    }
     exportedPhrase = data.phrase;
     renderSeedGrid($("export-grid"), data.phrase);
     setText("export-passphrase-note", data.passphrase

@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261226-endpoint-recovery">
+<link rel="stylesheet" href="style.css?v=20261226-multi-wallet">
 </head>
 <body>
 <header class="top">
@@ -113,6 +113,9 @@
         <p>The seed phrase will be encrypted in this browser (localStorage) with
           your password. This password cannot be recovered — if you forget it,
           you will need to import the seed phrase again.</p>
+        <label for="create-wallet-name">Wallet name (optional)</label>
+        <input id="create-wallet-name" type="text" autocomplete="off"
+               maxlength="40" placeholder="e.g. Savings">
         <label for="create-password">Password (at least 8 characters)</label>
         <input id="create-password" type="password" autocomplete="new-password"
                aria-describedby="create-password-strength">
@@ -164,6 +167,9 @@
       <input id="import-passphrase" type="password" autocomplete="off">
       <label for="import-account">Account index</label>
       <input id="import-account" type="number" min="0" max="4294967295" step="1" value="0">
+      <label for="import-wallet-name">Wallet name (optional)</label>
+      <input id="import-wallet-name" type="text" autocomplete="off"
+             maxlength="40" placeholder="e.g. Savings">
       <label for="import-password">Create a password for this device (at least 8 characters)</label>
       <input id="import-password" type="password" autocomplete="new-password"
              aria-describedby="import-password-strength">
@@ -195,23 +201,30 @@
     <div class="card auth-main">
       <p class="auth-context hidden" role="status"></p>
       <p class="eyebrow">Locked</p>
-      <h1>Wallet locked</h1>
-      <p class="lede">Enter your password to unlock the wallet stored encrypted in
-        this browser.</p>
-      <label for="unlock-password">Password</label>
+      <h1 id="unlock-title">Wallet locked</h1>
+      <p class="lede" id="unlock-lede">Choose a wallet and enter its password to
+        unlock it. Each wallet on this device is encrypted with its own password.</p>
+      <div id="unlock-wallet-picker" class="wallet-picker"
+           aria-label="Wallets on this device"></div>
+      <label for="unlock-password" id="unlock-password-label">Password</label>
       <input id="unlock-password" type="password" autocomplete="current-password">
       <div class="auth-actions">
         <button id="btn-unlock" type="button">Unlock wallet</button>
       </div>
       <p id="unlock-error" class="error" role="alert" tabindex="-1"></p>
+      <div class="btn-row">
+        <button id="btn-unlock-create" type="button" class="secondary">Create new wallet</button>
+        <button id="btn-unlock-import" type="button" class="secondary">Import seed phrase</button>
+      </div>
       <div class="sub-panel">
         <h3>Forgot your password?</h3>
-        <p class="hint">The password cannot be recovered. Remove the wallet from this device
-          and import the seed phrase again.</p>
-        <label for="delete-confirm">Type DELETE to remove the wallet from this device</label>
+        <p class="hint">The password cannot be recovered. Forget the selected wallet
+          on this device and import its seed phrase again. Other wallets on this
+          device are not affected.</p>
+        <label for="delete-confirm" id="delete-confirm-label">Type DELETE to forget the selected wallet on this device</label>
         <input id="delete-confirm" type="text" autocomplete="off">
         <div class="btn-row">
-          <button id="btn-delete-wallet" type="button" class="danger">Remove wallet</button>
+          <button id="btn-delete-wallet" type="button" class="danger">Forget wallet</button>
         </div>
         <p id="delete-error" class="error" role="alert" tabindex="-1"></p>
       </div>
@@ -222,7 +235,7 @@
   <section id="screen-dashboard" class="hidden">
     <div class="dash-grid">
       <div class="balance-panel">
-        <p class="eyebrow">Account <span id="dash-account-index"></span> · Balance</p>
+        <p class="eyebrow"><span id="dash-wallet-label">Wallet</span> · Account <span id="dash-account-index"></span> · Balance</p>
         <div class="balance-big"><span id="dash-balance">—</span><small>ZEL</small></div>
         <div class="addr-pill addr-pill-dark">
           <span class="addr mono" id="dash-address"></span>
@@ -364,7 +377,7 @@
           <p id="copy-feedback-2" class="ok-msg copy-feedback" role="status"></p>
           <div class="sub-panel">
             <h3>Claim from the Faucet</h3>
-            <p class="hint">Get Testnet ZEL for this address from the faucet.</p>
+            <p class="hint">Claim 10 Testnet ZEL from the on-chain faucet contract, signed by this wallet. One claim per address every 60 seconds.</p>
             <div class="btn-row">
               <button id="btn-claim-faucet" type="button" class="tx-btn">Claim from faucet</button>
             </div>
@@ -673,6 +686,29 @@
         <p class="hint">Network endpoints and contract addresses, stored in this browser.</p>
       </div>
       <div class="sub-panel">
+        <h3>Wallets</h3>
+        <p class="hint">Wallets stored encrypted in this browser, each with its own
+          password. Switching asks for the password of the wallet you switch to.
+          Locking locks every wallet.</p>
+        <div id="wallet-picker" class="wallet-picker" aria-label="Wallets on this device"></div>
+        <div id="wallet-forget-confirm" class="wallet-forget hidden">
+          <p class="hint" id="wallet-forget-text"></p>
+          <label for="wallet-forget-input">Type DELETE to confirm</label>
+          <input id="wallet-forget-input" type="text" autocomplete="off">
+          <div class="btn-row">
+            <button id="btn-wallet-forget" type="button" class="danger">Forget wallet</button>
+            <button id="btn-wallet-forget-cancel" type="button" class="secondary">Cancel</button>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button id="btn-add-wallet-create" type="button" class="secondary">Create another wallet</button>
+          <button id="btn-add-wallet-import" type="button" class="secondary">Import another wallet</button>
+        </div>
+        <p id="wallet-picker-feedback" class="ok-msg" role="status"></p>
+        <p id="wallet-picker-error" class="error" role="alert" tabindex="-1"></p>
+      </div>
+
+      <div class="sub-panel">
         <h3>Network</h3>
         <label for="set-rpc">RPC node URL</label>
         <input id="set-rpc" type="url" autocomplete="off">
@@ -721,7 +757,7 @@
       </div>
 
       <div class="sub-panel">
-        <h3>Export seed phrase</h3>
+        <h3 id="export-title">Export seed phrase</h3>
         <div class="warn">The seed phrase is the full key to this wallet. Show it
           only in a private place and store it offline.</div>
         <label for="export-password">Re-enter your password</label>
@@ -742,17 +778,6 @@
         <p id="export-error" class="error" role="alert"></p>
       </div>
 
-      <div class="sub-panel">
-        <h3>Remove wallet from this device</h3>
-        <p class="hint">This only removes the encrypted copy in this browser.
-          The wallet can still be recovered from the seed phrase.</p>
-        <label for="delete-confirm-2">Type DELETE to confirm</label>
-        <input id="delete-confirm-2" type="text" autocomplete="off">
-        <div class="btn-row">
-          <button id="btn-delete-wallet-2" type="button" class="danger">Remove wallet</button>
-        </div>
-        <p id="delete-error-2" class="error" role="alert" tabindex="-1"></p>
-      </div>
     </div>
   </section>
 
@@ -767,6 +792,6 @@
   <span class="foot-brand">ZELES CHAIN · Testnet</span>
   <nav><a href="../">Home</a><a href="../#/docs/overview">Docs</a><a href="../explorer/">Explorer</a></nav>
 </div></footer>
-<script type="module" src="app.js?v=20261226-endpoint-recovery"></script>
+<script type="module" src="app.js?v=20261226-multi-wallet"></script>
 </body>
 </html>

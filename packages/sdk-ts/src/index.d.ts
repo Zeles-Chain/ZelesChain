@@ -20,6 +20,7 @@ export declare const DRAFT_BLOCK_TIME_SECS: 2;
 export declare const DRAFT_DEFAULT_RPC: "http://127.0.0.1:26657";
 export declare const DRAFT_DEFAULT_FEE_ZEL: "0.001";
 export declare const DRAFT_DEFAULT_GAS_LIMIT: 2000000;
+export declare const FAUCET_CLAIM_GAS_LIMIT: 1000000;
 
 /** Fee maksimum contract (base unit): 1000 + gasLimit. Sisa gas kembali. */
 export declare function contractMaxFeeBaseUnits(
@@ -266,6 +267,12 @@ export declare class ZelesClient {
     contract: string,
     method: string,
     argsObj?: unknown,
+    options?: ContractSendOptions,
+  ): Promise<SubmitResult>;
+  faucetStatus(faucet: string, address?: string): Promise<any>;
+  claimFaucet(
+    wallet: Wallet,
+    faucet: string,
     options?: ContractSendOptions,
   ): Promise<SubmitResult>;
   poolInfo(amm: string): Promise<any>;

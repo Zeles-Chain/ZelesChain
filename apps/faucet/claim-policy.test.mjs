@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseList, inviteCodeValid, claimTier, devModeEnabled } from "./claim-policy.mjs";
+import { parseList, inviteCodeValid, claimTier, devModeEnabled, feeDustDecision } from "./claim-policy.mjs";
 
 const base = {
   amountZel: "10",
@@ -41,4 +41,28 @@ test("devModeEnabled mengikuti konfigurasi operator", () => {
   assert.equal(devModeEnabled({ devAddresses: [], inviteCodes: [] }), false);
   assert.equal(devModeEnabled({ devAddresses: ["zeldev"], inviteCodes: [] }), true);
   assert.equal(devModeEnabled({ devAddresses: [], inviteCodes: ["x"] }), true);
+});
+
+test("feeDustDecision: zero-balance wallet that can claim gets dust", () => {
+  const base = {
+    canClaim: true,
+    remainingBlocks: 0,
+    contractBalanceBase: 100_000n * 1_000_000_000n,
+    claimAmountBase: 10n * 1_000_000_000n,
+    recipientBalanceBase: 0n,
+    maxFeeBase: 1_001_000n,
+  };
+  assert.equal(feeDustDecision(base).action, "send");
+  assert.equal(
+    feeDustDecision({ ...base, recipientBalanceBase: 1_001_000n }).action,
+    "not_needed",
+  );
+  assert.deepEqual(
+    feeDustDecision({ ...base, canClaim: false, remainingBlocks: 42 }),
+    { action: "cooldown", remainingBlocks: 42 },
+  );
+  assert.equal(
+    feeDustDecision({ ...base, contractBalanceBase: 1n }).action,
+    "empty",
+  );
 });

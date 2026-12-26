@@ -44,6 +44,9 @@ request berikutnya (tidak perlu restart setelah SDK dibangun).
 | `FAUCET_INVITE_CODES` | *(kosong)* | Daftar kode undangan dipisah koma untuk klaim developer |
 | `FAUCET_DEV_MAX_BALANCE_ZEL` | `500` | Batas saldo penerima untuk klaim developer |
 | `ZELES_SDK_WASM` | *(cari otomatis)* | Path file `.wasm` SDK bila pencarian otomatis gagal |
+| `FAUCET_CONTRACT_ADDRESS` | *(dari config)* | Alamat kontrak faucet on-chain (`examples/faucet`) |
+| `FAUCET_CONFIG_FILE` | `swap-config.json` repo | JSON berisi field `faucet` (alamat kontrak); dibaca per request |
+| `FAUCET_FEE_DUST_ZEL` | `0.01` | Fee dust untuk wallet saldo 0 sebelum klaim kontrak |
 
 Tanpa `TURNSTILE_SECRET_KEY`, captcha berstatus **Nonaktif**
 (`captcha_enabled: false` pada `/api/status`). Untuk mengaktifkan:
@@ -63,8 +66,18 @@ Kode undangan dibandingkan lewat hash SHA-256 tahan timing.
 - `GET /api/status` →
   `{chain_id, faucet_address, balance_zel, amount_zel, cooldown_secs,
   max_balance_zel, captcha_enabled, turnstile_site_key, daily_remaining_zel,
-  dev_amount_zel, dev_mode_enabled}` atau `503 {error, ...}` bila RPC/SDK mati.
-- `POST /api/claim` body `{address, captcha_token?, invite_code?}` →
+  dev_amount_zel, dev_mode_enabled, contract_address?, contract_balance_zel?,
+  contract_claim_amount_zel?, contract_cooldown_blocks?, fee_dust_zel?}`
+  atau `503 {error, ...}` bila RPC/SDK mati.
+- `POST /api/claim-fee` body `{address, captcha_token?}` → fee dust relayer
+  untuk klaim kontrak on-chain: `{needed, amount_zel, tx_id?, height?,
+  contract_address}`. Dust hanya dikirim bila view kontrak menyatakan alamat
+  boleh klaim sekarang dan saldonya di bawah fee maksimum klaim; cooldown
+  kontrak menjawab `429 {remaining_blocks, retry_after_secs}`. Wallet lalu
+  menandatangani `claim` kontrak sendiri — server tidak menentukan kelayakan
+  klaim, kontrak yang menentukan.
+- `POST /api/claim` body `{address, captcha_token?, invite_code?}` → klaim
+  lama yang dibayar server (cadangan bila jalur kontrak/relayer tidak tersedia) →
   `{tx_id, amount_zel, tier, height}` atau `{error, retry_after_secs?}` dengan
   status: `400` alamat invalid/checksum/captcha/saldo penerima terlalu besar,
   `429` cooldown/budget habis/rate limit, `503` layanan faucet tidak tersedia.

@@ -1,13 +1,13 @@
 {
-  "rpcUrl": "https://fd53aef1e06dac47-87-81-244-2.serveousercontent.com",
-  "faucetUrl": "https://f2a1f0045b8c9292-87-81-236-88.serveousercontent.com",
+  "rpcUrl": "https://561955005b6af5.app.lhr.life",
+  "faucetUrl": "https://f4bc032837e4e8d9-87-81-244-23.serveousercontent.com",
   "rpcUrls": [
-    "https://fd53aef1e06dac47-87-81-244-2.serveousercontent.com",
-    "https://qrsjd-2a04-4e41-14-5d6d--49b2-5d6d.free.pinggy.net"
+    "https://561955005b6af5.app.lhr.life",
+    "https://nexbe-2a04-4e41-28-287--e5ef-8287.free.pinggy.net"
   ],
   "faucetUrls": [
-    "https://f2a1f0045b8c9292-87-81-236-88.serveousercontent.com",
-    "https://lhlsf-2a04-4e41-2c-3a82--19a4-3a82.run.pinggy-free.link"
+    "https://f4bc032837e4e8d9-87-81-244-23.serveousercontent.com",
+    "https://byihb-2a04-4e41-c-3b99--fde1-bb99.run.pinggy-free.link"
   ],
   "chainId": "zeles-testnet-1"
 }

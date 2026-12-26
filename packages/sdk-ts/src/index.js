@@ -74,6 +74,15 @@ export const DRAFT_DEFAULT_FEE_ZEL = "0.001";
 export const DRAFT_DEFAULT_GAS_LIMIT = 2_000_000;
 
 /**
+ * Gas limit for a faucet `claim` call. The sender must hold the max fee
+ * (base fee + gas limit, in base units) upfront, so this also bounds the
+ * fee dust a zero-balance wallet needs before claiming:
+ * contractMaxFeeBaseUnits(FAUCET_CLAIM_GAS_LIMIT) = 1_001_000 base units
+ * (0.001001 ZEL); unused gas is refunded by the chain.
+ */
+export const FAUCET_CLAIM_GAS_LIMIT = 1_000_000;
+
+/**
  * DRAFT: fee maksimum contract dalam base unit untuk gas limit tertentu:
  * base fee 1000 + gas_limit * harga gas 1. Sisa gas yang tidak terpakai
  * dikembalikan chain ke pengirim.
@@ -1227,6 +1236,37 @@ export class ZelesClient {
       gasLimit,
     }));
   }
+  // ---- Faucet contract ----
+
+  /**
+   * Faucet contract status (view): contract balance, claim amount,
+   * cooldown blocks, and — when `address` is given — that address's
+   * last/next claim height, remaining cooldown blocks, and can_claim.
+   * Amounts in `return_json` are base-unit strings.
+   */
+  faucetStatus(faucet, address) {
+    return this.viewContract(
+      faucet,
+      "status",
+      address ? { address } : {},
+      address ? { caller: address } : {},
+    );
+  }
+
+  /**
+   * Claim from the on-chain faucet contract, signed by `wallet`. The
+   * contract enforces the per-address cooldown; a claim inside the
+   * cooldown finalizes with `outcome.status === "failed"` and the
+   * cooldown message in `outcome.error`. The wallet must already hold
+   * the max fee (see FAUCET_CLAIM_GAS_LIMIT) — a zero-balance wallet
+   * first needs fee dust, e.g. from the faucet service's relayer
+   * endpoint `POST /api/claim-fee`.
+   */
+  claimFaucet(wallet, faucet, options = {}) {
+    const { gasLimit = FAUCET_CLAIM_GAS_LIMIT, ...rest } = options ?? {};
+    return this.callContract(wallet, faucet, "claim", {}, { ...rest, gasLimit });
+  }
+
   // ---- Swap AMM (Fase 5) ----
 
   /** Info pool AMM: reserve ZEL/token, total LP, alamat token. */
