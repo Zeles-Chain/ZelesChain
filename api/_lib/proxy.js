@@ -23,8 +23,8 @@ const RPC_ROUTES = [
   ["GET", /^block\/latest$/], ["GET", /^block\/\d+$/],
 ];
 const FAUCET_ROUTES = [
-  ["GET", /^api\/status$/], ["POST", /^api\/claim$/],
-  ["POST", /^api\/claim-fee$/],
+  ["GET", /^(api\/)?status$/], ["POST", /^(api\/)?claim$/],
+  ["POST", /^(api\/)?claim-fee$/],
 ];
 
 let cache = { at: 0, data: null };
@@ -91,7 +91,8 @@ export function makeHandler(kind) {
       let lastStatus = 503;
       for (const base of bases) {
         try {
-          const upstream = await fetch(`${base}/${sub}${url.search}`, {
+          const upstreamPath = kind === "faucet" && !sub.startsWith("api/") ? `api/${sub}` : sub;
+          const upstream = await fetch(`${base}/${upstreamPath}${url.search}`, {
             method: req.method,
             headers: { "Content-Type": "application/json", Accept: "application/json" },
             body,
